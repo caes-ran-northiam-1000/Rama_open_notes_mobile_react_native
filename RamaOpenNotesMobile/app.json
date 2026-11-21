@@ -4,7 +4,7 @@
     "slug": "rama-open-notes",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/icon.jpeg",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true
@@ -23,7 +23,7 @@
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ],
-      "package": "com.anonymous.ramaopennotes"
+      "package": "com.ramaopennotesandroid.app"
     },
     "web": {
       "favicon": "./assets/favicon.png"

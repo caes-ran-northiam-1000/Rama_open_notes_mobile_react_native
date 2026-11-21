@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, TextInput, FlatList, Pressable, StyleSheet, Alert, Modal, Animated, Image, ActivityIndicator } from "react-native";
+import { View, Text, TextInput, FlatList, Pressable, StyleSheet, Alert, Modal, Animated, Image, ActivityIndicator, Share } from "react-native";
 import { router } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
@@ -11,6 +11,13 @@ import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../lib/noteColors";
 import { renderInline } from "../components/MarkdownText";
 import { importFiles, kindOf, KIND_ICONS, isTextKind, isImageKind, saveImageToDisk } from "../lib/fileNotes";
 import { Note } from "../lib/types";
+import { Shell, DrawerSection, DrawerItem } from "../components/shell/Shell";
+import { useSnackbar } from "../components/Snackbar";
+import { PressableScale, FadeIn, PopIn } from "../components/Animated";
+import { EdgeFadeOverlay } from "../components/EdgeFade";
+import { useShareIntent } from "expo-share-intent";
+import { JOURNAL_FOLDER, promptOfDay, journalEntryFor, onThisDay, JOURNAL_CARD_BODY } from "../lib/journal";
+import { tap, success, warn } from "../lib/haptics";
 
 function displayTitle(n: Note): string {
   if (n.title.trim()) return n.title;
@@ -26,13 +33,6 @@ const TEMPLATES: { name: string; icon: string; title: string; body: string }[] =
   { name: "Reading Notes", icon: "book-outline", title: "Reading — ", body: "## Summary\n\n## Key Ideas\n- \n\n## Quotes\n> \n" },
   { name: "Voice Memo", icon: "mic-outline", title: "Voice memo — ", body: "" },
 ];
-import { Shell, DrawerSection, DrawerItem } from "../components/shell/Shell";
-import { useSnackbar } from "../components/Snackbar";
-import { PressableScale, FadeIn, PopIn } from "../components/Animated";
-import { EdgeFadeOverlay } from "../components/EdgeFade";
-import { useShareIntent } from "expo-share-intent";
-import { JOURNAL_FOLDER, promptOfDay, journalEntryFor, onThisDay, JOURNAL_CARD_BODY } from "../lib/journal";
-import { tap, success, warn } from "../lib/haptics";
 
 function needsLightText(hex: string): boolean {
   const h = (NOTE_COLORS[hex] ?? "").replace("#", "");
@@ -59,6 +59,7 @@ export default function HomeScreen() {
   const [folder, setFolder] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [fileMode, setFileMode] = useState(false);
+  const [smart, setSmart] = useState<((n: Note) => boolean) | null>(null);
   const [drawerClose, setDrawerClose] = useState(0);
   const [recentOpen, setRecentOpen] = useState(true);
   const closeDrawer = () => setDrawerClose((c) => c + 1);
@@ -78,7 +79,7 @@ export default function HomeScreen() {
           snack.show(`Imported ${imported.length} shared file${imported.length === 1 ? "" : "s"}`); success();
         } else if (shareIntent.text?.trim()) {
           const lines = shareIntent.text.trim().split("\n");
-          store.createNote({ title: lines[0].slice(0, 60) || "Shared note", body: lines.slice(1).join("\n") });
+          store.createNote({ title: lines[0].slice(0, 60) || "Shared note", body: lines.slice(1).join("\n"), folder: (store.prefs as any).shareToJournal ? JOURNAL_FOLDER : undefined });
           snack.show("Shared text saved as note"); success();
         }
       } catch {}
@@ -106,9 +107,10 @@ export default function HomeScreen() {
   const notes = useMemo(
     () => {
       const q = store.query({ folder: folder ?? undefined, search, tag: tagFilter ?? undefined });
-      return fileMode ? q.filter((n) => !!n.fileName) : q;
+      const base = fileMode ? q.filter((n) => !!n.fileName) : q;
+      return smart ? base.filter(smart) : base;
     },
-    [store, store.notes, store.prefs, folder, search, tagFilter, fileMode]
+    [store, store.notes, store.prefs, folder, search, tagFilter, fileMode, smart]
   );
   // group list-mode notes into date buckets
   const listData = useMemo(() => {
@@ -248,6 +250,11 @@ export default function HomeScreen() {
         ))}
         <DrawerItem icon="add-circle-outline" label="New Folder" onPress={() => { setFolderModal(true); closeDrawer(); }} />
       </DrawerSection>
+      <DrawerSection title="SMART">
+        {([["pin", "Pinned", (n: Note) => n.pinned], ["musical-notes", "With audio", (n: Note) => n.files.some((f) => /\.(m4a|mp3|wav|aac|ogg)$/i.test(f.path))], ["image", "With photos", (n: Note) => n.images.length > 0], ["time", "Stale 30d", (n: Note) => Date.now() - n.updatedAt > 30 * 86400_000]] as const).map(([icon, label, pred]) => (
+          <DrawerItem key={label} icon={icon as any} label={label} onPress={() => { setSmart(pred as any); setFolder(null); setTagFilter(null); setFileMode(false); closeDrawer(); }} />
+        ))}
+      </DrawerSection>
       <DrawerSection title="FILES">
         <DrawerItem icon="attach" label={`File Notes (${store.notes.filter((n) => !!n.fileName).length})`} active={fileMode}
           onPress={() => { setFileMode((v) => !v); setFolder(null); setTagFilter(null); closeDrawer(); }} />
@@ -264,6 +271,10 @@ export default function HomeScreen() {
         </DrawerSection>
       )}
       <DrawerSection title="JOURNAL">
+        <DrawerItem icon="mic-circle-outline" label="Voice Journal" onPress={() => {
+          const n = store.createNote({ folder: JOURNAL_FOLDER, title: `Journal — ${new Date().toLocaleDateString()}`, body: JOURNAL_CARD_BODY });
+          closeDrawer(); router.push(`/note/${n.id}?record=1`);
+        }} />
         <DrawerItem icon="journal-outline" label="Today's Entry" onPress={() => {
           const existing = journalEntryFor(store.notes);
           if (existing) { closeDrawer(); router.push(`/note/${existing.id}`); return; }
@@ -304,7 +315,7 @@ export default function HomeScreen() {
 
   return (
     <Shell
-      title={fileMode ? "File Notes" : tagFilter ? `#${tagFilter}` : folder ?? "Rama Notes"}
+      title={smart ? "Smart filter" : fileMode ? "File Notes" : tagFilter ? `#${tagFilter}` : folder ?? "Rama Notes"}
       closeSignal={drawerClose}
       drawer={drawer}
       drawerFooter={
@@ -335,6 +346,11 @@ export default function HomeScreen() {
           <Pressable onPress={() => bulkAction("pin")} hitSlop={6} style={{ padding: 6 }}><Ionicons name="pin" size={18} color={t.text} /></Pressable>
           <Pressable onPress={() => bulkAction("trash")} hitSlop={6} style={{ padding: 6 }}><Ionicons name="trash-outline" size={18} color={t.danger} /></Pressable>
           <Pressable onPress={() => bulkAction("move")} hitSlop={6} style={{ padding: 6 }}><Ionicons name="folder-outline" size={18} color={t.text} /></Pressable>
+          <Pressable onPress={async () => {
+            const picked = store.notes.filter((n) => selected.has(n.id));
+            const md = picked.map((n) => `# ${n.title || "Untitled"}\n\n${n.body}\n`).join("\n---\n\n");
+            try { await Share.share({ message: md }); } catch {}
+          }} hitSlop={6} style={{ padding: 6 }}><Ionicons name="share-outline" size={18} color={t.accent} /></Pressable>
         </View>
       )}
       {showSearch && (

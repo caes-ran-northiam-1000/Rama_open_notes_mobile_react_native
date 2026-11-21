@@ -50,7 +50,7 @@ export function applyFontPatch() {
   if (patched) return;
   patched = true;
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+     
     const RN = require("react-native");
     for (const key of ["Text", "TextInput"] as const) {
       const Orig = RN[key];

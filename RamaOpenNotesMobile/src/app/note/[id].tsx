@@ -49,11 +49,11 @@ export default function NoteEditorScreen() {
     { label: "None", ts: null as number | null },
     // eslint-disable-next-line react-hooks/purity
     { label: "In 1 hour", ts: Date.now() + 3600_000 },
-    // eslint-disable-next-line react-hooks/purity
+     
     { label: "Tonight 6 PM", ts: tonight() },
-    // eslint-disable-next-line react-hooks/purity
+     
     { label: "Tomorrow 9 AM", ts: tomorrow() },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   ], []);
   const [folderName, setFolderName] = useState("");
   const [selection, setSelection] = useState({ start: 0, end: 0 });
@@ -70,6 +70,7 @@ export default function NoteEditorScreen() {
   const [viewerIdx, setViewerIdx] = useState(0);
   const [viewerMenu, setViewerMenu] = useState(false);
   const [fileMenu, setFileMenu] = useState(false);
+  const [tplOpen, setTplOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const audioFile = [...files].reverse().find((f) => (f.mime ?? "").startsWith("audio/") || /\.(m4a|mp3|wav|aac|ogg)$/i.test(f.path));
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -126,7 +127,7 @@ export default function NoteEditorScreen() {
     const out: number[] = []; const q = findQuery.toLowerCase(); const b = body.toLowerCase();
     let p = 0; while ((p = b.indexOf(q, p)) >= 0) { out.push(p); p += q.length; }
     return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [findQuery, body]);
 
   const jumpToMatch = (i: number) => {
@@ -145,12 +146,12 @@ export default function NoteEditorScreen() {
   // immersive bars while in reading mode (native module now bundled)
   useEffect(() => {
     if (!readingMode || Platform.OS !== "android") return;
-    try { // eslint-disable-next-line @typescript-eslint/no-var-requires
+    try {  
       const NB = require("expo-navigation-bar");
       NB.setVisibilityAsync("hidden").catch(() => {});
     } catch {}
     return () => {
-      try { // eslint-disable-next-line @typescript-eslint/no-var-requires
+      try {  
         require("expo-navigation-bar").setVisibilityAsync("visible").catch(() => {});
       } catch {}
     };
@@ -276,6 +277,7 @@ export default function NoteEditorScreen() {
     { icon: preview ? "create" : "eye-outline", label: preview ? "Edit" : "Preview", onPress: () => setPreview((v) => !v) },
     { icon: showMeta ? "information-circle" : "information-circle-outline", label: "Details", onPress: () => setShowMeta((v) => !v) },
     { icon: pinned ? "pin" : "pin-outline", label: pinned ? "Unpin" : "Pin", onPress: () => { const nv = !pinned; setPinned(nv); store.updateNote(id, { pinned: nv }); } },
+    { icon: "albums-outline", label: "Insert template", onPress: () => setTplOpen(true) },
     { icon: "copy-outline", label: "Duplicate", onPress: () => {
       const n = store.createNote({ title: (title || "Untitled") + " copy", body, folder, tags: parseTags(tags), color, images, files });
       success(); router.push(`/note/${n.id}`);
@@ -419,6 +421,11 @@ export default function NoteEditorScreen() {
         </Text>
         {recording && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.danger, marginRight: 6 }} />}{saving ? <Text style={{ color: t.sub, fontSize: 11, marginRight: 2 }}>Saving…</Text> : savedFlash ? <Text style={{ color: t.accent, fontSize: 11, fontWeight: "700", marginRight: 2 }}>Saved</Text> : null}
         {audioFile && !recording && <VoiceWidget uri={audioFile.path} t={t} />}
+        {store.prefs.wordGoal > 0 && (
+          <Text style={{ color: wordStats.words >= store.prefs.wordGoal ? t.accent : t.sub, fontSize: 10, marginRight: 6, fontVariant: ["tabular-nums"] }}>
+            {wordStats.words}/{store.prefs.wordGoal}
+          </Text>
+        )}
         <Pressable onPress={saveNow} hitSlop={8} style={styles.hbtn}>
           <Ionicons name="checkmark-circle" size={20} color={t.accent} />
         </Pressable>
@@ -579,6 +586,27 @@ export default function NoteEditorScreen() {
             {wordStats.mins} min read · edited {new Date(note.updatedAt).toLocaleString()}
           </Text>
         </View>
+        {/* insert template sheet */}
+        <Modal visible={tplOpen} transparent animationType="fade" onRequestClose={() => setTplOpen(false)}>
+          <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 32 }} onPress={() => setTplOpen(false)}>
+            <Pressable style={{ backgroundColor: t.card, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, padding: 8, maxHeight: "60%" }} onPress={(e) => e.stopPropagation()}>
+              <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 4 }}>INSERT TEMPLATE</Text>
+              <ScrollView>
+                {[...TEMPLATES_ED, ...store.prefs.customTemplates.map((ct) => ({ name: ct.name, icon: "star-outline", body: ct.body }))].map((tp) => (
+                  <PressableScale key={tp.name} onPress={() => {
+                    setTplOpen(false);
+                    const next = body ? body.replace(/\s+$/, "\n\n") + tp.body : tp.body;
+                    setBody(next); scheduleSave({ body: next }); success();
+                  }} style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10 }}>
+                    <Ionicons name={tp.icon as any} size={16} color={t.accent} />
+                    <Text style={{ color: t.text, fontSize: 14, flex: 1 }}>{tp.name}</Text>
+                  </PressableScale>
+                ))}
+              </ScrollView>
+            </Pressable>
+          </Pressable>
+        </Modal>
+
         {/* note lock modal */}
         <Modal visible={lockModal !== null} transparent animationType="fade" onRequestClose={() => setLockModal(null)}>
           <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center", padding: 24 }} onPress={() => setLockModal(null)}>
@@ -765,7 +793,7 @@ export default function NoteEditorScreen() {
             {/* eslint-disable-next-line react-hooks/purity */}
             {remindAt && remindAt > Date.now() && (
               <Text style={{ color: t.sub, fontSize: 12, marginTop: 6 }}>
-                <Ionicons name="alarm-outline" size={12} color={t.sub} /> {/* eslint-disable-next-line react-hooks/purity */}{new Date(remindAt).toLocaleString()}
+                <Ionicons name="alarm-outline" size={12} color={t.sub} /> { }{new Date(remindAt).toLocaleString()}
               </Text>
             )}
 
@@ -1004,7 +1032,7 @@ const styles = StyleSheet.create({
 
 
 let PdfLib: any = null;
-try { // eslint-disable-next-line @typescript-eslint/no-var-requires
+try {  
   PdfLib = require("react-native-pdf").default;
 } catch {}
 
@@ -1059,7 +1087,7 @@ function PhotoGrid({ images, onOpen, onRemove, onShare, t }: { images: string[];
   useEffect(() => {
     images.forEach((uri, i) => {
       if (dims[i]) return;
-      Image.getSize(uri, (w, h) => setDims((d) => ({ ...d, [i]: { w, h } })), () => {});
+      Image.getSize(uri, (w, h) => setDims((d) => ({ ...d, [i]: { w, h } })), () => setDims((d) => ({ ...d, [i]: { w: 1, h: 1 } })));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [images.length]);
@@ -1118,3 +1146,11 @@ function PhotoGrid({ images, onOpen, onRemove, onShare, t }: { images: string[];
     </View>
   );
 }
+
+
+const TEMPLATES_ED = [
+  { name: "Meeting", icon: "people-outline", body: "## Agenda\n- \n\n## Notes\n- \n\n## Action Items\n- [ ] \n" },
+  { name: "Todo", icon: "checkbox-outline", body: "- [ ] \n- [ ] \n- [ ] \n" },
+  { name: "Journal", icon: "journal-outline", body: "## Today\n\n## Tomorrow\n- \n" },
+  { name: "Reading", icon: "book-outline", body: "## Summary\n\n## Key Ideas\n- \n\n## Quotes\n> \n" },
+];

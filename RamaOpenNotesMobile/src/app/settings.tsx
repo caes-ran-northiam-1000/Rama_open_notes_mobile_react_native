@@ -12,7 +12,8 @@ import { SortOption } from "../lib/types";
 import { useSnackbar } from "../components/Snackbar";
 import { EdgeFadeOverlay } from "../components/EdgeFade";
 import { APP_FONTS } from "../lib/fonts";
-import { writingStreak, digestNoteBody, JOURNAL_FOLDER, promptOfDay } from "../lib/journal";
+import { writingStreak, digestNoteBody, JOURNAL_FOLDER, promptOfDay} from "../lib/journal";
+import { scheduleJournalPrompt } from "../lib/notifications";
 import { uid } from "../lib/id";
 import { success } from "../lib/haptics";
 
@@ -42,6 +43,15 @@ export default function SettingsScreen() {
   const [pin1, setPin1] = useState("");
   const [pin2, setPin2] = useState("");
   const visible = showAll ? SHELL_THEMES : SHELL_THEMES.slice(0, 6);
+  const todayPrompt = React.useMemo(() => promptOfDay(), []);
+  const moodStats = React.useMemo(() => {
+    const moods = new Map<string, number>();
+    // eslint-disable-next-line react-hooks/purity -- cutoff is render-stable enough for stats
+    const cutoff = Date.now() - 30 * 86400_000;
+    store.notes.forEach((n) => { if (n.deletedAt || n.updatedAt < cutoff) return; n.tags.filter((tg) => tg.startsWith("mood:")).forEach((tg) => moods.set(tg, (moods.get(tg) ?? 0) + 1)); });
+    return [...moods.entries()].sort((a, b) => b[1] - a[1]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store.notes]);
   const folders = store.folderNames();
 
 
@@ -216,8 +226,42 @@ export default function SettingsScreen() {
                 <Text style={{ color: t.text, fontSize: 14 }}>{st.current}d current · best {st.best}d · {st.totalDays} active days</Text>
               </Row>
               <Row label="Daily prompt" t={t}>
-                <Text style={{ color: t.sub, fontSize: 13, flex: 1 }}>{promptOfDay()}</Text>
+                <Text style={{ color: t.sub, fontSize: 13, flex: 1 }}>{todayPrompt}</Text>
               </Row>
+              <Row label="Share → Journal" t={t}>
+                <Pressable onPress={() => { const on = !(store.prefs as any).shareToJournal; store.setPrefs({ shareToJournal: on } as any); success(); }}>
+                  <Text style={{ color: (store.prefs as any).shareToJournal ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>{(store.prefs as any).shareToJournal ? "On" : "Off"}</Text>
+                </Pressable>
+              </Row>
+              <Row label="Prompt reminder" t={t}>
+                <Pressable onPress={async () => { const on = !(store.prefs as any).journalPrompt; store.setPrefs({ journalPrompt: on } as any); await scheduleJournalPrompt(on); success(); }}>
+                  <Text style={{ color: (store.prefs as any).journalPrompt ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>{(store.prefs as any).journalPrompt ? "On · 9:00 daily" : "Off"}</Text>
+                </Pressable>
+              </Row>
+              {moodStats.length > 0 && (
+                <Row label="Mood · 30d" t={t}>
+                  <Text style={{ fontSize: 15 }}>{moodStats.map(([k, c]) => `${k.slice(5)}${c > 1 ? `×${c}` : ""}`).join("  ")}</Text>
+                </Row>
+              )}
+              {(() => {
+                const days = new Set(store.notes.filter((n) => n.folder === JOURNAL_FOLDER && !n.deletedAt).map((n) => new Date(n.createdAt).getDate()));
+                const now = new Date(); const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+                const first = new Date(now.getFullYear(), now.getMonth(), 1).getDay();
+                return (
+                  <Row label={`Journal · ${now.toLocaleString(undefined, { month: "long" })}`} t={t}>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", width: 168 }}>
+                        {Array.from({ length: first }, (_, i) => <View key={"b" + i} style={{ width: 24, height: 24 }} />)}
+                        {Array.from({ length: dim }, (_, i) => (
+                          <View key={i} style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center" }}>
+                            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: days.has(i + 1) ? t.accent : t.border }} />
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  </Row>
+                );
+              })()}
             </>
           ); })()}
           <Pressable style={styles.actionRow} onPress={() => {

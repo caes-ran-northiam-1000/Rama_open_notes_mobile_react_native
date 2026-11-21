@@ -6,7 +6,7 @@ import { useTheme } from "../lib/hooks";
 
 /** Minimal markdown: **bold**, *italic*, `code`, # headings-ish (rendered bold). */
 export function renderInline(text: string, keyPrefix = "", query = "", hiColor = "#F59E0B"): React.ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g).filter(Boolean);
+  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[\[[^\]]+\]\])/g).filter(Boolean);
   return parts.map((p, i) => {
     const key = `${keyPrefix}${i}`;
     if (p.startsWith("**") && p.endsWith("**") && p.length > 4)
@@ -15,6 +15,8 @@ export function renderInline(text: string, keyPrefix = "", query = "", hiColor =
       return <Text key={key} style={{ fontStyle: "italic", fontFamily: "RamaDefault" }}>{p.slice(1, -1)}</Text>;
     if (p.startsWith("`") && p.endsWith("`") && p.length > 2)
       return <Text key={key} style={styles.code}>{p.slice(1, -1)}</Text>;
+    if (p.startsWith("[[") && p.endsWith("]]"))
+      return <Text key={key} style={{ color: "#3B82F6", fontWeight: "600", fontFamily: "RamaDefault" }}>{p.slice(2, -2)}</Text>;
     // highlight query matches inside plain segments
     if (query.trim()) {
       const q = query.trim().toLowerCase();

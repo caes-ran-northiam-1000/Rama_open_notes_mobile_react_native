@@ -1,5 +1,6 @@
 import * as Notifications from "expo-notifications";
 import { Note } from "./types";
+import { promptOfDay } from "./journal";
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -29,4 +30,19 @@ export async function scheduleReminder(note: Note): Promise<void> {
 
 export async function cancelReminder(noteId: string): Promise<void> {
   await Notifications.cancelScheduledNotificationAsync(`note-${noteId}`).catch(() => {});
+}
+
+export async function scheduleJournalPrompt(enabled: boolean): Promise<void> {
+  await Notifications.cancelScheduledNotificationAsync("journal-prompt").catch(() => {});
+  if (!enabled) return;
+  const granted = await ensurePermission();
+  if (!granted) return;
+  const now = new Date();
+  const next = new Date(now); next.setHours(9, 0, 0, 0);
+  if (next <= now) next.setDate(next.getDate() + 1);
+  await Notifications.scheduleNotificationAsync({
+    identifier: "journal-prompt",
+    content: { title: "Journal prompt", body: promptOfDay(), data: { journal: true } },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.CALENDAR, repeats: true, hour: 9, minute: 0 },
+  });
 }

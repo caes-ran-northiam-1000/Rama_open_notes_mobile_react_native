@@ -9,7 +9,7 @@ const PREFS_KEY = "@rama/prefs/v1";
 
 const defaultPrefs: Preferences = {
   themeId: "daylight", filterId: "none", sortBy: "updated",
-  sortAsc: false, pinnedFirst: true, viewMode: "grid", textScale: 1.0, passcodeHash: "", defaultFolder: "", haptics: true, lastExportAt: 0, customTemplates: [], wordGoal: 0, fontFamily: "",
+  sortAsc: false, pinnedFirst: true, viewMode: "grid", textScale: 1.0, passcodeHash: "", defaultFolder: "", haptics: true, lastExportAt: 0, customTemplates: [], customThemes: [], wordGoal: 0, fontFamily: "",
 };
 
 export class NoteStore {

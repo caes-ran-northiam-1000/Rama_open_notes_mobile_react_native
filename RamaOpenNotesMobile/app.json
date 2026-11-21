@@ -29,7 +29,19 @@
       "expo-router",
       "expo-notifications",
       "expo-image-picker",
-      "expo-document-picker"
+      "expo-document-picker",
+      "expo-audio",
+      [
+        "expo-share-intent",
+        {
+          "androidIntentFilters": [
+            "text/*",
+            "image/*",
+            "application/pdf",
+            "*/*"
+          ]
+        }
+      ]
     ],
     "scheme": "rama-notes"
   }

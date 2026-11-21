@@ -10,7 +10,11 @@ import { useTheme } from "../lib/hooks";
 import { SHELL_THEMES, COLOR_FILTERS } from "../lib/shellTheme";
 import { SortOption } from "../lib/types";
 import { useSnackbar } from "../components/Snackbar";
+import { EdgeFadeOverlay } from "../components/EdgeFade";
 import { APP_FONTS } from "../lib/fonts";
+import { writingStreak, digestNoteBody, JOURNAL_FOLDER, promptOfDay } from "../lib/journal";
+import { uid } from "../lib/id";
+import { success } from "../lib/haptics";
 
 function Section({ title, t, children }: any) {
   return (
@@ -50,6 +54,7 @@ export default function SettingsScreen() {
         </Pressable>
         <Text style={[styles.headerTitle, { color: t.text }]}>Settings</Text>
       </View>
+      <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ padding: 16 }}>
         <Section title="APPEARANCE — THEME" t={t}>
           <View style={styles.themeGrid}>
@@ -179,6 +184,58 @@ export default function SettingsScreen() {
           ))}
         </Section>
 
+        <Section title="JOURNAL" t={t}>
+          {(() => { const st = writingStreak(store.notes); return (
+            <>
+              <Row label="Writing streak" t={t}>
+                <Text style={{ color: t.text, fontSize: 14 }}>{st.current}d current · best {st.best}d · {st.totalDays} active days</Text>
+              </Row>
+              <Row label="Daily prompt" t={t}>
+                <Text style={{ color: t.sub, fontSize: 13, flex: 1 }}>{promptOfDay()}</Text>
+              </Row>
+            </>
+          ); })()}
+          <Pressable style={styles.actionRow} onPress={() => {
+            const n = store.createNote({ folder: JOURNAL_FOLDER, title: `Digest — ${new Date().toLocaleDateString()}`, body: digestNoteBody(store.notes) });
+            snack.show("Digest note created"); success(); router.push(`/note/${n.id}`);
+          }}>
+            <Ionicons name="newspaper-outline" size={18} color={t.accent} />
+            <Text style={{ color: t.text, fontSize: 15 }}>Generate daily digest note</Text>
+          </Pressable>
+        </Section>
+
+        <Section title="THEME PACKS" t={t}>
+          <Pressable style={styles.actionRow} onPress={async () => {
+            const th = SHELL_THEMES.find((x) => x.id === store.prefs.themeId) ?? SHELL_THEMES[0];
+            const pack = { name: th.name, mode: th.mode, colors: th.colors, exportedAt: new Date().toISOString() };
+            try { await Share.share({ message: JSON.stringify(pack, null, 2) }); } catch {}
+          }}>
+            <Ionicons name="share-outline" size={18} color={t.accent} />
+            <Text style={{ color: t.text, fontSize: 15 }}>Export current theme as pack</Text>
+          </Pressable>
+          <Pressable style={styles.actionRow} onPress={async () => {
+            const res = await DocumentPicker.getDocumentAsync({ type: "application/json", copyToCacheDirectory: true });
+            if (res.canceled || !res.assets?.[0]) return;
+            try {
+              const fs = await import("expo-file-system/legacy");
+              const pack = JSON.parse(await fs.readAsStringAsync(res.assets[0].uri));
+              if (!pack?.colors?.accent || !pack?.name) throw new Error("bad pack");
+              const id = `pack:${uid()}`;
+              store.setPrefs({ customThemes: [...store.prefs.customThemes, { id, name: pack.name, mode: pack.mode === "dark" ? "dark" : "light", colors: pack.colors }] });
+              store.setPrefs({ themeId: id });
+              snack.show(`Theme "${pack.name}" imported`); success();
+            } catch { snack.show("Invalid theme pack"); }
+          }}>
+            <Ionicons name="color-wand-outline" size={18} color={t.accent} />
+            <Text style={{ color: t.text, fontSize: 15 }}>Import theme pack (.json)</Text>
+          </Pressable>
+          {store.prefs.customThemes.length > 0 && (
+            <Row label="Imported themes" t={t}>
+              <Text style={{ color: t.sub, fontSize: 13 }}>{store.prefs.customThemes.map((x) => x.name).join(", ")}</Text>
+            </Row>
+          )}
+        </Section>
+
         <Section title="ABOUT" t={t}>
           <Row label="App" t={t}>
             <Text style={{ color: t.text, fontSize: 14 }}>Rama Open Notes Mobile</Text>
@@ -304,6 +361,8 @@ export default function SettingsScreen() {
           </Pressable>
         </Section>
       </ScrollView>
+      <EdgeFadeOverlay edges={["top", "bottom"]} />
+      </View>
 
       {/* passcode modal */}
       {pinModal && (

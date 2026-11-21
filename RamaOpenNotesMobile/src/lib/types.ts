@@ -52,6 +52,7 @@ export interface Preferences {
   haptics: boolean;
   lastExportAt: number; // epoch ms of last JSON export
   customTemplates: { name: string; body: string }[];
+  customThemes: { id: string; name: string; mode: string; colors: Record<string, string> }[];
   wordGoal: number; // daily word target (0 = off)
   fontFamily: string; // app font id ("" = system)
 }

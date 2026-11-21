@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
-import { View, Text, TextInput, FlatList, Pressable, StyleSheet, Alert, Modal, Animated } from "react-native";
+import { View, Text, TextInput, FlatList, Pressable, StyleSheet, Alert, Modal, Animated, Image } from "react-native";
 import { router } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import { Ionicons } from "@expo/vector-icons";
@@ -8,7 +8,7 @@ import { useStore } from "../lib/useStore";
 import { useTheme } from "../lib/hooks";
 import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../lib/noteColors";
 import { renderInline } from "../components/MarkdownText";
-import { importFiles, kindOf, KIND_ICONS, isTextKind } from "../lib/fileNotes";
+import { importFiles, kindOf, KIND_ICONS, isTextKind, isImageKind } from "../lib/fileNotes";
 import { Note } from "../lib/types";
 
 function displayTitle(n: Note): string {
@@ -27,6 +27,8 @@ const TEMPLATES: { name: string; icon: string; title: string; body: string }[] =
 import { Shell, DrawerSection, DrawerItem } from "../components/shell/Shell";
 import { useSnackbar } from "../components/Snackbar";
 import { PressableScale, FadeIn, PopIn } from "../components/Animated";
+import { EdgeFadeOverlay } from "../components/EdgeFade";
+import { JOURNAL_FOLDER, promptOfDay, journalEntryFor, onThisDay } from "../lib/journal";
 import { tap, success, warn } from "../lib/haptics";
 
 function needsLightText(hex: string): boolean {
@@ -42,17 +44,21 @@ export default function HomeScreen() {
   const snack = useSnackbar();
   // whole-list squash: compresses subtly with scroll speed, springs back on release
   const [squash] = useState(() => new Animated.Value(1));
-  const squashX = squash.interpolate({ inputRange: [0.95, 1], outputRange: [1.025, 1] });
+  const squashX = squash.interpolate({ inputRange: [0.975, 1], outputRange: [1.012, 1] });
   const lastSY = useRef(0);
   const onListScroll = (e: any) => {
     const y = e.nativeEvent.contentOffset.y;
     const dy = Math.abs(y - lastSY.current);
     lastSY.current = y;
-    squash.setValue(Math.max(0.95, 1 - Math.min(dy * 0.012, 0.05)));
+    squash.setValue(Math.max(0.975, 1 - Math.min(dy * 0.006, 0.025)));
   };
   const bounceBack = () => Animated.spring(squash, { toValue: 1, speed: 12, bounciness: 10, useNativeDriver: true }).start();
   const [folder, setFolder] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [fileMode, setFileMode] = useState(false);
+  const [drawerClose, setDrawerClose] = useState(0);
+  const [recentOpen, setRecentOpen] = useState(true);
+  const closeDrawer = () => setDrawerClose((c) => c + 1);
   const [search, setSearch] = useState("");
   const [showSearch, setShowSearch] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -67,8 +73,11 @@ export default function HomeScreen() {
   const [renameValue, setRenameValue] = useState("");
 
   const notes = useMemo(
-    () => store.query({ folder: folder ?? undefined, search, tag: tagFilter ?? undefined }),
-    [store, store.notes, store.prefs, folder, search, tagFilter]
+    () => {
+      const q = store.query({ folder: folder ?? undefined, search, tag: tagFilter ?? undefined });
+      return fileMode ? q.filter((n) => !!n.fileName) : q;
+    },
+    [store, store.notes, store.prefs, folder, search, tagFilter, fileMode]
   );
   // group list-mode notes into date buckets
   const listData = useMemo(() => {
@@ -155,7 +164,7 @@ export default function HomeScreen() {
   const drawer = (
     <>
       <DrawerSection title="FOLDERS">
-        <DrawerItem icon="albums-outline" label={`All Notes (${countFor(null)})`} active={folder === null} onPress={() => setFolder(null)} />
+        <DrawerItem icon="albums-outline" label={`All Notes (${countFor(null)})`} active={folder === null} onPress={() => { setFolder(null); setFileMode(false); closeDrawer(); }} />
         {folderTree.map((f) => (
           <React.Fragment key={f.name}>
             <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -165,31 +174,43 @@ export default function HomeScreen() {
                 </Pressable>
               ) : <View style={{ width: 22 }} />}
               <View style={{ flex: 1 }}>
-                <DrawerItem icon="folder-outline" label={`${f.name} (${countFor(f.name)})`} active={folder === f.name} onPress={() => setFolder(f.name)} onLongPress={() => folderActions(f.name)} iconColor={NOTE_COLORS[folderColorOf(f.name)] ?? undefined} />
+                <DrawerItem icon="folder-outline" label={`${f.name} (${countFor(f.name)})`} active={folder === f.name} onPress={() => { setFolder(f.name); setFileMode(false); closeDrawer(); }} onLongPress={() => folderActions(f.name)} iconColor={NOTE_COLORS[folderColorOf(f.name)] ?? undefined} />
               </View>
             </View>
             {!collapsed.has(f.name) && f.children.map((c) => (
               <View key={c.name} style={{ paddingLeft: 22 }}>
-                <DrawerItem icon="folder-open-outline" label={`${c.name} (${countFor(c.name)})`} active={folder === c.name} onPress={() => setFolder(c.name)} onLongPress={() => folderActions(c.name)} iconColor={NOTE_COLORS[folderColorOf(c.name)] ?? undefined} />
+                <DrawerItem icon="folder-open-outline" label={`${c.name} (${countFor(c.name)})`} active={folder === c.name} onPress={() => { setFolder(c.name); setFileMode(false); closeDrawer(); }} onLongPress={() => folderActions(c.name)} iconColor={NOTE_COLORS[folderColorOf(c.name)] ?? undefined} />
               </View>
             ))}
           </React.Fragment>
         ))}
-        <DrawerItem icon="add-circle-outline" label="New Folder" onPress={() => setFolderModal(true)} />
+        <DrawerItem icon="add-circle-outline" label="New Folder" onPress={() => { setFolderModal(true); closeDrawer(); }} />
+      </DrawerSection>
+      <DrawerSection title="FILES">
+        <DrawerItem icon="attach" label={`File Notes (${store.notes.filter((n) => !!n.fileName).length})`} active={fileMode}
+          onPress={() => { setFileMode((v) => !v); setFolder(null); setTagFilter(null); closeDrawer(); }} />
       </DrawerSection>
       {allTags.length > 0 && (
-        <DrawerSection title="TAGS">
+      <DrawerSection title="TAGS">
           {allTags.map((tag) => {
             const cnt = store.activeNotes().filter((n) => n.tags.includes(tag)).length;
             return (
               <DrawerItem key={tag} icon="pricetag-outline" label={`${tag} (${cnt})`} active={tagFilter === tag}
-                onPress={() => setTagFilter(tagFilter === tag ? null : tag)} />
+                onPress={() => { setTagFilter(tagFilter === tag ? null : tag); setFileMode(false); closeDrawer(); }} />
             );
           })}
         </DrawerSection>
       )}
+      <DrawerSection title="JOURNAL">
+        <DrawerItem icon="journal-outline" label="Today's Entry" onPress={() => {
+          const existing = journalEntryFor(store.notes);
+          if (existing) { closeDrawer(); router.push(`/note/${existing.id}`); return; }
+          const n = store.createNote({ folder: JOURNAL_FOLDER, title: new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }), body: `## ${promptOfDay()}\n\n` });
+          closeDrawer(); router.push(`/note/${n.id}`);
+        }} />
+      </DrawerSection>
       <DrawerSection title="CREATE">
-        <DrawerItem icon="create-outline" label="New Note" onPress={() => setTemplateModal(true)} />
+        <DrawerItem icon="create-outline" label="New Note" onPress={() => { setTemplateModal(true); closeDrawer(); }} />
         <DrawerItem icon="clipboard-outline" label="Paste as Note" onPress={async () => {
           const text = await Clipboard.getStringAsync();
           if (!text?.trim()) { snack.show("Clipboard is empty"); return; }
@@ -221,7 +242,8 @@ export default function HomeScreen() {
 
   return (
     <Shell
-      title={tagFilter ? `#${tagFilter}` : folder ?? "Rama Notes"}
+      title={fileMode ? "File Notes" : tagFilter ? `#${tagFilter}` : folder ?? "Rama Notes"}
+      closeSignal={drawerClose}
       drawer={drawer}
       drawerFooter={
         <DrawerSection title="">
@@ -263,10 +285,22 @@ export default function HomeScreen() {
           autoFocus
         />
       )}
-      {!search && !folder && !tagFilter && !selectMode && (
+      {!search && !folder && !tagFilter && !fileMode && !selectMode && onThisDay(store.notes).length > 0 && (
+        <Pressable onPress={() => { const n = onThisDay(store.notes)[0]; router.push(`/note/${n.id}`); }}
+          style={{ flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 14, marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: t.accent + "14", borderWidth: StyleSheet.hairlineWidth, borderColor: t.accent + "44" }}>
+          <Ionicons name="time-outline" size={15} color={t.accent} />
+          <Text style={{ color: t.accent, fontSize: 12, flex: 1 }} numberOfLines={1}>
+            On this day ({new Date(onThisDay(store.notes)[0].createdAt).getFullYear()}): {displayTitle(onThisDay(store.notes)[0])}
+          </Text>
+        </Pressable>
+      )}
+      {!search && !folder && !tagFilter && !fileMode && !selectMode && (
         <View>
-          <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 0.8, textTransform: "uppercase", paddingHorizontal: 14, paddingTop: 10, paddingBottom: 4 }}>Recently edited</Text>
-          <FlatList
+          <Pressable onPress={() => setRecentOpen((v) => !v)} style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 14, paddingTop: 10, paddingBottom: 4 }}>
+            <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 0.8, textTransform: "uppercase", flex: 1 }}>Recently edited</Text>
+            <Ionicons name={recentOpen ? "chevron-down" : "chevron-up"} size={14} color={t.sub} />
+          </Pressable>
+          {recentOpen && <FlatList
             horizontal
             data={notes.slice(0, 6)}
             keyExtractor={(n) => "r" + n.id}
@@ -279,7 +313,7 @@ export default function HomeScreen() {
                 <Text style={{ color: t.sub, fontSize: 11, marginTop: 3, fontFamily: "RamaDefault" }} numberOfLines={2}>{item.body}</Text>
               </Pressable>
             )}
-          />
+          />}
         </View>
       )}
       <Animated.View style={{ flex: 1, transform: [{ scaleY: squash }, { scaleX: squashX }] }}>
@@ -287,9 +321,9 @@ export default function HomeScreen() {
         <View style={styles.empty}>
           <Ionicons name="document-text-outline" size={48} color={t.sub} />
           <Text style={[styles.emptyText, { color: t.sub }]}>
-            {search ? "No matches" : tagFilter ? `No notes tagged #${tagFilter}` : folder ? `No notes in "${folder}"` : "No notes yet"}
+            {search ? "No matches" : fileMode ? "No file notes yet — import files via ⋯ → Import" : tagFilter ? `No notes tagged #${tagFilter}` : folder ? `No notes in "${folder}"` : "No notes yet"}
           </Text>
-          {!search && !folder && !tagFilter && (
+          {!search && !folder && !tagFilter && !fileMode && (
             <View style={{ flexDirection: "row", gap: 12, marginTop: 14 }}>
               <Pressable onPress={() => setTemplateModal(true)} style={{ paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20, backgroundColor: t.accent }}>
                 <Text style={{ color: "#fff", fontWeight: "600", fontSize: 13 }}>New Note</Text>
@@ -345,6 +379,7 @@ export default function HomeScreen() {
             )}
           />
       )}
+      <EdgeFadeOverlay edges={["top", "bottom"]} />
       </Animated.View>
 
       {/* header options menu — right-side popup */}
@@ -567,12 +602,23 @@ function NoteCard({ note, query, onPress, onLongPress }: { note: Note; query?: s
         {displayTitle(note)}
       </Text>
       {note.fileName ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6, backgroundColor: isDarkCard ? "#0F172A88" : t.sidebar, borderRadius: 8, padding: 8 }}>
-          <Ionicons name={(KIND_ICONS[note.fileKind ?? kindOf(note.fileName)] ?? "attach") as any} size={18} color={isDarkCard ? "#93C5FD" : t.accent} />
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: isDarkCard ? "#E2E8F0" : t.text, fontSize: 12, fontWeight: "600" }} numberOfLines={1}>{note.fileName}</Text>
-            <Text style={{ color: isDarkCard ? "#94A3B8" : t.sub, fontSize: 10, textTransform: "uppercase" }}>{note.fileKind || "file"}</Text>
-          </View>
+        <View style={{ marginTop: 6 }}>
+          {isImageKind(note.fileKind ?? kindOf(note.fileName)) && note.filePath ? (
+            <Image source={{ uri: note.filePath }} style={{ width: "100%", height: 110, borderRadius: 8, backgroundColor: isDarkCard ? "#0F172A" : t.sidebar }} resizeMode="cover" />
+          ) : (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: isDarkCard ? "#0F172A88" : t.sidebar, borderRadius: 8, padding: 8 }}>
+              <Ionicons name={(KIND_ICONS[note.fileKind ?? kindOf(note.fileName)] ?? "attach") as any} size={18} color={isDarkCard ? "#93C5FD" : t.accent} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: isDarkCard ? "#E2E8F0" : t.text, fontSize: 12, fontWeight: "600" }} numberOfLines={1}>{note.fileName}</Text>
+                <Text style={{ color: isDarkCard ? "#94A3B8" : t.sub, fontSize: 10, textTransform: "uppercase" }}>{note.fileKind || "file"}</Text>
+              </View>
+            </View>
+          )}
+          {!!note.body && (
+            <Text style={[styles.cardBody, { color: isDarkCard ? "#CBD5E1" : t.sub, marginTop: 6 }]} numberOfLines={4}>
+              {renderInline(note.body.slice(0, 220), "", query)}
+            </Text>
+          )}
         </View>
       ) : !!note.body && (
         <Text style={[styles.cardBody, { color: isDarkCard ? "#CBD5E1" : t.sub }]} numberOfLines={5}>
@@ -613,8 +659,12 @@ function NoteRow({ note, query, onPress, onLongPress }: { note: Note; query?: st
         </View>
         {note.fileName ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 }}>
-            <Ionicons name={(KIND_ICONS[note.fileKind ?? kindOf(note.fileName)] ?? "attach") as any} size={14} color={isDarkCard ? "#93C5FD" : t.accent} />
-            <Text style={{ color: isDarkCard ? "#CBD5E1" : t.sub, fontSize: 12 }} numberOfLines={1}>{note.fileName}</Text>
+            {isImageKind(note.fileKind ?? kindOf(note.fileName)) && note.filePath ? (
+              <Image source={{ uri: note.filePath }} style={{ width: 34, height: 34, borderRadius: 6 }} resizeMode="cover" />
+            ) : (
+              <Ionicons name={(KIND_ICONS[note.fileKind ?? kindOf(note.fileName)] ?? "attach") as any} size={14} color={isDarkCard ? "#93C5FD" : t.accent} />
+            )}
+            <Text style={{ color: isDarkCard ? "#CBD5E1" : t.sub, fontSize: 12, flex: 1 }} numberOfLines={1}>{note.fileName}</Text>
           </View>
         ) : !!note.body && (
           <Text style={{ color: isDarkCard ? "#CBD5E1" : t.sub, fontSize: 13, marginTop: 2 }} numberOfLines={2}>

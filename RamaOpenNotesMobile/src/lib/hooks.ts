@@ -11,7 +11,12 @@ export interface Theme extends ShellTheme {
 export function useTheme(): Theme {
   const s = useStore();
   const sys = useColorScheme();
-  const base = themeById(s.prefs.themeId);
+  const pack = s.prefs.themeId.startsWith("pack:")
+    ? s.prefs.customThemes.find((x) => x.id === s.prefs.themeId)
+    : undefined;
+  const base = pack
+    ? { id: pack.id, name: pack.name, mode: pack.mode as any, colors: pack.colors as unknown as ShellTheme["colors"] } as ShellTheme
+    : themeById(s.prefs.themeId);
   const dark = base.mode === "dark" || (s.prefs.themeId === "system" && sys === "dark");
   const c = base.colors;
   return {

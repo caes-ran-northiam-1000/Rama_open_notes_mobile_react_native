@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useStore } from "../lib/useStore";
 import { useTheme } from "../lib/hooks";
+import { EdgeFadeOverlay } from "../components/EdgeFade";
 import { NOTE_COLORS } from "../lib/noteColors";
 import { Note } from "../lib/types";
 import { useSnackbar } from "../components/Snackbar";
@@ -64,12 +65,15 @@ export default function TrashScreen() {
           <Text style={{ color: t.sub }}>Trash is empty</Text>
         </View>
       ) : (
+        <View style={{ flex: 1 }}>
         <FlatList
           data={notes}
           keyExtractor={(n) => n.id}
           contentContainerStyle={{ padding: 12, gap: 8 }}
           renderItem={({ item }) => <TrashRow note={item} selected={selectMode && selected.has(item.id)} onPress={selectMode ? () => setSelected((p) => { const n = new Set(p); n.has(item.id) ? n.delete(item.id) : n.add(item.id); return n; }) : undefined} />}
         />
+        <EdgeFadeOverlay edges={["top", "bottom"]} />
+        </View>
       )}
     </View>
   );

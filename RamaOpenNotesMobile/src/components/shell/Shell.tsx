@@ -3,18 +3,20 @@ import { PanResponder, View, Text, Pressable, Animated, StyleSheet, useWindowDim
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../lib/hooks";
 import { PressableScale } from "../Animated";
+import { EdgeFadeOverlay } from "../EdgeFade";
 
 const TITLEBAR_H = 96; // status-bar inset (50) + buttons (~36) + bottom padding (10)
 
 /** Rama-shell chrome for mobile: floating title-bar icons, full-screen drawer page, content. */
 export function Shell({
-  title, drawer, drawerFooter, children, right,
+  title, drawer, drawerFooter, children, right, closeSignal = 0,
 }: {
   title: string;
   drawer?: React.ReactNode;
   drawerFooter?: React.ReactNode;
   right?: React.ReactNode;
   children: React.ReactNode;
+  closeSignal?: number;
 }) {
   const t = useTheme();
   const { width } = useWindowDimensions();
@@ -25,8 +27,17 @@ export function Shell({
 
   const toggle = (v: boolean) => {
     setOpen(v);
-    Animated.timing(slide, { toValue: v ? 1 : 0, duration: 180, useNativeDriver: true }).start();
+    Animated.timing(slide, { toValue: v ? 1 : 0, duration: 110, useNativeDriver: true }).start();
   };
+
+  // parent can request drawer close (e.g. after picking a folder)
+  useEffect(() => {
+    if (closeSignal > 0) {
+      const id = setTimeout(() => toggle(false), 0);
+      return () => clearTimeout(id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [closeSignal]);
 
   // hardware/gesture back closes the drawer page first
   useEffect(() => {
@@ -105,6 +116,7 @@ export function Shell({
               {drawer}
             </ScrollView>
             {drawerFooter && <View style={{ paddingBottom: 12 }}>{drawerFooter}</View>}
+            <EdgeFadeOverlay edges={["top", "bottom"]} />
           </View>
         </Animated.View>
       )}
@@ -129,10 +141,10 @@ export function DrawerItem({ icon, label, active, onPress, danger, onLongPress, 
 }) {
   const t = useTheme();
   return (
-    <PressableScale onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={[styles.drawerItem, active && { backgroundColor: t.accent + "22" }]}>
+    <PressableScale onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={styles.drawerItem}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flex: 1 }}>
-        <Ionicons name={icon as any} size={18} color={active ? t.accent : danger ? t.danger : iconColor ?? t.sub} />
-        <Text style={{ color: active ? t.accent : danger ? t.danger : t.text, fontSize: 15, flex: 1 }} numberOfLines={1}>
+        <Ionicons name={icon as any} size={18} color={danger ? t.danger : iconColor ?? t.sub} />
+        <Text style={{ color: danger ? t.danger : t.text, fontSize: 15, flex: 1 }} numberOfLines={1}>
           {label}
         </Text>
       </View>

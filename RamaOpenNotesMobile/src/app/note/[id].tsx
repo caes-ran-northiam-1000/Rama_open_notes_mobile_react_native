@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { View, Text, TextInput, Pressable, StyleSheet, ScrollView, Alert, Modal, Share, Image, KeyboardAvoidingView, Platform, Animated, Linking } from "react-native";
+import { View, Text, TextInput, Pressable, StyleSheet, ScrollView, Alert, Modal, Share, Image, KeyboardAvoidingView, Platform, Animated, Linking, ActivityIndicator, Dimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
@@ -12,11 +12,14 @@ import { useTheme } from "../../lib/hooks";
 import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../../lib/noteColors";
 import { renderInline, MarkdownView } from "../../components/MarkdownText";
 import { isTextKind, writeFileNote, KIND_ICONS, kindOf } from "../../lib/fileNotes";
+import { MOODS, moodTag } from "../../lib/journal";
 import { Note, NoteFile } from "../../lib/types";
 import { success } from "../../lib/haptics";
+import { useAudioRecorder, useAudioPlayer, useAudioPlayerStatus, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync } from "expo-audio";
 import { ensurePermission, scheduleReminder, cancelReminder } from "../../lib/notifications";
 import { LockScreen, hashPasscode } from "../../components/LockScreen";
 import { PopIn, PressableScale } from "../../components/Animated";
+import { EdgeFadeOverlay } from "../../components/EdgeFade";
 import { StatusBar } from "expo-status-bar";
 
 export default function NoteEditorScreen() {
@@ -63,6 +66,8 @@ export default function NoteEditorScreen() {
   const [findIdx, setFindIdx] = useState(0);
   const [readProg, setReadProg] = useState(0);
   const [viewerImg, setViewerImg] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [readingMode, setReadingMode] = useState(false);
   const [typewriter, setTypewriter] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
@@ -132,9 +137,70 @@ export default function NoteEditorScreen() {
     Animated.spring(exitAnim, { toValue: showExitBtn ? 1 : 0, speed: 14, bounciness: 8, useNativeDriver: true }).start();
   }, [showExitBtn, exitAnim]);
 
+  // immersive bars while in reading mode (native module now bundled)
+  useEffect(() => {
+    if (!readingMode || Platform.OS !== "android") return;
+    try { // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const NB = require("expo-navigation-bar");
+      NB.setVisibilityAsync("hidden").catch(() => {});
+    } catch {}
+    return () => {
+      try { // eslint-disable-next-line @typescript-eslint/no-var-requires
+        require("expo-navigation-bar").setVisibilityAsync("visible").catch(() => {});
+      } catch {}
+    };
+  }, [readingMode]);
+
+  const toggleRecording = async () => {
+    if (recording) {
+      try {
+        await recorder.stop();
+        const uri = recorder.uri;
+        if (uri) {
+          const dest = `${FileSystem.documentDirectory}files/voice_${uid()}_${Date.now()}.m4a`;
+          await FileSystem.makeDirectoryAsync(`${FileSystem.documentDirectory}files/`, { intermediates: true }).catch(() => {});
+          await FileSystem.copyAsync({ from: uri, to: dest });
+          const info = await FileSystem.getInfoAsync(dest);
+          const nf = { id: uid(), name: `Voice note ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.m4a`, path: dest, mime: "audio/m4a", size: (info as any).size ?? 0 };
+          const next = [...files, nf];
+          setFiles(next); store.updateNote(id, { files: next });
+          success(); snack?.show?.("Voice note saved");
+        }
+      } catch {} finally { setRecording(false); }
+      return;
+    }
+    const perm = await requestRecordingPermissionsAsync();
+    if (!perm.granted) { Alert.alert("Microphone", "Microphone permission is needed for voice notes."); return; }
+    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }).catch(() => {});
+    try { await recorder.prepareToRecordAsync(); await recorder.record(); setRecording(true); success(); } catch { Alert.alert("Recording failed"); }
+  };
+
   const wordStats = React.useMemo(() => {
     const words = body.trim() ? body.trim().split(/\s+/).length : 0;
     return { words, mins: Math.max(1, Math.ceil(words / 200)) };
+  }, [body]);
+
+  const nerdStats = React.useMemo(() => {
+    const words = body.trim() ? body.trim().split(/\s+/).filter(Boolean) : [];
+    const uniq = new Set(words.map((w) => w.toLowerCase().replace(/[^a-z0-9]/g, "")).filter(Boolean));
+    const lens = words.map((w) => w.length).filter((l) => l > 1);
+    const freq = new Map<string, number>();
+    words.forEach((w) => { const k = w.toLowerCase().replace(/[^a-z0-9]/g, ""); if (k.length > 3) freq.set(k, (freq.get(k) ?? 0) + 1); });
+    const top = [...freq.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k);
+    const bytes = new TextEncoder().encode(body).length;
+    return {
+      uniq: uniq.size,
+      avgLen: lens.length ? (lens.reduce((a, b) => a + b, 0) / lens.length).toFixed(1) : "0",
+      longest: lens.length ? Math.max(...lens) : 0,
+      bytes,
+      paragraphs: body.split(/\n\s*\n/).filter((p) => p.trim()).length,
+      headings: (body.match(/^#{1,4}\s/gm) ?? []).length,
+      lists: (body.match(/^[-*•]\s|^\d+[.)]\s/gm) ?? []).length,
+      codeBlocks: (body.match(/```/g) ?? []).length / 2 | 0,
+      tables: (body.match(/^\|/gm) ?? []).length > 1 ? 1 : 0,
+      checkboxes: (body.match(/\[([ xX])\]/g) ?? []).length,
+      top,
+    };
   }, [body]);
 
   useEffect(() => {
@@ -229,6 +295,9 @@ export default function NoteEditorScreen() {
           </Pressable>
           <Text style={[styles.headerTitle, { color: t.sub }]} numberOfLines={1}>{note.fileName}</Text>
         </View>
+        {note.fileKind === "pdf" ? (
+          <PdfViewer uri={note.filePath!} />
+        ) : (
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32 }}>
           <Ionicons name={(KIND_ICONS[note.fileKind ?? kindOf(note.fileName ?? "")] ?? "attach") as any} size={72} color={t.accent} />
           <Text style={{ color: t.text, fontSize: 18, fontWeight: "700", marginTop: 16, textAlign: "center" }}>{note.fileName}</Text>
@@ -243,6 +312,7 @@ export default function NoteEditorScreen() {
             </Pressable>
           </View>
         </View>
+        )}
       </View>
     );
   }
@@ -289,7 +359,7 @@ export default function NoteEditorScreen() {
         <Text style={[styles.headerTitle, { color: t.sub }]} numberOfLines={1}>
           {title || "Untitled"}
         </Text>
-        {saving ? <Text style={{ color: t.sub, fontSize: 11, marginRight: 2 }}>Saving…</Text> : savedFlash ? <Text style={{ color: t.accent, fontSize: 11, fontWeight: "700", marginRight: 2 }}>Saved</Text> : null}
+        {recording && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.danger, marginRight: 6 }} />}{saving ? <Text style={{ color: t.sub, fontSize: 11, marginRight: 2 }}>Saving…</Text> : savedFlash ? <Text style={{ color: t.accent, fontSize: 11, fontWeight: "700", marginRight: 2 }}>Saved</Text> : null}
         <Pressable onPress={saveNow} hitSlop={8} style={styles.hbtn}>
           <Ionicons name="checkmark-circle" size={20} color={t.accent} />
         </Pressable>
@@ -327,6 +397,9 @@ export default function NoteEditorScreen() {
         </Pressable>
         <Pressable onPress={attachFile} hitSlop={6} style={styles.mdBtn}>
           <Ionicons name="attach-outline" size={17} color={t.text} />
+        </Pressable>
+        <Pressable onPress={toggleRecording} hitSlop={6} style={styles.mdBtn}>
+          <Ionicons name={recording ? "stop-circle" : "mic-outline"} size={17} color={recording ? t.danger : t.text} />
         </Pressable>
         </>)}
       </View>}
@@ -371,6 +444,7 @@ export default function NoteEditorScreen() {
       )}
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={0}>
+      <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60, ...(typewriter ? { flexGrow: 1, justifyContent: "center" } : {}) }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" scrollEventThrottle={32} onScroll={(e) => { const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent; const total = contentSize.height - layoutMeasurement.height; setReadProg(total > 0 ? Math.min(1, contentOffset.y / total) : 0); }}>
         {preview && <View style={{ height: 2, backgroundColor: t.border, marginBottom: 8 }}><View style={{ height: 2, width: `${Math.round(readProg * 100)}%`, backgroundColor: t.accent }} /></View>}
         <View style={styles.page}>
@@ -439,9 +513,24 @@ export default function NoteEditorScreen() {
             ))}
           </View>
         )}
-        <Text style={{ color: t.sub, fontSize: 11, textAlign: "center", marginTop: 10 }}>
-          {body.trim() ? body.trim().split(/\s+/).length : 0} words · edited {new Date(note.updatedAt).toLocaleString()}
-        </Text>
+        <View style={{ alignItems: "center", marginTop: 14, gap: 4 }}>
+          <Text style={{ color: t.sub, fontSize: 10, fontWeight: "700", letterSpacing: 1, textTransform: "uppercase" }}>∑ stats</Text>
+          <Text style={{ color: t.sub, fontSize: 11 }}>
+            {wordStats.words} words · {nerdStats.uniq} unique · avg {nerdStats.avgLen} chars/word · longest {nerdStats.longest}
+          </Text>
+          <Text style={{ color: t.sub, fontSize: 11 }}>
+            {body.length} chars · {nerdStats.bytes} B utf-8 · {body.split("\n").length} lines · {nerdStats.paragraphs} ¶
+          </Text>
+          <Text style={{ color: t.sub, fontSize: 11 }}>
+            {nerdStats.headings} headings · {nerdStats.lists} list items · {nerdStats.codeBlocks} code blocks · {nerdStats.tables} table{nerdStats.tables === 1 ? "" : "s"} · {nerdStats.checkboxes} ☐
+          </Text>
+          {nerdStats.top.length > 0 && (
+            <Text style={{ color: t.accent, fontSize: 10 }}>top: {nerdStats.top.join(" · ")}</Text>
+          )}
+          <Text style={{ color: t.sub, fontSize: 10, marginTop: 2 }}>
+            {wordStats.mins} min read · edited {new Date(note.updatedAt).toLocaleString()}
+          </Text>
+        </View>
         {/* note lock modal */}
         <Modal visible={lockModal !== null} transparent animationType="fade" onRequestClose={() => setLockModal(null)}>
           <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center", padding: 24 }} onPress={() => setLockModal(null)}>
@@ -504,7 +593,8 @@ export default function NoteEditorScreen() {
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenuOpen(false)} />
           <View style={{ position: "absolute", top: 104, right: 8 }}>
             <PopIn>
-            <View style={[styles.menuPanel, { backgroundColor: t.card, borderColor: t.border }]}>
+            <ScrollView style={[styles.menuPanel, { backgroundColor: t.card, borderColor: t.border, maxHeight: Dimensions.get("window").height * 0.65 }]}
+              contentContainerStyle={{ paddingVertical: 4 }} showsVerticalScrollIndicator={false}>
               {/* eslint-disable-next-line react-hooks/refs -- menuItems is render data, not a ref */}
               {menuItems.map((m) => (
                 <Pressable key={m.label} onPress={() => { setMenuOpen(false); m.onPress(); }} style={styles.menuItem}>
@@ -512,7 +602,7 @@ export default function NoteEditorScreen() {
                   <Text style={{ color: m.danger ? t.danger : t.text, fontSize: 14, flex: 1 }}>{m.label}</Text>
                 </Pressable>
               ))}
-            </View>
+            </ScrollView>
             </PopIn>
           </View>
         </View>
@@ -607,6 +697,24 @@ export default function NoteEditorScreen() {
               {wordStats.words.toLocaleString()} words · {wordStats.mins} min read
             </Text>
 
+            <Text style={[styles.metaLabel, { color: t.sub, marginTop: 14 }]}>MOOD</Text>
+            <View style={styles.chipRow}>
+              {MOODS.map((m) => {
+                const tag = moodTag(m);
+                const active = parseTags(tags).includes(tag);
+                return (
+                  <Pressable key={m} onPress={() => {
+                    const cur = parseTags(tags).filter((x) => !x.startsWith("mood:"));
+                    const next = active ? cur : [...cur, tag];
+                    const v = next.join(", ");
+                    setTags(v); scheduleSave({ tags: next }); success();
+                  }} style={[styles.chip, { borderColor: active ? t.accent : t.border, backgroundColor: active ? t.accent + "22" : "transparent", paddingHorizontal: 8 }]}>
+                    <Text style={{ fontSize: 15 }}>{m}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
             <Text style={[styles.metaLabel, { color: t.sub, marginTop: 14 }]}>PAGE COLOR</Text>
             <View style={styles.chipRow}>
               {NOTE_COLOR_KEYS.map((k) => (
@@ -617,12 +725,8 @@ export default function NoteEditorScreen() {
           </View>
         )}
       </ScrollView>
-      {!focusMode && (
-        <View style={{ flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 4, backgroundColor: t.sidebar, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.border }}>
-          <Text style={{ color: t.sub, fontSize: 10 }}>{wordStats.words} words · {body.length} chars · {body.split("\n").length} lines{lastSavedAt ? ` · saved ${new Date(lastSavedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}</Text>
-          <Text style={{ color: t.sub, fontSize: 10 }}>{wordStats.mins} min read</Text>
-        </View>
-      )}
+      <EdgeFadeOverlay edges={["top", "bottom"]} />
+      </View>
       </KeyboardAvoidingView>
     </View>
   );
@@ -805,3 +909,21 @@ const styles = StyleSheet.create({
   imgDel: { position: "absolute", top: -6, right: -6, backgroundColor: "white", borderRadius: 10 },
   fileRow: { flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 10, paddingVertical: 8 },
 });
+
+
+let PdfLib: any = null;
+try { // eslint-disable-next-line @typescript-eslint/no-var-requires
+  PdfLib = require("react-native-pdf").default;
+} catch {}
+
+function PdfViewer({ uri }: { uri: string }) {
+  const Pdf = PdfLib;
+  if (!Pdf) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+        <ActivityIndicator color="#64748B" />
+      </View>
+    );
+  }
+  return <Pdf source={{ uri, cache: true }} style={{ flex: 1, backgroundColor: "#fff" }} trustAllCerts={false} />;
+}

@@ -17,6 +17,8 @@ export function kindOf(name: string): string {
 export function isTextKind(kind: string) { return TEXT_KINDS.has(kind); }
 export const IMAGE_KINDS = new Set(["png","jpg","jpeg","gif","webp","bmp","heic"]);
 export function isImageKind(kind: string) { return IMAGE_KINDS.has(kind); }
+export const AUDIO_KINDS = new Set(["mp3","m4a","aac","wav","ogg","flac","opus","wma","aiff","midi"]);
+export function isAudioKind(kind: string) { return AUDIO_KINDS.has(kind); }
 
 export async function importFiles(uris: { uri: string; name?: string | null }[]): Promise<{ name: string; path: string; kind: string; body: string }[]> {
   const dir = `${FileSystem.documentDirectory}files/`;

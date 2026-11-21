@@ -1,7 +1,8 @@
-import React, { useMemo, useRef, useState } from "react";
-import { View, Text, TextInput, FlatList, Pressable, StyleSheet, Alert, Modal, Animated, Image } from "react-native";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { View, Text, TextInput, FlatList, Pressable, StyleSheet, Alert, Modal, Animated, Image, ActivityIndicator } from "react-native";
 import { router } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
+import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import { useStore } from "../lib/useStore";
@@ -23,12 +24,14 @@ const TEMPLATES: { name: string; icon: string; title: string; body: string }[] =
   { name: "Journal", icon: "journal-outline", title: "Journal — ", body: "## Today\n\nHow did today go?\n\n## Tomorrow\n- \n" },
   { name: "Todo List", icon: "checkbox-outline", title: "Todos", body: "- [ ] \n- [ ] \n- [ ] \n" },
   { name: "Reading Notes", icon: "book-outline", title: "Reading — ", body: "## Summary\n\n## Key Ideas\n- \n\n## Quotes\n> \n" },
+  { name: "Voice Memo", icon: "mic-outline", title: "Voice memo — ", body: "" },
 ];
 import { Shell, DrawerSection, DrawerItem } from "../components/shell/Shell";
 import { useSnackbar } from "../components/Snackbar";
 import { PressableScale, FadeIn, PopIn } from "../components/Animated";
 import { EdgeFadeOverlay } from "../components/EdgeFade";
-import { JOURNAL_FOLDER, promptOfDay, journalEntryFor, onThisDay } from "../lib/journal";
+import { useShareIntent } from "expo-share-intent";
+import { JOURNAL_FOLDER, promptOfDay, journalEntryFor, onThisDay, JOURNAL_CARD_BODY } from "../lib/journal";
 import { tap, success, warn } from "../lib/haptics";
 
 function needsLightText(hex: string): boolean {
@@ -59,9 +62,37 @@ export default function HomeScreen() {
   const [drawerClose, setDrawerClose] = useState(0);
   const [recentOpen, setRecentOpen] = useState(true);
   const closeDrawer = () => setDrawerClose((c) => c + 1);
+
+  // share-sheet intake: shared text → note, shared files → file-notes
+  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent();
+  useEffect(() => {
+    if (!hasShareIntent || !shareIntent) return;
+    (async () => {
+      try {
+        const files = shareIntent.files ?? [];
+        if (files.length) {
+          const imported = await importFiles(files.map((f: any) => ({ uri: f.path ?? f.uri, name: f.fileName ?? f.name })));
+          for (const f of imported) {
+            store.createNote({ title: f.name.replace(/\.[^.]+$/, ""), body: isTextKind(f.kind) ? f.body : "", fileName: f.name, filePath: f.path, fileKind: f.kind });
+          }
+          snack.show(`Imported ${imported.length} shared file${imported.length === 1 ? "" : "s"}`); success();
+        } else if (shareIntent.text?.trim()) {
+          const lines = shareIntent.text.trim().split("\n");
+          store.createNote({ title: lines[0].slice(0, 60) || "Shared note", body: lines.slice(1).join("\n") });
+          snack.show("Shared text saved as note"); success();
+        }
+      } catch {}
+      resetShareIntent();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasShareIntent]);
   const [search, setSearch] = useState("");
   const [showSearch, setShowSearch] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importSheet, setImportSheet] = useState(false);
+  const [actionNote, setActionNote] = useState<Note | null>(null);
+  const [actionStep, setActionStep] = useState<"main" | "folder">("main");
   const [folderModal, setFolderModal] = useState(false);
   const [folderName, setFolderName] = useState("");
   const [folderParent, setFolderParent] = useState<string | null>(null);
@@ -132,7 +163,9 @@ export default function HomeScreen() {
     router.push(`/note/${n.id}`);
   };
 
-  const importNotes = async (kind: "json" | "text") => {
+  const importNotes = async (kind: "json" | "text" | "photos" | "audio" | "docs") => {
+    setImporting(true);
+    try {
     if (kind === "json") {
       const res = await DocumentPicker.getDocumentAsync({ type: "application/json", copyToCacheDirectory: true });
       if (res.canceled || !res.assets?.[0]) return;
@@ -143,7 +176,20 @@ export default function HomeScreen() {
       } catch { snack.show("Import failed — not a valid backup"); warn(); }
       return;
     }
-    const res = await DocumentPicker.getDocumentAsync({ type: "*/*", copyToCacheDirectory: true, multiple: true });
+    if (kind === "photos") {
+      const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.8, base64: true, allowsMultipleSelection: true, selectionLimit: 30 });
+      if (res.canceled || !res.assets?.length) { setImporting(false); return; }
+      // chunk into notes of up to 30 photos
+      const uris = res.assets.map((a) => a.base64 ? `data:image/jpeg;base64,${a.base64}` : a.uri).filter(Boolean);
+      let n = 0;
+      for (let i = 0; i < uris.length; i += 30) {
+        store.createNote({ title: `Photos — ${new Date().toLocaleDateString()}`, body: "", images: uris.slice(i, i + 30) });
+        n++;
+      }
+      snack.show(`Imported ${uris.length} photo${uris.length === 1 ? "" : "s"} in ${n} note${n === 1 ? "" : "s"}`); success();
+      return;
+    }
+    const res = await DocumentPicker.getDocumentAsync({ type: kind === "audio" ? ["audio/*"] : kind === "docs" ? ["application/pdf","application/msword","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/vnd.apple.pages","text/plain","text/markdown"] : "*/*", copyToCacheDirectory: true, multiple: true });
     if (res.canceled || !res.assets?.length) return;
     try {
       const files = await importFiles(res.assets.map((a) => ({ uri: a.uri, name: a.name })));
@@ -159,6 +205,7 @@ export default function HomeScreen() {
       }
       if (added) { snack.show(`Imported ${added} file${added === 1 ? "" : "s"}`); success(); }
     } catch { snack.show("Import failed"); }
+    } finally { setImporting(false); }
   };
 
   const drawer = (
@@ -205,7 +252,7 @@ export default function HomeScreen() {
         <DrawerItem icon="journal-outline" label="Today's Entry" onPress={() => {
           const existing = journalEntryFor(store.notes);
           if (existing) { closeDrawer(); router.push(`/note/${existing.id}`); return; }
-          const n = store.createNote({ folder: JOURNAL_FOLDER, title: new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }), body: `## ${promptOfDay()}\n\n` });
+          const n = store.createNote({ folder: JOURNAL_FOLDER, title: new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }), body: `## ${promptOfDay()}\n\n${JOURNAL_CARD_BODY}` });
           closeDrawer(); router.push(`/note/${n.id}`);
         }} />
       </DrawerSection>
@@ -394,11 +441,7 @@ export default function HomeScreen() {
                 { icon: store.prefs.viewMode === "grid" ? "list" : "grid", label: store.prefs.viewMode === "grid" ? "List view" : "Grid view", onPress: () => store.setPrefs({ viewMode: store.prefs.viewMode === "grid" ? "list" : "grid" }) },
                 { icon: showSearch ? "close" : "search", label: showSearch ? "Hide search" : "Search", accent: showSearch, onPress: () => setShowSearch((v) => !v) },
                 { icon: "create-outline", label: "New Note", accent: true, onPress: () => setTemplateModal(true) },
-                { icon: "download-outline", label: "Import notes…", onPress: () => Alert.alert("Import notes", "Choose a format", [
-                  { text: "Backup (.json)", onPress: () => importNotes("json") },
-                  { text: "Files (any type — md, pdf, code, docs…)", onPress: () => importNotes("text") },
-                  { text: "Cancel", style: "cancel" },
-                ]) },
+                { icon: "download-outline", label: "Import notes…", onPress: () => setImportSheet(true) },
               ]).map((m: any) => (
                 <PressableScale key={m.label} onPress={() => { setMenuOpen(false); m.onPress(); }} style={styles.menuItem}>
                   <Ionicons name={m.icon as any} size={17} color={m.accent ? t.accent : t.text} />
@@ -410,6 +453,74 @@ export default function HomeScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* note long-press actions — themed sheet */}
+      <Modal visible={actionNote !== null} transparent animationType="fade" onRequestClose={() => setActionNote(null)}>
+        <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 32 }} onPress={() => setActionNote(null)}>
+          <Pressable style={{ backgroundColor: t.card, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, padding: 8 }} onPress={(e) => e.stopPropagation()}>
+            <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 4 }}>
+              {actionStep === "folder" ? "MOVE TO FOLDER" : (actionNote?.title || "UNTITLED").toUpperCase()}
+            </Text>
+            {actionStep === "main" ? (<>
+              {([
+                { icon: actionNote?.pinned ? "pin" : "pin-outline", label: actionNote?.pinned ? "Unpin" : "Pin", fn: () => store.updateNote(actionNote!.id, { pinned: !actionNote!.pinned }) },
+                { icon: "copy-outline", label: "Duplicate", fn: () => store.createNote({ title: (actionNote!.title || "Untitled") + " copy", body: actionNote!.body, folder: actionNote!.folder, tags: actionNote!.tags, color: actionNote!.color }) },
+                { icon: "folder-outline", label: "Move to Folder", fn: () => setActionStep("folder") },
+                { icon: "trash-outline", label: "Move to Trash", danger: true, fn: () => store.trashNote(actionNote!.id) },
+              ]).map((a: any) => (
+                <PressableScale key={a.label} onPress={() => { setActionNote(null); a.fn(); }} style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 10 }}>
+                  <Ionicons name={a.icon as any} size={18} color={a.danger ? t.danger : t.text} />
+                  <Text style={{ color: a.danger ? t.danger : t.text, fontSize: 15, flex: 1 }}>{a.label}</Text>
+                </PressableScale>
+              ))}
+            </>) : (<>
+              {["", ...store.folderNames()].map((f) => (
+                <PressableScale key={f || "none"} onPress={() => { store.updateNote(actionNote!.id, { folder: f }); setActionNote(null); }} style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10 }}>
+                  <Ionicons name="folder-outline" size={16} color={t.sub} />
+                  <Text style={{ color: f === actionNote?.folder ? t.accent : t.text, fontSize: 14, flex: 1 }}>{f || "No folder"}</Text>
+                  {f === actionNote?.folder && <Ionicons name="checkmark" size={15} color={t.accent} />}
+                </PressableScale>
+              ))}
+              <PressableScale onPress={() => setActionStep("main")} style={{ paddingHorizontal: 12, paddingVertical: 10 }}>
+                <Text style={{ color: t.sub, fontSize: 13 }}>← Back</Text>
+              </PressableScale>
+            </>)}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* import format sheet */}
+      <Modal visible={importSheet} transparent animationType="fade" onRequestClose={() => setImportSheet(false)}>
+        <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "flex-end" }} onPress={() => setImportSheet(false)}>
+          <Pressable style={{ backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 32 }} onPress={(e) => e.stopPropagation()}>
+            <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, marginBottom: 12 }}>IMPORT AS</Text>
+            {([
+              ["images-outline", "Photos (up to 30 per note)", "photos"],
+              ["musical-notes-outline", "Audio files", "audio"],
+              ["document-text-outline", "Documents (.doc .pages .pdf .txt .md)", "docs"],
+              ["code-slash-outline", "Files (any type — code, data, misc)", "text"],
+              ["cloud-download-outline", "Backup (.json)", "json"],
+            ] as const).map(([icon, label, kind]) => (
+              <PressableScale key={kind} onPress={() => { setImportSheet(false); importNotes(kind as any); }} style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 13 }}>
+                <Ionicons name={icon as any} size={20} color={t.accent} />
+                <Text style={{ color: t.text, fontSize: 15, flex: 1 }}>{label}</Text>
+                <Ionicons name="chevron-forward" size={16} color={t.sub} />
+              </PressableScale>
+            ))}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* import progress overlay */}
+      {importing && (
+        <View style={{ ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.35)", alignItems: "center", justifyContent: "center", zIndex: 50 }}>
+          <View style={{ backgroundColor: t.card, borderRadius: 16, padding: 24, alignItems: "center", gap: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border }}>
+            <ActivityIndicator color={t.accent} size="large" />
+            <Text style={{ color: t.text, fontSize: 14, fontWeight: "600" }}>Importing files…</Text>
+            <Text style={{ color: t.sub, fontSize: 12 }}>Processing and adding to your notes</Text>
+          </View>
+        </View>
+      )}
 
       {/* new folder modal */}
       <Modal visible={folderModal} transparent animationType="fade" onRequestClose={() => setFolderModal(false)}>
@@ -457,8 +568,8 @@ export default function HomeScreen() {
             {[...TEMPLATES, ...store.prefs.customTemplates.map((ct) => ({ name: ct.name, icon: "star-outline", title: "", body: ct.body }))].map((tp) => (
               <PressableScale key={tp.name} onPress={() => {
                 setTemplateModal(false);
-                const n = store.createNote({ folder: folder ?? store.prefs.defaultFolder, title: tp.title, body: tp.body }); success();
-                router.push(`/note/${n.id}`);
+                const n = store.createNote({ folder: folder ?? store.prefs.defaultFolder, title: tp.title || "Voice memo — " + new Date().toLocaleString(), body: tp.body }); success();
+                router.push(`/note/${n.id}${tp.name === "Voice Memo" ? "?record=1" : ""}`);
               }} style={[styles.tplRow, { borderBottomColor: t.border, flexDirection: "column", alignItems: "flex-start" }]}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
                   <Ionicons name={tp.icon as any} size={18} color={t.accent} />
@@ -540,19 +651,7 @@ export default function HomeScreen() {
   }
 
   function noteActions(note: Note) {
-    Alert.alert(note.title || "Untitled", undefined, [
-      { text: note.pinned ? "Unpin" : "Pin", onPress: () => store.updateNote(note.id, { pinned: !note.pinned }) },
-      { text: "Duplicate", onPress: () => store.createNote({ title: note.title + " copy", body: note.body, folder: note.folder, tags: note.tags, color: note.color }) },
-      { text: "Move to Folder", onPress: () => {
-        Alert.alert("Move to folder", undefined, [
-          { text: "No folder", onPress: () => store.updateNote(note.id, { folder: "" }) },
-          ...store.folderNames().map((f) => ({ text: f, onPress: () => store.updateNote(note.id, { folder: f }) })),
-          { text: "Cancel", style: "cancel" as const },
-        ]);
-      } },
-      { text: "Move to Trash", style: "destructive", onPress: () => store.trashNote(note.id) },
-      { text: "Cancel", style: "cancel" },
-    ]);
+    setActionStep("main"); setActionNote(note);
   }
 }
 

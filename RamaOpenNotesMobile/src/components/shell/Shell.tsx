@@ -27,7 +27,7 @@ export function Shell({
 
   const toggle = (v: boolean) => {
     setOpen(v);
-    Animated.timing(slide, { toValue: v ? 1 : 0, duration: 110, useNativeDriver: true }).start();
+    Animated.timing(slide, { toValue: v ? 1 : 0, duration: 143, useNativeDriver: true }).start();
   };
 
   // parent can request drawer close (e.g. after picking a folder)

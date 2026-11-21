@@ -11,10 +11,11 @@ import { useStore } from "../../lib/useStore";
 import { useTheme } from "../../lib/hooks";
 import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../../lib/noteColors";
 import { renderInline, MarkdownView } from "../../components/MarkdownText";
-import { isTextKind, writeFileNote, KIND_ICONS, kindOf } from "../../lib/fileNotes";
-import { MOODS, moodTag } from "../../lib/journal";
+import { isTextKind, writeFileNote, KIND_ICONS, kindOf, isAudioKind, isImageKind } from "../../lib/fileNotes";
+import { MOODS, moodTag, JOURNAL_FOLDER } from "../../lib/journal";
 import { Note, NoteFile } from "../../lib/types";
 import { success } from "../../lib/haptics";
+import { uid } from "../../lib/id";
 import { useAudioRecorder, useAudioPlayer, useAudioPlayerStatus, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync } from "expo-audio";
 import { ensurePermission, scheduleReminder, cancelReminder } from "../../lib/notifications";
 import { LockScreen, hashPasscode } from "../../components/LockScreen";
@@ -23,7 +24,7 @@ import { EdgeFadeOverlay } from "../../components/EdgeFade";
 import { StatusBar } from "expo-status-bar";
 
 export default function NoteEditorScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, record } = useLocalSearchParams<{ id: string; record?: string }>();
   const store = useStore();
   const t = useTheme();
   const scale = 1;
@@ -67,6 +68,7 @@ export default function NoteEditorScreen() {
   const [readProg, setReadProg] = useState(0);
   const [viewerImg, setViewerImg] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
+  const audioFile = [...files].reverse().find((f) => (f.mime ?? "").startsWith("audio/") || /\.(m4a|mp3|wav|aac|ogg)$/i.test(f.path));
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [readingMode, setReadingMode] = useState(false);
   const [typewriter, setTypewriter] = useState(false);
@@ -164,7 +166,7 @@ export default function NoteEditorScreen() {
           const nf = { id: uid(), name: `Voice note ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.m4a`, path: dest, mime: "audio/m4a", size: (info as any).size ?? 0 };
           const next = [...files, nf];
           setFiles(next); store.updateNote(id, { files: next });
-          success(); snack?.show?.("Voice note saved");
+          success();
         }
       } catch {} finally { setRecording(false); }
       return;
@@ -174,6 +176,13 @@ export default function NoteEditorScreen() {
     await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }).catch(() => {});
     try { await recorder.prepareToRecordAsync(); await recorder.record(); setRecording(true); success(); } catch { Alert.alert("Recording failed"); }
   };
+
+  const autoRecorded = useRef(false);
+  useEffect(() => {
+    if (record === "1" && !autoRecorded.current) { autoRecorded.current = true; toggleRecording(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [record]);
+
 
   const wordStats = React.useMemo(() => {
     const words = body.trim() ? body.trim().split(/\s+/).length : 0;
@@ -297,6 +306,12 @@ export default function NoteEditorScreen() {
         </View>
         {note.fileKind === "pdf" ? (
           <PdfViewer uri={note.filePath!} />
+        ) : isAudioKind(note.fileKind ?? kindOf(note.fileName ?? "")) ? (
+          <AudioNotePlayer uri={note.filePath!} />
+        ) : isImageKind(note.fileKind ?? kindOf(note.fileName ?? "")) ? (
+          <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16 }}>
+            <Image source={{ uri: note.filePath }} style={{ width: "100%", height: "80%", borderRadius: 12 }} resizeMode="contain" />
+          </View>
         ) : (
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32 }}>
           <Ionicons name={(KIND_ICONS[note.fileKind ?? kindOf(note.fileName ?? "")] ?? "attach") as any} size={72} color={t.accent} />
@@ -360,6 +375,7 @@ export default function NoteEditorScreen() {
           {title || "Untitled"}
         </Text>
         {recording && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.danger, marginRight: 6 }} />}{saving ? <Text style={{ color: t.sub, fontSize: 11, marginRight: 2 }}>Saving…</Text> : savedFlash ? <Text style={{ color: t.accent, fontSize: 11, fontWeight: "700", marginRight: 2 }}>Saved</Text> : null}
+        {audioFile && !recording && <VoiceWidget uri={audioFile.path} t={t} />}
         <Pressable onPress={saveNow} hitSlop={8} style={styles.hbtn}>
           <Ionicons name="checkmark-circle" size={20} color={t.accent} />
         </Pressable>
@@ -502,16 +518,21 @@ export default function NoteEditorScreen() {
           </View>
         )}
         {images.length > 0 && (
-          <View style={styles.imgRow}>
-            {images.map((uri, i) => (
-              <View key={i} style={styles.imgWrap}>
-                <Pressable onPress={() => setViewerImg(uri)}><Image source={{ uri }} style={styles.imgThumb} resizeMode="cover" /></Pressable>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
+            {images.map((uri, i) => {
+              // deterministic pseudo-random sizes: big / medium / small cards
+              const h = [...uri].reduce((a, c) => a + c.charCodeAt(0), 0) + i * 7;
+              const size = h % 5 === 0 ? 150 : h % 3 === 0 ? 110 : 76;
+              return (
+              <View key={i} style={[styles.imgWrap, { width: size, height: size }]}>
+                <Pressable onPress={() => setViewerImg(uri)} style={{ flex: 1 }}><Image source={{ uri }} style={{ width: "100%", height: "100%", borderRadius: 10 }} resizeMode="cover" /></Pressable>
                 <Pressable onPress={() => removeImage(i)} style={styles.imgDel} hitSlop={6}>
                   <Ionicons name="close-circle" size={18} color={t.danger} />
                 </Pressable>
               </View>
-            ))}
-          </View>
+              );
+            })}
+          </ScrollView>
         )}
         <View style={{ alignItems: "center", marginTop: 14, gap: 4 }}>
           <Text style={{ color: t.sub, fontSize: 10, fontWeight: "700", letterSpacing: 1, textTransform: "uppercase" }}>∑ stats</Text>
@@ -737,7 +758,11 @@ export default function NoteEditorScreen() {
     const dir = `${FileSystem.documentDirectory}attachments/`;
     await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
     const next = [...files];
+    const isJournal = folder === JOURNAL_FOLDER;
+    const MAXB = 2 * 1024 * 1024;
+    let skipped = 0;
     for (const a of res.assets.slice(0, 10 - files.length)) {
+      if (isJournal && (a.size ?? 0) > MAXB) { skipped++; continue; }
       try {
         const dest = `${dir}${Date.now()}-${a.name.replace(/[^\w.-]/g, "_")}`;
         await FileSystem.copyAsync({ from: a.uri, to: dest });
@@ -747,6 +772,7 @@ export default function NoteEditorScreen() {
     }
     setFiles(next);
     store.updateNote(id, { files: next });
+    if (skipped) Alert.alert("Journal limit", `${skipped} file${skipped === 1 ? "" : "s"} skipped — journal attachments must be under 2 MB.`);
   }
   async function removeFile(fid: string) {
     const f = files.find((x) => x.id === fid);
@@ -783,10 +809,13 @@ export default function NoteEditorScreen() {
     setSelection({ start: start + ins.length, end: start + ins.length });
   }
   async function pickImages() {
-    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.7, base64: true, allowsMultipleSelection: true, selectionLimit: 5 });
+    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.8, base64: true, allowsMultipleSelection: true, selectionLimit: 30 });
     if (res.canceled || !res.assets?.length) return;
-    const uris = res.assets.map((a) => a.base64 ? `data:image/jpeg;base64,${a.base64}` : a.uri).filter(Boolean);
-    const next = [...images, ...uris].slice(0, 10);
+    const isJournal = folder === JOURNAL_FOLDER;
+    const MAXB = 2 * 1024 * 1024;
+    const uris = res.assets.filter((a) => !isJournal || (a.base64 ? a.base64.length * 0.75 : 0) <= MAXB).map((a) => a.base64 ? `data:image/jpeg;base64,${a.base64}` : a.uri).filter(Boolean);
+    if (isJournal && uris.length < res.assets.length) Alert.alert("Journal limit", "Some photos skipped — journal attachments must be under 2 MB.");
+    const next = [...images, ...uris].slice(0, 30);
     setImages(next);
     store.updateNote(id, { images: next, files });
   }
@@ -926,4 +955,37 @@ function PdfViewer({ uri }: { uri: string }) {
     );
   }
   return <Pdf source={{ uri, cache: true }} style={{ flex: 1, backgroundColor: "#fff" }} trustAllCerts={false} />;
+}
+
+
+function VoiceWidget({ uri, t }: { uri: string; t: any }) {
+  const player = useAudioPlayer({ uri });
+  const status = useAudioPlayerStatus(player);
+  const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginRight: 4 }}>
+      <Pressable onPress={() => { try { status.playing ? player.pause() : player.play(); } catch {} }} hitSlop={8} style={{ padding: 6 }}>
+        <Ionicons name={status.playing ? "pause" : "play"} size={15} color={t.accent} />
+      </Pressable>
+      <Text style={{ color: t.sub, fontSize: 10, fontVariant: ["tabular-nums"] }}>{fmt(status.currentTime ?? 0)}/{fmt(status.duration ?? 0)}</Text>
+    </View>
+  );
+}
+
+
+function AudioNotePlayer({ uri }: { uri: string }) {
+  const t = useTheme();
+  const player = useAudioPlayer({ uri });
+  const status = useAudioPlayerStatus(player);
+  const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  return (
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 14 }}>
+      <Ionicons name="musical-notes" size={64} color={t.accent} />
+      <Pressable onPress={() => { try { status.playing ? player.pause() : player.play(); } catch {} }}
+        style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: t.accent, alignItems: "center", justifyContent: "center" }}>
+        <Ionicons name={status.playing ? "pause" : "play"} size={30} color="#fff" />
+      </Pressable>
+      <Text style={{ color: t.sub, fontSize: 13, fontVariant: ["tabular-nums"] }}>{fmt(status.currentTime ?? 0)} / {fmt(status.duration ?? 0)}</Text>
+    </View>
+  );
 }

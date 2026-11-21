@@ -17,6 +17,21 @@ export const PROMPTS = [
   "What energy are you carrying into tomorrow?",
 ];
 
+export const JOURNAL_CARD_BODY = `**Mood:** 😊 😌 😐 😔
+
+## Highlights
+- 
+
+## Grateful for
+- 
+
+## Challenges
+- 
+
+## Tomorrow
+- 
+`;
+
 export const MOODS = ["😊", "😌", "😐", "😔", "😤", "🥳", "😴", "🤔"];
 export const moodTag = (m: string) => `mood:${m}`;
 

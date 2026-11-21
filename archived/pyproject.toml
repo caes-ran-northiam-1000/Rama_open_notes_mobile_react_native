@@ -1,0 +1,18 @@
+[project]
+name = "rama-open-notes-mobile"
+version = "2.0.0"
+description = "Rama Open Notes for phones and tablets: local-first notes, built with Python and Flet."
+requires-python = ">=3.10"
+dependencies = [
+  "flet>=1.1.2,<1.2",
+  "cryptography>=44,<49",
+]
+
+[tool.flet]
+product = "Rama Open Notes"
+artifact = "Rama Open Notes"
+bundle_id = "com.rama.app"
+build_number = 20000
+
+[tool.flet.app]
+module = "main"

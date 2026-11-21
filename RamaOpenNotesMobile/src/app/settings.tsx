@@ -1,0 +1,370 @@
+import React, { useState } from "react";
+import { View, Text, TextInput, Pressable, StyleSheet, ScrollView, Alert, Share } from "react-native";
+import * as DocumentPicker from "expo-document-picker";
+import Constants from "expo-constants";
+import { hashPasscode } from "../components/LockScreen";
+import { router } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import { useStore } from "../lib/useStore";
+import { useTheme } from "../lib/hooks";
+import { SHELL_THEMES, COLOR_FILTERS } from "../lib/shellTheme";
+import { SortOption } from "../lib/types";
+import { useSnackbar } from "../components/Snackbar";
+import { APP_FONTS } from "../lib/fonts";
+
+function Section({ title, t, children }: any) {
+  return (
+    <View style={{ marginBottom: 20 }}>
+      <Text style={[styles.section, { color: t.sub }]}>{title}</Text>
+      <View style={[styles.card, { backgroundColor: t.card, borderColor: t.border }]}>{children}</View>
+    </View>
+  );
+}
+function Row({ label, t, children }: any) {
+  return (
+    <View style={[styles.row, { flexDirection: "column", alignItems: "stretch" }]}>
+      <Text style={[styles.rowLabel, { color: t.text }, { marginBottom: 6 }]}>{label}</Text>
+      {children}
+    </View>
+  );
+}
+
+export default function SettingsScreen() {
+  const store = useStore();
+  const t = useTheme();
+  const snack = useSnackbar();
+  const [showAll, setShowAll] = useState(false);
+  const [pinModal, setPinModal] = useState<"set" | "change" | "remove" | null>(null);
+  const [pin1, setPin1] = useState("");
+  const [pin2, setPin2] = useState("");
+  const visible = showAll ? SHELL_THEMES : SHELL_THEMES.slice(0, 6);
+  const folders = store.folderNames();
+
+
+
+  return (
+    <View style={[styles.root, { backgroundColor: t.bg }]}>
+      <View style={[styles.header, { backgroundColor: t.sidebar, borderBottomColor: t.border }]}>
+        <Pressable onPress={() => router.back()} hitSlop={8} style={styles.hbtn}>
+          <Ionicons name="chevron-back" size={22} color={t.text} />
+        </Pressable>
+        <Text style={[styles.headerTitle, { color: t.text }]}>Settings</Text>
+      </View>
+      <ScrollView contentContainerStyle={{ padding: 16 }}>
+        <Section title="APPEARANCE — THEME" t={t}>
+          <View style={styles.themeGrid}>
+            {visible.map((th) => {
+              const active = store.prefs.themeId === th.id;
+              const c = th.colors;
+              return (
+                <Pressable key={th.id} onPress={() => store.setPrefs({ themeId: th.id })} style={styles.themeCell}>
+                  <View style={[styles.themeCard, { backgroundColor: c.window, borderColor: active ? c.accent : c.border, borderWidth: active ? 2 : 1 }]}>
+                    <View style={{ flexDirection: "row", gap: 3 }}>
+                      <View style={{ width: 14, height: 14, borderRadius: 4, backgroundColor: c.sidebar }} />
+                      <View style={{ flex: 1, height: 14, borderRadius: 4, backgroundColor: c.card, borderWidth: 1, borderColor: c.border }} />
+                    </View>
+                    <View style={{ width: 20, height: 5, borderRadius: 3, backgroundColor: c.accent, marginTop: 5 }} />
+                  </View>
+                  <Text style={{ color: active ? t.accent : t.sub, fontSize: 11, marginTop: 4 }} numberOfLines={1}>{th.name}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          {!showAll && (
+            <Pressable onPress={() => setShowAll(true)} style={styles.moreBtn}>
+              <Text style={{ color: t.accent, fontSize: 13 }}>View more ({SHELL_THEMES.length - 6})</Text>
+            </Pressable>
+          )}
+        </Section>
+
+        <Section title="COLOUR FILTER" t={t}>
+          <View style={styles.chipRow}>
+            {COLOR_FILTERS.map((f) => {
+              const active = store.prefs.filterId === f.id;
+              return (
+                <Pressable key={f.id} onPress={() => store.setPrefs({ filterId: f.id })}
+                  style={[styles.chip, { borderColor: active ? t.accent : t.border, backgroundColor: active ? t.accent + "22" : "transparent" }]}>
+                  <Text style={{ color: active ? t.accent : t.text, fontSize: 13 }}>{f.name}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </Section>
+
+        <Section title="NOTES" t={t}>
+          <Row label="Sort by" t={t}>
+            <View style={styles.chipRow}>
+              {(["updated", "created", "title", "folder"] as SortOption[]).map((s) => (
+                <Pressable key={s} onPress={() => store.setPrefs({ sortBy: s })}
+                  style={[styles.chip, { borderColor: store.prefs.sortBy === s ? t.accent : t.border }]}>
+                  <Text style={{ color: store.prefs.sortBy === s ? t.accent : t.text, fontSize: 13, textTransform: "capitalize" }}>{s}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </Row>
+          <Row label="Pinned first" t={t}>
+            <Pressable onPress={() => store.setPrefs({ pinnedFirst: !store.prefs.pinnedFirst })}>
+              <Ionicons name={store.prefs.pinnedFirst ? "checkbox" : "square-outline"} size={22} color={store.prefs.pinnedFirst ? t.accent : t.sub} />
+            </Pressable>
+          </Row>
+          <Row label="Default folder" t={t}>
+            <View style={styles.chipRow}>
+              {["", ...store.folderNames()].map((f) => (
+                <Pressable key={f || "none"} onPress={() => store.setPrefs({ defaultFolder: f })}
+                  style={[styles.chip, { borderColor: store.prefs.defaultFolder === f ? t.accent : t.border }]}>
+                  <Text style={{ color: store.prefs.defaultFolder === f ? t.accent : t.text, fontSize: 13 }}>{f || "None"}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </Row>
+          <Row label="Daily word goal" t={t}>
+            <View style={styles.chipRow}>
+              {[0, 250, 500, 1000].map((v) => (
+                <Pressable key={v} onPress={() => store.setPrefs({ wordGoal: v })}
+                  style={[styles.chip, { borderColor: store.prefs.wordGoal === v ? t.accent : t.border }]}>
+                  <Text style={{ color: store.prefs.wordGoal === v ? t.accent : t.text, fontSize: 13 }}>{v === 0 ? "Off" : v}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </Row>
+          <Row label="Display zoom" t={t}>
+            <View style={styles.chipRow}>
+              {[0.75, 0.85, 0.95, 1.05, 1.15, 1.25, 1.35, 1.5].map((v) => (
+                <Pressable key={v} onPress={() => store.setPrefs({ textScale: v })}
+                  style={[styles.chip, { borderColor: store.prefs.textScale === v ? t.accent : t.border }]}>
+                  <Text style={{ color: store.prefs.textScale === v ? t.accent : t.text, fontSize: 13 }}>{Math.round(v * 100)}%</Text>
+                </Pressable>
+              ))}
+            </View>
+          </Row>
+          <Row label="Font" t={t}>
+            <View style={styles.chipRow}>
+              <Pressable onPress={() => store.setPrefs({ fontFamily: "" })}
+                style={[styles.chip, { borderColor: !store.prefs.fontFamily ? t.accent : t.border }]}>
+                <Text style={{ color: !store.prefs.fontFamily ? t.accent : t.text, fontSize: 13 }}>System</Text>
+              </Pressable>
+              {APP_FONTS.map((f) => (
+                <Pressable key={f.id} onPress={() => store.setPrefs({ fontFamily: f.id })}
+                  style={[styles.chip, { borderColor: store.prefs.fontFamily === f.id ? t.accent : t.border }]}>
+                  <Text style={{ color: store.prefs.fontFamily === f.id ? t.accent : t.text, fontSize: 13, fontFamily: f.id }}>{f.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            {store.prefs.fontFamily ? (
+              <Text style={{ color: t.sub, fontSize: 13, marginTop: 8, fontFamily: store.prefs.fontFamily }}>
+                The quick brown fox jumps over the lazy dog — 0123456789
+              </Text>
+            ) : null}
+          </Row>
+          <Row label="Ascending" t={t}>
+            <Pressable onPress={() => store.setPrefs({ sortAsc: !store.prefs.sortAsc })}>
+              <Ionicons name={store.prefs.sortAsc ? "arrow-up" : "arrow-down"} size={20} color={t.sub} />
+            </Pressable>
+          </Row>
+        </Section>
+
+        <Section title="FOLDERS" t={t}>
+          {folders.length === 0 && <Text style={{ color: t.sub, fontSize: 13 }}>No folders yet</Text>}
+          {folders.map((f) => (
+            <View key={f} style={styles.row}>
+              <Ionicons name="folder-outline" size={16} color={t.sub} />
+              <Text style={[styles.rowLabel, { color: t.text, flex: 1 }]}>{f}</Text>
+              <Pressable onPress={() => Alert.alert("Delete folder?", `Notes in "${f}" move to All Notes.`, [
+                { text: "Cancel", style: "cancel" },
+                { text: "Delete", style: "destructive", onPress: () => store.deleteFolder(f) },
+              ])} hitSlop={8}>
+                <Ionicons name="trash-outline" size={16} color={t.danger} />
+              </Pressable>
+            </View>
+          ))}
+        </Section>
+
+        <Section title="ABOUT" t={t}>
+          <Row label="App" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>Rama Open Notes Mobile</Text>
+          </Row>
+          <Row label="Version" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{Constants.expoConfig?.version ?? "1.0.0"}</Text>
+          </Row>
+          <Row label="Expo SDK" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{Constants.expoConfig?.sdkVersion ?? "—"}</Text>
+          </Row>
+        </Section>
+
+        <Section title="TEMPLATES" t={t}>
+          {store.prefs.customTemplates.length === 0 && (
+            <Text style={{ color: t.sub, fontSize: 13 }}>No custom templates — save one from any note&rsquo;s meta panel</Text>
+          )}
+          {store.prefs.customTemplates.map((tpl) => (
+            <View key={tpl.name} style={{ flexDirection: "row", alignItems: "center", paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border, gap: 8 }}>
+              <Text style={{ color: t.text, fontSize: 14, flex: 1 }} numberOfLines={1}>{tpl.name}</Text>
+              <Pressable onPress={() => store.setPrefs({ customTemplates: store.prefs.customTemplates.filter((x) => x.name !== tpl.name) })} hitSlop={6}>
+                <Ionicons name="trash-outline" size={16} color={t.danger} />
+              </Pressable>
+            </View>
+          ))}
+        </Section>
+
+        <Section title="STATISTICS" t={t}>
+          <Row label="Notes" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{store.activeNotes().length} active · {store.notes.filter((n) => n.deletedAt !== null).length} in trash</Text>
+          </Row>
+          <Row label="Folders" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{store.folderNames().length}</Text>
+          </Row>
+          <Row label="Words" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{store.activeNotes().reduce((a, n) => a + (n.body.trim() ? n.body.trim().split(/\s+/).length : 0), 0).toLocaleString()}</Text>
+          </Row>
+          <Row label="Pinned" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{store.activeNotes().filter((n) => n.pinned).length}</Text>
+          </Row>
+          <Row label="Locked" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{store.activeNotes().filter((n) => n.locked).length}</Text>
+          </Row>
+          <Row label="Attachments" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{store.activeNotes().reduce((a, n) => a + n.images.length + n.files.length, 0)}</Text>
+          </Row>
+        </Section>
+
+        <Section title="PRIVACY" t={t}>
+          <Row label="Haptic feedback" t={t}>
+            <Pressable onPress={() => store.setPrefs({ haptics: !store.prefs.haptics })}>
+              <Text style={{ color: store.prefs.haptics ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>
+                {store.prefs.haptics ? "On" : "Off"}
+              </Text>
+            </Pressable>
+          </Row>
+          <Row label="App lock" t={t}>
+            {store.prefs.passcodeHash ? (
+              <View style={{ flexDirection: "row", gap: 14 }}>
+                <Pressable onPress={() => { setPin1(""); setPin2(""); setPinModal("change"); }}>
+                  <Text style={{ color: t.accent, fontSize: 14 }}>Change</Text>
+                </Pressable>
+                <Pressable onPress={() => { setPinModal("remove"); setPin1(""); setPin2(""); }}>
+                  <Text style={{ color: t.danger, fontSize: 14 }}>Disable</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable onPress={() => { setPin1(""); setPin2(""); setPinModal("set"); }}>
+                <Text style={{ color: t.accent, fontSize: 14 }}>Enable PIN lock</Text>
+              </Pressable>
+            )}
+          </Row>
+        </Section>
+
+        <Section title="DATA" t={t}>
+          <Pressable style={styles.actionRow} onPress={async () => {
+            try { await Share.share({ message: store.exportJSON() }); store.setPrefs({ lastExportAt: Date.now() }); } catch {}
+          }}>
+            <Ionicons name="share-outline" size={18} color={t.accent} />
+            <Text style={{ color: t.text, fontSize: 15 }}>Export all notes (JSON)</Text>
+          </Pressable>
+          {store.prefs.lastExportAt > 0 && (
+            <Text style={{ color: t.sub, fontSize: 12, marginTop: -8, marginBottom: 8, marginLeft: 30 }}>
+              Last exported {new Date(store.prefs.lastExportAt).toLocaleString()}
+            </Text>
+          )}
+          <Pressable style={styles.actionRow} onPress={async () => {
+            const res = await DocumentPicker.getDocumentAsync({ type: "application/json", copyToCacheDirectory: true });
+            if (res.canceled || !res.assets?.[0]) return;
+            try {
+              const fs = await import("expo-file-system/legacy");
+              const text = await fs.readAsStringAsync(res.assets[0].uri);
+              const added = await store.importJSON(text);
+              snack.show(`${added} note(s) imported`);
+            } catch {
+              snack.show("Import failed — invalid file");
+            }
+          }}>
+            <Ionicons name="download-outline" size={18} color={t.accent} />
+            <Text style={{ color: t.text, fontSize: 15 }}>Import notes (JSON)</Text>
+          </Pressable>
+          <Pressable style={styles.actionRow} onPress={async () => {
+            const res = await DocumentPicker.getDocumentAsync({ type: "text/markdown,text/plain", copyToCacheDirectory: true });
+            if (res.canceled || !res.assets?.[0]) return;
+            try {
+              const fs = await import("expo-file-system/legacy");
+              const text = await fs.readAsStringAsync(res.assets[0].uri);
+              const name = res.assets[0].name?.replace(/\.(md|markdown|txt)$/i, "") || "Imported";
+              store.createNote({ title: name, body: text });
+              snack.show("Markdown imported");
+            } catch { snack.show("Import failed"); }
+          }}>
+            <Ionicons name="document-text-outline" size={18} color={t.accent} />
+            <Text style={{ color: t.text, fontSize: 15 }}>Import Markdown / Text file</Text>
+          </Pressable>
+          <Pressable style={styles.actionRow} onPress={() => {
+            Alert.alert("Reset all data?", "This permanently deletes every note, folder, tag, template, and preference. This cannot be undone.", [
+              { text: "Cancel", style: "cancel" },
+              { text: "Reset everything", style: "destructive", onPress: async () => { await store.resetAll(); snack.show("All data reset"); } },
+            ]);
+          }}>
+            <Ionicons name="trash-outline" size={18} color={t.danger} />
+            <Text style={{ color: t.danger, fontSize: 15 }}>Reset all data</Text>
+          </Pressable>
+        </Section>
+      </ScrollView>
+
+      {/* passcode modal */}
+      {pinModal && (
+        <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center" }}>
+          <View style={{ width: "80%", borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, backgroundColor: t.card, padding: 20 }}>
+            <Text style={{ color: t.text, fontSize: 16, fontWeight: "600", marginBottom: 12 }}>
+              {pinModal === "remove" ? "Disable app lock?" : pinModal === "change" ? "New PIN" : "Set PIN lock"}
+            </Text>
+            {pinModal !== "remove" && (
+              <>
+                <PinField label="PIN (4-8 digits)" value={pin1} onChange={setPin1} theme={t} />
+                <PinField label="Confirm PIN" value={pin2} onChange={setPin2} theme={t} />
+              </>
+            )}
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 10, marginTop: 14 }}>
+              <Pressable onPress={() => setPinModal(null)} style={{ paddingVertical: 8, paddingHorizontal: 14 }}>
+                <Text style={{ color: t.sub }}>Cancel</Text>
+              </Pressable>
+              <Pressable onPress={async () => {
+                if (pinModal === "remove") { store.setPrefs({ passcodeHash: "" }); setPinModal(null); snack.show("App lock disabled"); return; }
+                if (pin1.length < 4 || pin1 !== pin2) { snack.show("PINs must match (min 4 digits)"); return; }
+                store.setPrefs({ passcodeHash: await hashPasscode(pin1) });
+                setPinModal(null); snack.show("App lock enabled");
+              }} style={{ paddingVertical: 8, paddingHorizontal: 14 }}>
+                <Text style={{ color: t.accent, fontWeight: "600" }}>Save</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function PinField({ label, value, onChange, theme }: any) {
+  return (
+    <View style={{ marginBottom: 10 }}>
+      <Text style={{ color: theme.sub, fontSize: 12, marginBottom: 4 }}>{label}</Text>
+      <TextInput
+        style={{ borderWidth: 1, borderRadius: 10, borderColor: theme.border, paddingHorizontal: 12, paddingVertical: 10, color: theme.text, fontSize: 16, letterSpacing: 4 }}
+        value={value} onChangeText={(v) => onChange(v.replace(/[^0-9]/g, "").slice(0, 8))}
+        keyboardType="number-pad" secureTextEntry maxLength={8}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingTop: 50, paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  hbtn: { padding: 8 },
+  headerTitle: { fontSize: 16, fontWeight: "600", marginLeft: 6 },
+  section: { fontSize: 11, fontWeight: "700", letterSpacing: 1, marginBottom: 8, marginLeft: 4 },
+  card: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 12 },
+  themeGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  themeCell: { width: "30%", alignItems: "center" },
+  themeCard: { width: "100%", height: 44, borderRadius: 10, padding: 6, justifyContent: "space-between" },
+  moreBtn: { marginTop: 10, alignItems: "center" },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  chip: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
+  row: { flexDirection: "row", alignItems: "center", paddingVertical: 8, gap: 8 },
+  rowLabel: { fontSize: 14, flex: 1 },
+  actionRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 },
+});

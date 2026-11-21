@@ -1,0 +1,37 @@
+import * as FileSystem from "expo-file-system/legacy";
+import { uid } from "./id";
+
+export const TEXT_KINDS = new Set(["txt","md","markdown","json","csv","html","htm","xml","swift","c","h","cpp","hpp","ts","tsx","js","jsx","py","rb","go","rs","java","kt","css","scss","less","sql","sh","log","tex","rtf","yaml","yml","ini","cfg","env","lua","php","toml"]);
+export const KIND_ICONS: Record<string, string> = {
+  pdf: "document-text", md: "logo-markdown", markdown: "logo-markdown", txt: "document-text-outline",
+  json: "code-slash", csv: "grid-outline", html: "code", xml: "code", swift: "logo-apple",
+  c: "code", cpp: "code", h: "code", ts: "code", tsx: "code", js: "logo-javascript", jsx: "logo-javascript",
+  py: "code", rb: "code", go: "code", rs: "code", java: "code", kt: "code", css: "color-palette", scss: "color-palette",
+  sql: "server", sh: "terminal", log: "document", tex: "document", rtf: "document", yaml: "code", yml: "code",
+  doc: "document", docx: "document", pages: "document", default: "attach",
+};
+export function kindOf(name: string): string {
+  const m = /\.([a-z0-9]+)$/i.exec(name || "");
+  return (m?.[1] ?? "").toLowerCase();
+}
+export function isTextKind(kind: string) { return TEXT_KINDS.has(kind); }
+
+export async function importFiles(uris: { uri: string; name?: string | null }[]): Promise<{ name: string; path: string; kind: string; body: string }[]> {
+  const dir = `${FileSystem.documentDirectory}files/`;
+  await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+  const out = [];
+  for (const a of uris) {
+    const orig = a.name || "file";
+    const kind = kindOf(orig);
+    const dest = `${dir}${uid()}_${orig.replace(/[^\w.-]+/g, "_")}`;
+    await FileSystem.copyAsync({ from: a.uri, to: dest });
+    let body = "";
+    if (isTextKind(kind)) body = await FileSystem.readAsStringAsync(dest).catch(() => "");
+    out.push({ name: orig, path: dest, kind, body });
+  }
+  return out;
+}
+
+export async function writeFileNote(path: string, content: string) {
+  await FileSystem.writeAsStringAsync(path, content);
+}

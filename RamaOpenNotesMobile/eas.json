@@ -12,8 +12,9 @@
     },
     "production": {
       "autoIncrement": true,
+      "channel": "production",
       "android": { "buildType": "app-bundle" }
     }
   },
-  "submit": { "production": {} }
+  "submit": { "production": { "android": { "releaseStatus": "draft" } } }
 }

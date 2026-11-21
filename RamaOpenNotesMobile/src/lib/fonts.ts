@@ -36,7 +36,12 @@ const FONT_ASSETS = {
 };
 
 export function useAppFonts() {
-  return useFonts(Object.values(FONT_ASSETS).reduce((acc, f) => ({ ...acc, ...f }), {}));
+  return useFonts({
+    ...Object.values(FONT_ASSETS).reduce((acc, f) => ({ ...acc, ...f }), {}),
+    // "RamaDefault" is referenced by note/card styles — alias it to Inter
+    RamaDefault: Inter_400Regular,
+    "RamaDefault-Bold": Inter_700Bold,
+  });
 }
 
 function currentFontFamily(bold: boolean): string | null {

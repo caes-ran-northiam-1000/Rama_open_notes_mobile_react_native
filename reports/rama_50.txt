@@ -1,0 +1,150 @@
+RAMA OPEN NOTES MOBILE — 50 RECOMMENDATIONS (fresh audit)
+=========================================================
+Basis: full read of src/ (~4,000 LOC), app.json, eas.json, widget/.
+Supersedes the previous list — these are new findings, several are
+actual bugs verified in code.
+
+BUGS & CORRECTNESS
+ 1. _layout.tsx mounts <LockScreen> five extra times inside <Stack>
+    (lines 39/46/48/50/52) plus once outside — dead duplicate renders;
+    consolidate to a single overlay outside the navigator.
+ 2. Journal-prompt notification freezes promptOfDay() at schedule time —
+    the "daily" reminder repeats the same prompt forever; reschedule
+    daily or compute content per-fire.
+ 3. No notification-response listener anywhere: reminders carry
+    data.noteId and journal prompts carry data.journal, but tapping a
+    notification does nothing. Add deep-link routing.
+ 4. restoreNote() never re-arms the reminder — trashNote() cancels the
+    OS notification and restoring leaves the note silently unreminded.
+ 5. renameFolder() updates f.name but not children's parent pointers —
+    subfolders silently detach to root level.
+ 6. importJSON() replaces the whole folders array — importing a backup
+    wipes folders created after the export. Merge instead of replace.
+ 7. importJSON() skips two load()-time steps: base64→disk image
+    migration and reminder re-arming — imported notes can carry
+    reminders that never fire and images stuck inside AsyncStorage.
+ 8. A note with locked=true but empty pinHash + app lock disabled gets
+    expectedHash="" which no PIN can match — permanently unopenable;
+    add a recovery path.
+ 9. Duplicate note shares attachment file paths — deleting a file in
+    one copy breaks the other's attachment; deep-copy files on
+    duplicate (editor path already copies images/files refs, not bytes).
+10. deleteNoteForever()/emptyTrash() remove the note record but never
+    delete its disk files/images — permanent storage leak.
+11. applyMarkdown() has three identical __TABLE__ branches (dead code)
+    and buildTable() emits box-drawing ASCII, not a markdown pipe table
+    — preview never renders it as a table.
+12. fontFamily "RamaDefault" is referenced in ~13 styles across
+    index.tsx, note/[id].tsx, MarkdownText.tsx but is never registered
+    in fonts.ts — silently falls back; register it or remove it.
+13. shareToJournal / journalPrompt prefs are written via `as any` and
+    are missing from the Preferences interface — untyped config that
+    can silently break.
+14. Photo/file imports ignore the active folder and defaultFolder —
+    everything lands in All Notes regardless of context.
+15. Root layout scales the entire app via transform — fights modal
+    positioning, safe areas, and status bar; scope zoom to content or
+    use per-surface textScale instead.
+
+DATA & STORAGE
+16. updateNote() mutates this.notes[i] in place — the array identity
+    never changes, so useMemo([store.notes]) selectors go stale after
+    edits. Return new arrays or add a store version counter.
+17. persist() JSON.stringifies all three keys on every debounced
+    keystroke save and every setPrefs — debounce writes and skip
+    unchanged keys.
+18. revisions live inline in the notes blob — 10 full title+body
+    snapshots per note multiply storage; move to a separate key or
+    cap by bytes.
+19. store.load() parses the whole notes array on the JS thread and
+    runs saveImageToDisk serially per image — ANR/jank on large
+    libraries; chunk and yield the migration.
+20. exportJSON() embeds prefs including passcodeHash — backups leak
+    the app-lock hash; strip secrets before export.
+21. exportJSON() writes version:1 but importJSON() ignores it — add a
+    version check + migration hook now, before v2 exists.
+22. uid() is timestamp+Math.random — use expo-crypto randomUUID for
+    collision-safe ids.
+23. A corrupted AsyncStorage key hits `catch { /* first run */ }` and
+    silently yields an empty store — keep a last-good backup copy or
+    at least surface a recovery warning.
+
+EDITOR
+24. Preview mode wraps <MarkdownView> (block-level Views) inside a
+    <Text> — invalid nesting causes layout quirks; render preview in
+    a View container.
+25. Markdown renderer lacks images (![alt](uri)), tappable links,
+    strikethrough, highlight, and underline — extend renderInline +
+    MarkdownView.
+26. applyMarkdown() with an empty selection inserts `****`, `` `` ``,
+    etc. leaving the caret outside the markers — place caret inside
+    the empty pair instead.
+27. The floating selection toolbar keys off selection.end>start but
+    selection is never cleared on blur/scroll — stale toolbar can
+    linger; reset on focus loss.
+28. Find-in-note sets selection but never scrolls — matches outside
+    the viewport are unreachable; add scrollTo for the active match.
+29. Slash menu opens only when the current line is exactly "/" —
+    retype-friendly trigger: show on "/" prefix and filter commands
+    as you type.
+30. Autosave has two write paths (scheduleSave patch vs unmount
+    persistAll full-write) — unify so each edit produces one
+    updateNote/emit.
+31. updatedAt bumps on every autosave burst — "Recently edited"
+    ordering churns while typing; bump only on blur or after a
+    longer idle.
+32. Body TextInput has no writing preferences — add toggles for
+    autocorrect, smart quotes/dashes, and spellcheck.
+33. Voice recorder has no elapsed timer, pause/resume, level meter,
+    or cancel-without-saving — recordings can only stop-and-keep.
+34. Only the newest audio file gets a header play widget — older
+    voice memos in the same note have no playback affordance.
+35. AudioNotePlayer lacks a seek bar, playback-speed control, and
+    never calls setAudioModeAsync for playback — silent-switch can
+    mute it and users can't scrub.
+36. PdfViewer has no password handling, page indicator, or outline —
+    encrypted/protected PDFs dead-end on a blank viewer.
+37. "Copy as HTML" escapes the raw markdown and drops all inline
+    formatting — generate HTML from the same block parser the
+    preview uses.
+38. Export/share of a note is raw markdown text only — no rendered
+    HTML/PDF export path for sharing polished output.
+
+ORGANIZATION & UX
+39. Locked notes expose title, body excerpt, tags, and folder in the
+    grid, list, search results, and "On this day" — mask locked-note
+    content until unlocked.
+40. Photo-notes (images[]) show only an icon on cards/rows — render
+    a first-image thumbnail like file-notes already do.
+41. No manual note ordering — sorting is field-based only; add a
+    position field for drag-to-reorder.
+42. Folders are keyed by name string with only two UI levels —
+    rename collisions, same-name folders in different parents, and
+    deeper nesting all break; move to id+parent tree with icons.
+43. Tags are comma-separated, capped at 10, with no autocomplete —
+    add tag suggestions in the editor meta panel.
+44. Search supports only in:/tag: tokens — add has:image,
+    has:file, is:locked, before:/after: date operators.
+45. Search highlight marks only the first match per text segment —
+    highlight all occurrences.
+46. Home recomputes query+sort+gridRows on every store emit with no
+    pagination — window the list and memoize NoteCard/NoteRow.
+47. Settings lacks outbound links (privacy policy, licenses,
+    support) and shows raw expoConfig internals in About.
+48. Trash purges silently at 30 days — show days-remaining per note
+    and a pre-purge warning.
+
+PLATFORM & RELEASE
+49. app.json sets userInterfaceStyle:"light" — system dark mode is
+    ignored for native chrome; set "automatic" since the app has its
+    own theming. Also missing iOS usage strings
+    (NSMicrophoneUsageDescription, NSPhotoLibraryUsageDescription) —
+    App Store will reject without them.
+50. Widget clickAction "rama-notes://new" has no matching route or
+    handler — tapping the home-screen widget likely dead-ends; add
+    a /new quick-capture route. Also: no notification channel config
+    for Android, no expo-updates OTA channel, no unit tests for the
+    pure store/journal/markdown logic, and eas.json submit.production
+    is empty — batch these release-readiness gaps together.
+
+Generated from direct code inspection — RamaOpenNotesMobile.

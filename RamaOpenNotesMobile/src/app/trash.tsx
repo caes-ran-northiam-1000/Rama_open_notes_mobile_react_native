@@ -13,6 +13,9 @@ function daysAgo(ts: number): string {
   const d = Math.floor((Date.now() - ts) / 86400_000);
   return d === 0 ? "today" : d === 1 ? "yesterday" : `${d} days`;
 }
+function daysUntilPurge(ts: number): number {
+  return Math.max(0, 30 - Math.floor((Date.now() - ts) / 86400_000));
+}
 function displayTitle(n: Note): string {
   if (n.title.trim()) return n.title;
   const first = n.body.split("\n").map((l) => l.replace(/^[#>*\-\[\]\s]+/, "").trim()).find(Boolean);
@@ -70,7 +73,7 @@ export default function TrashScreen() {
           data={notes}
           keyExtractor={(n) => n.id}
           contentContainerStyle={{ padding: 12, gap: 8 }}
-          renderItem={({ item }) => <TrashRow note={item} selected={selectMode && selected.has(item.id)} onPress={selectMode ? () => setSelected((p) => { const n = new Set(p); n.has(item.id) ? n.delete(item.id) : n.add(item.id); return n; }) : undefined} />}
+          renderItem={({ item }) => <TrashRow note={item} selected={selectMode && selected.has(item.id)} onPress={selectMode ? () => setSelected((p) => { const n = new Set(p); if (n.has(item.id)) n.delete(item.id); else n.add(item.id); return n; }) : undefined} />}
         />
         <EdgeFadeOverlay edges={["top", "bottom"]} />
         </View>
@@ -90,7 +93,12 @@ function TrashRow({ note, selected, onPress }: { note: Note; selected?: boolean;
           {displayTitle(note)}
         </Text>
         <Text style={{ color: t.sub, fontSize: 12 }} numberOfLines={1}>{note.body}</Text>
-        <Text style={{ color: t.sub, fontSize: 10, marginTop: 2 }}>Deleted {daysAgo(note.deletedAt ?? 0)} ago{note.folder ? " · " + note.folder : ""}</Text>
+        <Text style={{ color: t.sub, fontSize: 10, marginTop: 2 }}>
+          Deleted {daysAgo(note.deletedAt ?? 0)} ago{(() => {
+            const daysLeft = daysUntilPurge(note.deletedAt ?? 0);
+            return daysLeft > 0 ? ` · auto-deletes in ${daysLeft}d` : " · purges on next launch";
+          })()}{note.folder ? " · " + note.folder : ""}
+        </Text>
       </View>
       <Pressable onPress={() => { store.restoreNote(note.id); snack.show("Note restored"); }} hitSlop={6} style={styles.iconBtn}>
         <Ionicons name="arrow-undo-outline" size={18} color={t.accent} />

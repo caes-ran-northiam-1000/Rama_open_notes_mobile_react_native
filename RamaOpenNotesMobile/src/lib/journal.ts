@@ -1,4 +1,4 @@
-import { Note } from "./types";
+import type { Note } from "./types";
 
 export const JOURNAL_FOLDER = "Journal";
 

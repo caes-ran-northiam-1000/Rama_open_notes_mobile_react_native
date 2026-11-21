@@ -17,12 +17,16 @@ import { PressableScale, FadeIn, PopIn } from "../components/Animated";
 import { EdgeFadeOverlay } from "../components/EdgeFade";
 import { useShareIntent } from "expo-share-intent";
 import { JOURNAL_FOLDER, promptOfDay, journalEntryFor, onThisDay, JOURNAL_CARD_BODY } from "../lib/journal";
-import { tap, success, warn } from "../lib/haptics";
+import { success, warn } from "../lib/haptics";
 
 function displayTitle(n: Note): string {
+  if (n.locked) return "Locked note";
   if (n.title.trim()) return n.title;
   const first = n.body.split("\n").map((l) => l.replace(/^[#>*\-\[\]\s]+/, "").trim()).find(Boolean);
   return first ? first.slice(0, 60) : "Untitled";
+}
+function displayBody(n: Note): string {
+  return n.locked ? "" : n.body;
 }
 
 const TEMPLATES: { name: string; icon: string; title: string; body: string }[] = [
@@ -74,12 +78,12 @@ export default function HomeScreen() {
         if (files.length) {
           const imported = await importFiles(files.map((f: any) => ({ uri: f.path ?? f.uri, name: f.fileName ?? f.name })));
           for (const f of imported) {
-            store.createNote({ title: f.name.replace(/\.[^.]+$/, ""), body: isTextKind(f.kind) ? f.body : "", fileName: f.name, filePath: f.path, fileKind: f.kind });
+            store.createNote({ title: f.name.replace(/\.[^.]+$/, ""), body: isTextKind(f.kind) ? f.body : "", fileName: f.name, filePath: f.path, fileKind: f.kind, folder: folder ?? store.prefs.defaultFolder });
           }
           snack.show(`Imported ${imported.length} shared file${imported.length === 1 ? "" : "s"}`); success();
         } else if (shareIntent.text?.trim()) {
           const lines = shareIntent.text.trim().split("\n");
-          store.createNote({ title: lines[0].slice(0, 60) || "Shared note", body: lines.slice(1).join("\n"), folder: (store.prefs as any).shareToJournal ? JOURNAL_FOLDER : undefined });
+          store.createNote({ title: lines[0].slice(0, 60) || "Shared note", body: lines.slice(1).join("\n"), folder: (store.prefs as any).shareToJournal ? JOURNAL_FOLDER : (folder ?? store.prefs.defaultFolder) });
           snack.show("Shared text saved as note"); success();
         }
       } catch {}
@@ -110,7 +114,8 @@ export default function HomeScreen() {
       const base = fileMode ? q.filter((n) => !!n.fileName) : q;
       return smart ? base.filter(smart) : base;
     },
-    [store, store.notes, store.prefs, folder, search, tagFilter, fileMode, smart]
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- store.rev is the change signal; store.notes mutates in place
+    [store, store.rev, folder, search, tagFilter, fileMode, smart]
   );
   // group list-mode notes into date buckets
   const listData = useMemo(() => {
@@ -136,7 +141,8 @@ export default function HomeScreen() {
       b.items.forEach((n) => out.push({ type: "note", note: n }));
     }
     return out;
-  }, [notes, store.prefs.viewMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- store.rev is the change signal
+  }, [notes, store.prefs.viewMode, store.rev]);
   // grid mode: rows of pseudo-randomly 2 or 3 cards (seeded by note ids — pure)
   const gridRows = useMemo(() => {
     const rows: Note[][] = [];
@@ -156,14 +162,10 @@ export default function HomeScreen() {
 
   const countFor = (f: string | null) => {
     if (f === null) return store.activeNotes().length;
-    const names = new Set([f, ...store.folders.filter((x) => x.parent === f).map((x) => x.name)]);
+    const names = store.folderFamily(f);
     return store.activeNotes().filter((n) => names.has(n.folder)).length;
   };
 
-  const createNote = () => {
-    const n = store.createNote({ folder: folder ?? "" });
-    router.push(`/note/${n.id}`);
-  };
 
   const importNotes = async (kind: "json" | "text" | "photos" | "audio" | "docs") => {
     setImporting(true);
@@ -188,7 +190,7 @@ export default function HomeScreen() {
       }
       let n = 0;
       for (let i = 0; i < uris.length; i += 30) {
-        store.createNote({ title: `Photos — ${new Date().toLocaleDateString()}`, body: "", images: uris.slice(i, i + 30) });
+        store.createNote({ title: `Photos — ${new Date().toLocaleDateString()}`, body: "", images: uris.slice(i, i + 30), folder: folder ?? store.prefs.defaultFolder });
         n++;
       }
       snack.show(`Imported ${uris.length} photo${uris.length === 1 ? "" : "s"} in ${n} note${n === 1 ? "" : "s"}`); success();
@@ -201,7 +203,7 @@ export default function HomeScreen() {
       for (const a of res.assets) { try { uris.push(a.uri); } catch {} }
       let n = 0;
       for (let i = 0; i < uris.length; i += 30) {
-        store.createNote({ title: `Photos — ${new Date().toLocaleDateString()}`, body: "", images: uris.slice(i, i + 30) });
+        store.createNote({ title: `Photos — ${new Date().toLocaleDateString()}`, body: "", images: uris.slice(i, i + 30), folder: folder ?? store.prefs.defaultFolder });
         n++;
       }
       snack.show(`Imported ${uris.length} photo${uris.length === 1 ? "" : "s"} in ${n} note${n === 1 ? "" : "s"}`); success();
@@ -217,6 +219,7 @@ export default function HomeScreen() {
           title: f.name.replace(/\.[^.]+$/, ""),
           body: isTextKind(f.kind) ? f.body : "",
           fileName: f.name, filePath: f.path, fileKind: f.kind,
+          folder: folder ?? store.prefs.defaultFolder,
         });
         added++;
       }
@@ -230,23 +233,9 @@ export default function HomeScreen() {
       <DrawerSection title="FOLDERS">
         <DrawerItem icon="albums-outline" label={`All Notes (${countFor(null)})`} active={folder === null} onPress={() => { setFolder(null); setFileMode(false); closeDrawer(); }} />
         {folderTree.map((f) => (
-          <React.Fragment key={f.name}>
-            <View style={{ flexDirection: "row", alignItems: "center" }}>
-              {f.children.length > 0 ? (
-                <Pressable onPress={() => setCollapsed((prev) => { const n = new Set(prev); n.has(f.name) ? n.delete(f.name) : n.add(f.name); return n; })} hitSlop={8} style={{ paddingHorizontal: 4 }}>
-                  <Ionicons name={collapsed.has(f.name) ? "chevron-forward" : "chevron-down"} size={14} color={t.sub} />
-                </Pressable>
-              ) : <View style={{ width: 22 }} />}
-              <View style={{ flex: 1 }}>
-                <DrawerItem icon="folder-outline" label={`${f.name} (${countFor(f.name)})`} active={folder === f.name} onPress={() => { setFolder(f.name); setFileMode(false); closeDrawer(); }} onLongPress={() => folderActions(f.name)} iconColor={NOTE_COLORS[folderColorOf(f.name)] ?? undefined} />
-              </View>
-            </View>
-            {!collapsed.has(f.name) && f.children.map((c) => (
-              <View key={c.name} style={{ paddingLeft: 22 }}>
-                <DrawerItem icon="folder-open-outline" label={`${c.name} (${countFor(c.name)})`} active={folder === c.name} onPress={() => { setFolder(c.name); setFileMode(false); closeDrawer(); }} onLongPress={() => folderActions(c.name)} iconColor={NOTE_COLORS[folderColorOf(c.name)] ?? undefined} />
-              </View>
-            ))}
-          </React.Fragment>
+          <FolderDrawerNode key={f.name} node={f as any} depth={0} folder={folder} collapsed={collapsed} setCollapsed={setCollapsed}
+            countFor={countFor} folderColorOf={folderColorOf} folderActions={folderActions}
+            onSelect={(name: string) => { setFolder(name); setFileMode(false); closeDrawer(); }} t={t} />
         ))}
         <DrawerItem icon="add-circle-outline" label="New Folder" onPress={() => { setFolderModal(true); closeDrawer(); }} />
       </DrawerSection>
@@ -297,7 +286,7 @@ export default function HomeScreen() {
       </DrawerSection>
       <DrawerSection title="SORT">
         <View style={{ flexDirection: "row", gap: 6, paddingHorizontal: 12, paddingBottom: 8 }}>
-          {(["updated", "created", "title"] as const).map((o) => (
+          {(["updated", "created", "title", "folder", "manual"] as const).map((o) => (
             <Pressable key={o} onPress={() => store.setPrefs({ sortBy: o })}
               style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, backgroundColor: store.prefs.sortBy === o ? t.accent + "33" : "transparent", borderWidth: 1, borderColor: store.prefs.sortBy === o ? t.accent : t.border }}>
               <Text style={{ color: store.prefs.sortBy === o ? t.accent : t.sub, fontSize: 11 }}>{o}</Text>
@@ -425,6 +414,10 @@ export default function HomeScreen() {
             keyExtractor={(r, i) => (r[0]?.id ?? "x") + "-" + i}
             contentContainerStyle={styles.grid}
             scrollEventThrottle={16}
+            windowSize={7}
+            maxToRenderPerBatch={10}
+            initialNumToRender={10}
+            removeClippedSubviews
             onScroll={onListScroll}
             onScrollEndDrag={bounceBack}
             onMomentumScrollEnd={bounceBack}
@@ -445,6 +438,10 @@ export default function HomeScreen() {
             keyExtractor={(it, i) => it.type === "header" ? `h-${it.label}` : it.note.id + "-" + i}
             contentContainerStyle={styles.grid}
             scrollEventThrottle={16}
+            windowSize={7}
+            maxToRenderPerBatch={10}
+            initialNumToRender={10}
+            removeClippedSubviews
             onScroll={onListScroll}
             onScrollEndDrag={bounceBack}
             onMomentumScrollEnd={bounceBack}
@@ -493,6 +490,15 @@ export default function HomeScreen() {
               {actionStep === "folder" ? "MOVE TO FOLDER" : (actionNote?.title || "UNTITLED").toUpperCase()}
             </Text>
             {actionStep === "main" ? (<>
+              {store.prefs.sortBy === "manual" && [
+                { icon: "arrow-up", label: "Move up", fn: () => store.moveNote(actionNote!.id, -1) },
+                { icon: "arrow-down", label: "Move down", fn: () => store.moveNote(actionNote!.id, 1) },
+              ].map((a: any) => (
+                <PressableScale key={a.label} onPress={() => { setActionNote(null); a.fn(); }} style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 10 }}>
+                  <Ionicons name={a.icon as any} size={18} color={t.text} />
+                  <Text style={{ color: t.text, fontSize: 15, flex: 1 }}>{a.label}</Text>
+                </PressableScale>
+              ))}
               {([
                 { icon: actionNote?.pinned ? "pin" : "pin-outline", label: actionNote?.pinned ? "Unpin" : "Pin", fn: () => store.updateNote(actionNote!.id, { pinned: !actionNote!.pinned }) },
                 { icon: "copy-outline", label: "Duplicate", fn: () => store.createNote({ title: (actionNote!.title || "Untitled") + " copy", body: actionNote!.body, folder: actionNote!.folder, tags: actionNote!.tags, color: actionNote!.color }) },
@@ -624,7 +630,10 @@ export default function HomeScreen() {
               <Pressable onPress={() => setRenameModal(null)} style={styles.modalBtn}><Text style={{ color: t.sub }}>Cancel</Text></Pressable>
               <Pressable onPress={() => {
                 const nn = renameValue.trim();
-                if (nn && renameModal) { store.renameFolder(renameModal, nn); if (folder === renameModal) setFolder(nn); }
+                if (nn && renameModal) {
+                  if (!store.renameFolder(renameModal, nn)) { snack.show("A folder with that name already exists"); warn(); }
+                  else if (folder === renameModal) setFolder(nn);
+                }
                 setRenameModal(null);
               }} style={styles.modalBtn}><Text style={{ color: t.accent, fontWeight: "600" }}>Save</Text></Pressable>
             </View>
@@ -643,7 +652,6 @@ export default function HomeScreen() {
         snack.show("Folder duplicated");
       } },
       { text: "Set Color", onPress: () => {
-        const cur = folderColorOf(name);
         Alert.alert("Folder color", undefined, [
           { text: "None", onPress: () => store.setFolderColor(name, "") },
           ...NOTE_COLOR_KEYS.filter((k) => k !== "dark").map((k) => ({
@@ -653,6 +661,13 @@ export default function HomeScreen() {
         ]);
       } },
       { text: "Rename", onPress: () => { setRenameValue(name); setRenameModal(name); } },
+      { text: "Set Icon", onPress: () => {
+        const icons = ["", "📁", "🗂️", "💼", "🎓", "🏠", "💡", "❤️", "⭐", "🚀"];
+        Alert.alert("Folder icon", undefined, [
+          ...icons.map((ic) => ({ text: ic || "None", onPress: () => store.setFolderIcon(name, ic) })),
+          { text: "Cancel", style: "cancel" as const },
+        ]);
+      } },
       { text: "Delete Folder", style: "destructive", onPress: () => {
         store.deleteFolder(name); if (folder === name) setFolder(null);
         snack.show("Folder deleted");
@@ -662,7 +677,7 @@ export default function HomeScreen() {
   }
 
   function toggleSelect(id: string) {
-    setSelected((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+    setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   }
   function bulkAction(kind: "pin" | "trash" | "move") {
     const ids = [...selected];
@@ -686,6 +701,37 @@ export default function HomeScreen() {
   }
 }
 
+/** Recursive drawer node — renders folder + nested children to any depth. */
+function FolderDrawerNode({ node, depth, folder, collapsed, setCollapsed, countFor, folderColorOf, folderActions, onSelect, t }: any) {
+  const hasKids = node.children.length > 0;
+  const isCollapsed = collapsed.has(node.name);
+  return (
+    <>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: depth * 18 }}>
+        {hasKids ? (
+          <Pressable onPress={() => setCollapsed((prev: Set<string>) => { const n = new Set(prev); if (n.has(node.name)) n.delete(node.name); else n.add(node.name); return n; })} hitSlop={8} style={{ paddingHorizontal: 4 }}>
+            <Ionicons name={isCollapsed ? "chevron-forward" : "chevron-down"} size={14} color={t.sub} />
+          </Pressable>
+        ) : <View style={{ width: 22 }} />}
+        <View style={{ flex: 1 }}>
+          <DrawerItem
+            icon={node.children.length ? "folder" : "folder-open-outline"}
+            label={`${node.icon ? node.icon + " " : ""}${node.name} (${countFor(node.name)})`}
+            active={folder === node.name}
+            onPress={() => onSelect(node.name)}
+            onLongPress={() => folderActions(node.name)}
+            iconColor={NOTE_COLORS[folderColorOf(node.name)] ?? undefined}
+          />
+        </View>
+      </View>
+      {!isCollapsed && node.children.map((c: any) => (
+        <FolderDrawerNode key={c.name} node={c} depth={depth + 1} folder={folder} collapsed={collapsed} setCollapsed={setCollapsed}
+          countFor={countFor} folderColorOf={folderColorOf} folderActions={folderActions} onSelect={onSelect} t={t} />
+      ))}
+    </>
+  );
+}
+
 function SwipeableNote({ note, query, selected, index = 0, onPress, onLongPress }: { note: Note; query?: string; selected?: boolean; index?: number; onPress: () => void; onLongPress?: () => void }) {
   const store = useStore();
   const t = useTheme();
@@ -701,7 +747,7 @@ function SwipeableNote({ note, query, selected, index = 0, onPress, onLongPress 
   );
 }
 
-function NoteCard({ note, query, onPress, onLongPress }: { note: Note; query?: string; onPress: () => void; onLongPress?: () => void }) {
+const NoteCard = React.memo(function NoteCard({ note, query, onPress, onLongPress }: { note: Note; query?: string; onPress: () => void; onLongPress?: () => void }) {
   const t = useTheme();
   const bg = NOTE_COLORS[note.color] ?? "transparent";
   const isDarkCard = needsLightText(note.color);
@@ -731,6 +777,9 @@ function NoteCard({ note, query, onPress, onLongPress }: { note: Note; query?: s
       <Text style={[styles.cardTitle, { color: isDarkCard ? "#F1F5F9" : t.text }]} numberOfLines={2}>
         {displayTitle(note)}
       </Text>
+      {!note.fileName && (note.images?.length ?? 0) > 0 && (
+        <Image source={{ uri: note.images[0] }} style={{ width: "100%", height: 90, borderRadius: 8, marginTop: 6, backgroundColor: isDarkCard ? "#0F172A" : t.sidebar }} resizeMode="cover" />
+      )}
       {note.fileName ? (
         <View style={{ marginTop: 6 }}>
           {isImageKind(note.fileKind ?? kindOf(note.fileName)) && note.filePath ? (
@@ -750,12 +799,12 @@ function NoteCard({ note, query, onPress, onLongPress }: { note: Note; query?: s
             </Text>
           )}
         </View>
-      ) : !!note.body && (
+      ) : !!displayBody(note) && (
         <Text style={[styles.cardBody, { color: isDarkCard ? "#CBD5E1" : t.sub }]} numberOfLines={5}>
-          {renderInline(note.body.slice(0, 160), "", query)}
+          {renderInline(displayBody(note).slice(0, 160), "", query)}
         </Text>
       )}
-      {(note.tags?.length ?? 0) > 0 && (
+      {(note.tags?.length ?? 0) > 0 && !note.locked && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 6 }}>
           {note.tags.slice(0, 3).map((tag) => (
             <Text key={tag} style={{ color: t.accent, fontSize: 10, fontWeight: "600" }}>#{tag}</Text>
@@ -767,9 +816,9 @@ function NoteCard({ note, query, onPress, onLongPress }: { note: Note; query?: s
       </Text>
     </PressableScale>
   );
-}
+});
 
-function NoteRow({ note, query, onPress, onLongPress }: { note: Note; query?: string; onPress: () => void; onLongPress?: () => void }) {
+const NoteRow = React.memo(function NoteRow({ note, query, onPress, onLongPress }: { note: Note; query?: string; onPress: () => void; onLongPress?: () => void }) {
   const t = useTheme();
   const bg = NOTE_COLORS[note.color] ?? "transparent";
   const isDarkCard = needsLightText(note.color);
@@ -796,12 +845,18 @@ function NoteRow({ note, query, onPress, onLongPress }: { note: Note; query?: st
             )}
             <Text style={{ color: isDarkCard ? "#CBD5E1" : t.sub, fontSize: 12, flex: 1 }} numberOfLines={1}>{note.fileName}</Text>
           </View>
-        ) : !!note.body && (
+        ) : (note.images?.length ?? 0) > 0 ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 }}>
+            <Image source={{ uri: note.images[0] }} style={{ width: 34, height: 34, borderRadius: 6 }} resizeMode="cover" />
+            <Ionicons name="images-outline" size={13} color={isDarkCard ? "#CBD5E1" : t.sub} />
+            <Text style={{ color: isDarkCard ? "#CBD5E1" : t.sub, fontSize: 12 }}>{note.images.length} photo{note.images.length === 1 ? "" : "s"}</Text>
+          </View>
+        ) : !!displayBody(note) && (
           <Text style={{ color: isDarkCard ? "#CBD5E1" : t.sub, fontSize: 13, marginTop: 2 }} numberOfLines={2}>
-            {renderInline(note.body.slice(0, 140), "", query)}
+            {renderInline(displayBody(note).slice(0, 140), "", query)}
           </Text>
         )}
-        {(note.tags?.length ?? 0) > 0 && (
+        {(note.tags?.length ?? 0) > 0 && !note.locked && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 3 }}>
             {note.tags.slice(0, 4).map((tag) => (
               <Text key={tag} style={{ color: t.accent, fontSize: 10, fontWeight: "600" }}>#{tag}</Text>
@@ -814,7 +869,7 @@ function NoteRow({ note, query, onPress, onLongPress }: { note: Note; query?: st
       </View>
     </PressableScale>
   );
-}
+});
 
 const styles = StyleSheet.create({
   hbtn: { padding: 8 },

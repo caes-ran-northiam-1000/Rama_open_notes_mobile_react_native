@@ -1,0 +1,81 @@
+RAMA OPEN NOTES MOBILE — 30 NEW RECOMMENDATIONS (round 3)
+=========================================================
+Fresh ideas beyond the previous 100 + 50 lists. Verified against
+current code where relevant.
+
+PRIVACY & SECURITY
+ 1. Encrypt locked-note bodies at rest — `locked`/`pinHash` is only a
+    UI gate today; bodies sit plaintext in AsyncStorage. AES-encrypt
+    body/title with a key derived from the note PIN (expo-crypto).
+ 2. Salt the PIN hash — `hashPasscode` is unsalted SHA256("rama:"+pin),
+    rainbow-tableable. Add per-device salt stored in prefs.
+ 3. Brute-force backoff on LockScreen — unlimited PIN attempts today;
+    add exponential delay / temporary lockout after N failures.
+ 4. Auto-lock timeout setting — re-lock the app after X minutes in
+    background (currently unlock persists until process death).
+ 5. Per-note reminder channel/sound — all notifications share one
+    channel; let users pick silent vs. alert per note.
+
+EDITOR & MARKDOWN
+ 6. Diff view between revisions — revisions store full snapshots but
+    only offer blind restore; add a side-by-side or inline diff.
+ 7. Pin a revision so it never ages out of the 10-slot cap.
+ 8. LaTeX math rendering ($...$ / $$...$$) in preview — journal/notes
+    users expect it; render via a lightweight KaTeX-to-RN approach.
+ 9. Footnotes ([^1]) support in MarkdownView.
+10. Template variables — {{date}}, {{time}}, {{weekday}} substituted
+    when a template is inserted (currently static text).
+11. Paste-from-clipboard HTML→markdown conversion — rich text copied
+    from browsers arrives as raw HTML in the body.
+12. Handwriting/sketch layer — expo-skia or SVG canvas note type for
+    quick doodles/diagrams (new note kind, not an attachment).
+
+ORGANIZATION & JOURNAL
+13. Quick-switcher (Ctrl/Cmd+K or gesture) — fuzzy type-to-jump note
+    switcher; faster than scrolling/search for power users.
+14. Command palette — same modal, but for actions (new note, toggle
+    theme, export, lock) not just notes.
+15. Backlinks panel — "notes that mention this title" list inside a
+    note (pairs naturally with [[wiki-link]] syntax already parsed).
+16. Local graph view — force-directed canvas of notes clustered by
+    folder/tag; read-only explorer screen.
+17. Task aggregation smart view — "All checkboxes" drawer item listing
+    every - [ ] across notes with per-note progress.
+18. Streak freeze — one "rest day" per week that doesn't break the
+    journal writing streak (Duolingo-style).
+19. Daily-note auto-create setting — spawn today's journal entry on
+    first launch of the day instead of waiting for a tap.
+20. Writing-activity heatmap on home/settings — GitHub-style 30/90-day
+    grid of words-written per day (data already exists via updatedAt).
+21. Focus timer (Pomodoro) tied to word goal — 25-min sprint with
+    live word count and completion haptic.
+
+ATTACHMENTS & FILES
+22. Downscale images on import — photos are stored at picker
+    resolution (quality 0.8 but full pixel size); cap longest edge at
+    ~2048px to cut storage roughly 4-10×.
+23. Image dedupe — hash image bytes on attach; skip storing a second
+    copy when the same photo is added to another note.
+24. Video attachment kind — .mp4/.mov currently fall into generic
+    file bucket; add inline player via expo-video.
+25. Audio waveform preview — render a static waveform for voice memos
+    (expo-audio gives no waveform; compute peaks once at record time
+    and store alongside the file).
+26. Export note's images as a zip — one-tap "download all photos" for
+    photo-notes via expo-file-system + share sheet.
+27. Local auto-backup — weekly JSON export written to a user-picked
+    folder (SAF) so backups survive without manual export.
+
+PLATFORM & RELEASE
+28. Android app shortcuts — long-press icon → New Note / Journal /
+    Search (static shortcuts via app.json + intent handling).
+29. i18n extraction — every UI string is hardcoded English across
+    ~4k LOC; extract to a strings module (or i18next) before adding a
+    second language becomes a rewrite.
+30. CI pipeline — GitHub Actions running `tsc --noEmit`, `expo lint`,
+    and `node --test` on every PR; plus a bundle-size check since 9
+    font packages ship in the binary.
+
+Also worth a follow-up pass (not counted): reduce-motion
+accessibility (all custom animations ignore AccessibilityInfo),
+Obsidian-vault (.md folder) import, and per-folder theme overrides.

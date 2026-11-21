@@ -47,3 +47,16 @@ export async function saveImageToDisk(base64: string, ext = "jpg"): Promise<stri
   await FileSystem.writeAsStringAsync(dest, base64, { encoding: FileSystem.EncodingType.Base64 });
   return dest;
 }
+
+/** Delete a file from disk only if it lives inside the app's documentDirectory. */
+export async function deleteFileIfLocal(path?: string | null): Promise<void> {
+  if (!path || !path.startsWith(FileSystem.documentDirectory ?? "")) return;
+  await FileSystem.deleteAsync(path, { idempotent: true }).catch(() => {});
+}
+
+/** Remove every disk artifact referenced by a note (attachments + images). */
+export async function deleteNoteArtifacts(note: { images?: string[]; files?: { path: string }[]; filePath?: string }): Promise<void> {
+  for (const p of note.images ?? []) await deleteFileIfLocal(p);
+  for (const f of note.files ?? []) await deleteFileIfLocal(f.path);
+  await deleteFileIfLocal(note.filePath);
+}

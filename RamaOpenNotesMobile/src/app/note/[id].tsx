@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { View, Text, TextInput, Pressable, StyleSheet, ScrollView, Alert, Modal, Share, Image, KeyboardAvoidingView, Platform, Animated, Linking, ActivityIndicator, Dimensions, FlatList, useWindowDimensions } from "react-native";
+import { View, Text, TextInput, Pressable, StyleSheet, ScrollView, Alert, Modal, Share, Image, KeyboardAvoidingView, Platform, Animated, Linking, ActivityIndicator, Dimensions , FlatList } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
@@ -10,7 +10,7 @@ import * as Clipboard from "expo-clipboard";
 import { useStore } from "../../lib/useStore";
 import { useTheme } from "../../lib/hooks";
 import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../../lib/noteColors";
-import { renderInline, MarkdownView } from "../../components/MarkdownText";
+import { MarkdownView } from "../../components/MarkdownText";
 import { isTextKind, writeFileNote, KIND_ICONS, kindOf, isAudioKind, isImageKind, saveImageToDisk } from "../../lib/fileNotes";
 import { MOODS, moodTag, JOURNAL_FOLDER } from "../../lib/journal";
 import { Note, NoteFile } from "../../lib/types";
@@ -72,16 +72,20 @@ export default function NoteEditorScreen() {
   const [fileMenu, setFileMenu] = useState(false);
   const [tplOpen, setTplOpen] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [recPaused, setRecPaused] = useState(false);
+  const [recSecs, setRecSecs] = useState(0);
+  const recTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioFile = [...files].reverse().find((f) => (f.mime ?? "").startsWith("audio/") || /\.(m4a|mp3|wav|aac|ogg)$/i.test(f.path));
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [readingMode, setReadingMode] = useState(false);
   const [typewriter, setTypewriter] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
-  const [lastSavedAt, setLastSavedAt] = useState(0);
+  const [, setLastSavedAt] = useState(0);
   const [showExitBtn, setShowExitBtn] = useState(false);
   const [readZoom, setReadZoom] = useState(1);
   const [savedFlash, setSavedFlash] = useState(false);
   const bodyRef = useRef<any>(null);
+  const scrollRef = useRef<any>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTap = useRef<number>(0);
@@ -135,8 +139,10 @@ export default function NoteEditorScreen() {
     if (pos == null) return;
     setFindIdx(i);
     bodyRef.current?.focus?.();
-    // TextInput has no setSelectionPosition on all platforms; use selection prop via state
     setSelection({ start: pos, end: pos + findQuery.length });
+    // approximate scroll: ~24px per line up to the match
+    const linesBefore = body.slice(0, pos).split("\n").length - 1;
+    scrollRef.current?.scrollTo({ y: Math.max(0, linesBefore * 24 - 80), animated: true });
   };
 
   useEffect(() => {
@@ -157,11 +163,14 @@ export default function NoteEditorScreen() {
     };
   }, [readingMode]);
 
+  const stopRecTimer = () => { if (recTimer.current) { clearInterval(recTimer.current); recTimer.current = null; } };
+
   // clear pending timers on unmount
   useEffect(() => () => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     if (savedTimer.current) clearTimeout(savedTimer.current);
     if (hideTimer.current) clearTimeout(hideTimer.current);
+    stopRecTimer();
   }, []);
 
   const toggleRecording = async () => {
@@ -179,13 +188,30 @@ export default function NoteEditorScreen() {
           setFiles(next); store.updateNote(id, { files: next });
           success();
         }
-      } catch {} finally { setRecording(false); }
+      } catch {} finally { setRecording(false); setRecPaused(false); setRecSecs(0); stopRecTimer(); }
       return;
     }
     const perm = await requestRecordingPermissionsAsync();
     if (!perm.granted) { Alert.alert("Microphone", "Microphone permission is needed for voice notes."); return; }
     await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }).catch(() => {});
-    try { await recorder.prepareToRecordAsync(); await recorder.record(); setRecording(true); success(); } catch { Alert.alert("Recording failed"); }
+    try {
+      await recorder.prepareToRecordAsync(); await recorder.record();
+      setRecording(true); setRecPaused(false); setRecSecs(0); success();
+      stopRecTimer();
+      recTimer.current = setInterval(() => setRecSecs((s) => s + 1), 1000);
+    } catch { Alert.alert("Recording failed"); }
+  };
+
+  const toggleRecPause = async () => {
+    try {
+      if (recPaused) { await (recorder as any).record?.(); setRecPaused(false); }
+      else { await (recorder as any).pause?.(); setRecPaused(true); }
+    } catch {}
+  };
+
+  const cancelRecording = async () => {
+    try { await recorder.stop(); } catch {}
+    setRecording(false); setRecPaused(false); setRecSecs(0); stopRecTimer();
   };
 
   const autoRecorded = useRef(false);
@@ -260,13 +286,19 @@ export default function NoteEditorScreen() {
       tags: parseTags(v.tags), color: v.color, pinned: v.pinned,
       images: v.images, files: v.files, remindAt: v.remindAt,
     });
+    // file-notes: flush pending edits to the backing file on unmount too
+    const n = store.note(noteId);
+    if (n?.filePath && isTextKind(n.fileKind ?? kindOf(n.fileName ?? ""))) {
+      writeFileNote(n.filePath, v.body).catch(() => {});
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const scheduleSave = (patch: Partial<Note>) => {
     setSaving(true);
     if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => { store.updateNote(id, patch); setSaving(false); setLastSavedAt(Date.now()); }, 400);
+    // touch:false — autosave bursts don't churn updatedAt ordering
+    saveTimer.current = setTimeout(() => { store.updateNote(id, patch, { touch: false }); setSaving(false); setLastSavedAt(Date.now()); }, 400);
   };
 
   if (!note) return null;
@@ -286,8 +318,25 @@ export default function NoteEditorScreen() {
     { icon: pinned ? "pin" : "pin-outline", label: pinned ? "Unpin" : "Pin", onPress: () => { const nv = !pinned; setPinned(nv); store.updateNote(id, { pinned: nv }); } },
     { icon: "albums-outline", label: "Insert template", onPress: () => setTplOpen(true) },
     { icon: "copy-outline", label: "Duplicate", onPress: () => {
-      const n = store.createNote({ title: (title || "Untitled") + " copy", body, folder, tags: parseTags(tags), color, images, files });
-      success(); router.push(`/note/${n.id}`);
+      void (async () => {
+        // deep-copy attachments so deleting files in one copy can't break the other
+        const dir = `${FileSystem.documentDirectory}dup/`;
+        await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+        const copyPath = async (p: string, name: string) => {
+          const dest = `${dir}${uid()}_${name.replace(/[^\w.-]/g, "_")}`;
+          await FileSystem.copyAsync({ from: p, to: dest }).catch(() => null);
+          return dest;
+        };
+        const newFiles: NoteFile[] = [];
+        for (const f of files) { const p = await copyPath(f.path, f.name); if (p !== f.path) newFiles.push({ ...f, path: p, id: uid() }); }
+        const newImages: string[] = [];
+        for (const im of images) {
+          if (im.startsWith("file")) { const p = await copyPath(im, im.split("/").pop() ?? "img.jpg"); newImages.push(p !== im ? p : im); }
+          else newImages.push(im);
+        }
+        const n = store.createNote({ title: (title || "Untitled") + " copy", body, folder, tags: parseTags(tags), color, images: newImages, files: newFiles });
+        success(); router.push(`/note/${n.id}`);
+      })();
     } },
     { icon: note.locked ? "lock-closed" : "lock-open-outline", label: note.locked ? "Unlock note" : "Lock note", onPress: () => { setLockPin(""); setLockModal(note.locked ? "unlock" : "lock"); } },
     { icon: "share-outline", label: "Share", onPress: () => Share.share({ message: `# ${title || "Untitled"}\n\n${body}` }).catch(() => {}) },
@@ -298,23 +347,10 @@ export default function NoteEditorScreen() {
     { icon: "color-palette-outline", label: "Page color", onPress: () => setShowMeta(true) },
     { icon: "document-outline", label: "Copy as plain text", onPress: () => { Clipboard.setStringAsync(`# ${title || "Untitled"}\n\n${body}`).catch(() => {}); success(); } },
     { icon: "code-slash-outline", label: "Copy as HTML", onPress: () => {
-      const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      const html = "<h1>" + esc(title || "Untitled") + "</h1>\n" + body.split("\n").map((l) => {
-        const t2 = l.trim();
-        if (t2.startsWith("### ")) return "<h3>" + esc(t2.slice(4)) + "</h3>";
-        if (t2.startsWith("## ")) return "<h2>" + esc(t2.slice(3)) + "</h2>";
-        if (t2.startsWith("# ")) return "<h1>" + esc(t2.slice(2)) + "</h1>";
-        if (/^[-*] \[ \]/.test(t2)) return "<li>[ ] " + esc(t2.slice(6)) + "</li>";
-        if (/^[-*] \[x\]/i.test(t2)) return "<li>[x] " + esc(t2.slice(6)) + "</li>";
-        if (t2.startsWith("- ")) return "<li>" + esc(t2.slice(2)) + "</li>";
-        if (/^\d+\. /.test(t2)) return "<li>" + esc(t2) + "</li>";
-        if (t2.startsWith("> ")) return "<blockquote>" + esc(t2.slice(2)) + "</blockquote>";
-        if (!t2) return "<br/>";
-        return "<p>" + esc(l) + "</p>";
-      }).join("\n");
-      Clipboard.setStringAsync(html).catch(() => {});
+      Clipboard.setStringAsync(noteToHtml(title || "Untitled", body)).catch(() => {});
       success();
     } },
+    { icon: "document-outline", label: "Export HTML", onPress: () => exportHtml() },
     { icon: "time-outline", label: "Revision history", onPress: () => setShowHistory((v) => !v) },
     { icon: focusMode ? "scan-outline" : "scan", label: focusMode ? "Exit focus" : "Focus mode", onPress: () => setFocusMode((v) => !v) },
     { icon: "search", label: "Find in note", onPress: () => setFindOpen((v) => !v) },
@@ -474,24 +510,43 @@ export default function NoteEditorScreen() {
         <Pressable onPress={toggleRecording} hitSlop={6} style={styles.mdBtn}>
           <Ionicons name={recording ? "stop-circle" : "mic-outline"} size={17} color={recording ? t.danger : t.text} />
         </Pressable>
+        {recording && (<>
+          <Text style={{ color: t.danger, fontSize: 11, fontVariant: ["tabular-nums"], alignSelf: "center" }}>
+            {Math.floor(recSecs / 60)}:{String(recSecs % 60).padStart(2, "0")}{recPaused ? " ‖" : " ●"}
+          </Text>
+          <Pressable onPress={toggleRecPause} hitSlop={6} style={styles.mdBtn}>
+            <Ionicons name={recPaused ? "play" : "pause"} size={15} color={t.text} />
+          </Pressable>
+          <Pressable onPress={cancelRecording} hitSlop={6} style={styles.mdBtn}>
+            <Ionicons name="trash-outline" size={15} color={t.danger} />
+          </Pressable>
+        </>)}
         </>)}
       </View>}
 
-      {/* slash command popup */}
-      {slashOpen && !preview && (
+      {/* slash command popup — "/" prefix on current line, filters as you type */}
+      {slashOpen && !preview && (() => {
+        const lineStart = body.lastIndexOf("\n", selection.start - 1) + 1;
+        const curLine = body.slice(lineStart, selection.start);
+        const q = curLine.startsWith("/") ? curLine.slice(1).toLowerCase() : "";
+        const cmds = ([["H1","# "],["H2","## "],["H3","### "],["• List","- "],["1. List","1. "],["☐ Task","- [ ] "],["> Quote","> "],["— Rule","---\n"],["⊞ Table","__TABLE__"]] as const)
+          .filter(([label]) => !q || label.toLowerCase().includes(q));
+        return cmds.length === 0 ? null : (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: t.sidebar, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}>
-          {([["H1","# "],["H2","## "],["H3","### "],["• List","- "],["1. List","1. "],["☐ Task","- [ ] "],["> Quote","> "],["— Rule","---\n"],["⊞ Table","__TABLE__"]] as const).map(([label, syntax]) => (
+          {cmds.map(([label, syntax]) => (
             <PressableScale key={label} onPress={() => {
               const lineStart = body.lastIndexOf("\n", selection.start - 1) + 1;
               const lineEnd = body.indexOf("\n", selection.start); const end = lineEnd < 0 ? body.length : lineEnd;
               const next = body.slice(0, lineStart) + syntax + body.slice(end).replace(/^\s*/, "");
+              // eslint-disable-next-line react-hooks/refs -- event handler, not render
               setBody(next); scheduleSave({ body: next }); setSlashOpen(false);
             }} style={[styles.chip, { borderColor: t.border }]}>
               <Text style={{ color: t.text, fontSize: 12 }}>{label}</Text>
             </PressableScale>
           ))}
         </View>
-      )}
+        );
+      })()}
 
       {/* find bar */}
       {findOpen && (
@@ -518,7 +573,7 @@ export default function NoteEditorScreen() {
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={0}>
       <View style={{ flex: 1 }}>
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60, ...(typewriter ? { flexGrow: 1, justifyContent: "center" } : {}) }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" scrollEventThrottle={32} onScroll={(e) => { const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent; const total = contentSize.height - layoutMeasurement.height; setReadProg(total > 0 ? Math.min(1, contentOffset.y / total) : 0); }}>
+      <ScrollView ref={scrollRef} contentContainerStyle={{ padding: 16, paddingBottom: 60, ...(typewriter ? { flexGrow: 1, justifyContent: "center" } : {}) }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" scrollEventThrottle={32} onScroll={(e) => { const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent; const total = contentSize.height - layoutMeasurement.height; setReadProg(total > 0 ? Math.min(1, contentOffset.y / total) : 0); }}>
         {preview && <View style={{ height: 2, backgroundColor: t.border, marginBottom: 8 }}><View style={{ height: 2, width: `${Math.round(readProg * 100)}%`, backgroundColor: t.accent }} /></View>}
         <View style={styles.page}>
           {(folder || tags.trim() || color) && (
@@ -536,9 +591,9 @@ export default function NoteEditorScreen() {
             onChangeText={(v) => { setTitle(v); scheduleSave({ title: v }); }}
           />
           {preview ? (
-            <Text style={[styles.bodyInput, { color: t.text, fontSize: 16 * scale, lineHeight: 24 * scale, ...(note?.filePath && isTextKind(note.fileKind ?? kindOf(note.fileName ?? "")) && !["md","markdown","txt"].includes(note.fileKind ?? kindOf(note.fileName ?? "")) ? { fontFamily: "Menlo", fontSize: 14 } : {}) }]}>
+            <View style={styles.bodyInput}>
               {body.trim() ? <MarkdownView body={body} onToggleCheck={toggleCheck} fontSize={16} /> : <Text style={{ color: t.sub }}>Nothing to preview</Text>}
-            </Text>
+            </View>
           ) : (
             <TextInput
               ref={bodyRef}
@@ -546,8 +601,12 @@ export default function NoteEditorScreen() {
               placeholder="Start writing…"
               placeholderTextColor={t.sub}
               value={body}
-              onChangeText={(v) => { setBody(v); scheduleSave({ body: v }); const ls = v.slice(0, selection.start).split("\n").pop() ?? ""; setSlashOpen(ls === "/"); }}
+              onChangeText={(v) => { setBody(v); scheduleSave({ body: v }); const ls = v.slice(0, selection.start).split("\n").pop() ?? ""; setSlashOpen(ls.startsWith("/")); }}
               onSelectionChange={(e) => setSelection(e.nativeEvent.selection)}
+              onBlur={() => setSelection((s) => s.end > s.start ? { start: s.end, end: s.end } : s)}
+              autoCorrect={store.prefs.autoCorrect}
+              spellCheck={store.prefs.autoCorrect}
+              autoCapitalize="sentences"
               onKeyPress={(e) => {
                 const k = e.nativeEvent.key;
                 if (k === "Escape") { if (focusMode) setFocusMode(false); if (findOpen) setFindOpen(false); }
@@ -564,6 +623,7 @@ export default function NoteEditorScreen() {
               <View key={f.id} style={[styles.fileRow, { backgroundColor: t.sidebar, borderColor: t.border }]}>
                 <Ionicons name="document-outline" size={16} color={t.accent} />
                 <Text style={{ color: t.text, fontSize: 13, flex: 1 }} numberOfLines={1}>{f.name}</Text>
+                {isAudioKind(f.mime ?? kindOf(f.name)) && <FileAudioPlay uri={f.path} t={t} />}
                 <Pressable onPress={async () => { try { if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(f.path); } catch {} }} hitSlop={6} style={styles.mdBtn}>
                   <Ionicons name="share-outline" size={15} color={t.sub} />
                 </Pressable>
@@ -593,6 +653,31 @@ export default function NoteEditorScreen() {
             {wordStats.mins} min read · edited {new Date(note.updatedAt).toLocaleString()}
           </Text>
         </View>
+        {/* revision history sheet */}
+        <Modal visible={showHistory} transparent animationType="fade" onRequestClose={() => setShowHistory(false)}>
+          <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 32 }} onPress={() => setShowHistory(false)}>
+            <Pressable style={{ backgroundColor: t.card, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, padding: 8, maxHeight: "60%" }} onPress={(e) => e.stopPropagation()}>
+              <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 4 }}>REVISION HISTORY</Text>
+              <ScrollView>
+                {(store.revisionsFor(note?.id ?? "")).length === 0 && <Text style={{ color: t.sub, fontSize: 13, padding: 12 }}>No revisions yet — they&apos;re saved automatically as you edit.</Text>}
+                {(store.revisionsFor(note?.id ?? "")).map((r, i) => (
+                  <PressableScale key={i} onPress={() => {
+                    Alert.alert("Restore revision?", new Date(r.ts).toLocaleString(), [
+                      { text: "Cancel", style: "cancel" },
+                      { text: "Restore", onPress: () => {
+                        setTitle(r.title); setBody(r.body); scheduleSave({ title: r.title, body: r.body }); setShowHistory(false); success();
+                      }},
+                    ]);
+                  }} style={{ paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10 }}>
+                    <Text style={{ color: t.text, fontSize: 13, fontWeight: "600" }}>{r.title || "Untitled"}</Text>
+                    <Text style={{ color: t.sub, fontSize: 11, marginTop: 2 }}>{new Date(r.ts).toLocaleString()} · {r.body.length} chars</Text>
+                  </PressableScale>
+                ))}
+              </ScrollView>
+            </Pressable>
+          </Pressable>
+        </Modal>
+
         {/* insert template sheet */}
         <Modal visible={tplOpen} transparent animationType="fade" onRequestClose={() => setTplOpen(false)}>
           <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 32 }} onPress={() => setTplOpen(false)}>
@@ -764,6 +849,26 @@ export default function NoteEditorScreen() {
               placeholder="e.g. work, ideas"
               placeholderTextColor={t.sub}
             />
+            {(() => {
+              const used = new Set(parseTags(tags).map((x) => x.toLowerCase()));
+              const suggestions = [...new Set(store.activeNotes().flatMap((n) => n.tags))]
+                .filter((tg) => !used.has(tg.toLowerCase())).slice(0, 12);
+              if (!suggestions.length) return null;
+              return (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                  {suggestions.map((tg) => (
+                    <Pressable key={tg} onPress={() => {
+                      const cur = parseTags(tags);
+                      const next = [...cur, tg].slice(0, 10);
+                      const v = next.join(", ");
+                      setTags(v); scheduleSave({ tags: next }); success();
+                    }} style={[styles.chip, { borderColor: t.border }]}>
+                      <Text style={{ color: t.accent, fontSize: 12 }}>+ {tg}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              );
+            })()}
 
             <Pressable onPress={() => {
               Alert.alert("Save as template", "Save current body as a reusable template?", [
@@ -882,6 +987,15 @@ export default function NoteEditorScreen() {
     } catch { /* ignore */ }
   }
 
+  async function exportHtml() {
+    try {
+      const fname = `${(title || "note").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "note"}.html`;
+      const path = `${FileSystem.cacheDirectory}${fname}`;
+      await FileSystem.writeAsStringAsync(path, noteToHtml(title || "Untitled", body));
+      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(path, { mimeType: "text/html", dialogTitle: "Export note" });
+    } catch { /* ignore */ }
+  }
+
   function clearFormat() {
     const { start, end } = selection;
     const sel = body.slice(start, end);
@@ -948,20 +1062,16 @@ export default function NoteEditorScreen() {
       setSelection({ start: start + 10, end: start + 10 });
       return;
     }
-    if (syntax === "__TABLE__") {
-      next = body.slice(0, start) + buildTable(3, 3) + body.slice(end);
-      setBody(next); scheduleSave({ body: next });
-      setSelection({ start: start + 10, end: start + 10 });
-      return;
-    }
-    if (syntax === "__TABLE__") {
-      next = body.slice(0, start) + buildTable(3, 3) + body.slice(end);
-      setBody(next); scheduleSave({ body: next });
-      setSelection({ start: start + 10, end: start + 10 });
-      return;
-    }
+    // wrap selection; with empty selection place caret INSIDE the marker pair
     const open = syntax === "`" ? "`" : syntax;
     const close = syntax === "`" ? "`" : syntax;
+    if (!sel) {
+      next = body.slice(0, start) + open + close + body.slice(end);
+      setBody(next); scheduleSave({ body: next });
+      const caret = start + open.length;
+      setSelection({ start: caret, end: caret });
+      return;
+    }
     next = body.slice(0, start) + open + sel + close + body.slice(end);
     setBody(next); scheduleSave({ body: next });
     const caret = start + open.length + sel.length + close.length;
@@ -970,32 +1080,14 @@ export default function NoteEditorScreen() {
 }
 
 /** Render markdown-lite body into preview nodes (block-level). */
-function renderPreview(text: string, accent: string, sub: string): React.ReactNode {
-  if (!text.trim()) return null;
-  return text.split("\n").map((line, i) => {
-    const key = `L${i}`;
-    if (line.startsWith("## ")) return <Text key={key} style={{ fontSize: 20, fontWeight: "800", marginTop: 8 }}>{renderInline(line.slice(3))}</Text>;
-    if (line.startsWith("- [ ] ") || line.startsWith("- [x] ")) {
-      const done = line[3] === "x";
-      return <Text key={key} style={{ fontSize: 16, lineHeight: 24 }}>{done ? "☑" : "☐"} {renderInline(line.slice(6))}</Text>;
-    }
-    if (line.startsWith("- ")) return <Text key={key} style={{ fontSize: 16, lineHeight: 24 }}>• {renderInline(line.slice(2))}</Text>;
-    if (/^\d+\. /.test(line)) return <Text key={key} style={{ fontSize: 16, lineHeight: 24 }}>{line.match(/^\d+/)![0]}. {renderInline(line.replace(/^\d+\. /, ""))}</Text>;
-    if (line.startsWith("> ")) return <Text key={key} style={{ fontSize: 15, lineHeight: 22, fontStyle: "italic", borderLeftWidth: 3, borderLeftColor: accent, paddingLeft: 10, color: sub }}>{renderInline(line.slice(2))}</Text>;
-    return <Text key={key} style={{ fontSize: 16, lineHeight: 24 }}>{renderInline(line) || " "}</Text>;
-  });
-}
 
+/** Insert a real markdown pipe table (renders in preview). */
 function buildTable(rows: number, cols: number): string {
-  const w = 12;
-  const hLine = (l: string, m: string, r: string) => l + Array(cols).fill("─".repeat(w + 2)).join(m) + r;
-  const rowLine = () => "|" + Array(cols).fill(" " + " ".repeat(w) + " ").join("|") + "|";
-  const lines = [hLine("┌", "┬", "┐")];
-  for (let i = 0; i < rows; i++) {
-    lines.push(rowLine());
-    lines.push(hLine(i === rows - 1 ? "└" : "├", i === rows - 1 ? "┴" : "┼", i === rows - 1 ? "┘" : "┤"));
-  }
-  return "\n" + lines.join("\n") + "\n\n";
+  const cell = " ".repeat(10);
+  const header = "|" + Array(cols).fill(cell).join("|") + "|";
+  const sep = "|" + Array(cols).fill(":---:").join("|") + "|";
+  const bodyRows = Array.from({ length: rows }, () => header);
+  return "\n" + [header, sep, ...bodyRows].join("\n") + "\n\n";
 }
 
 function tonight(): number {
@@ -1010,6 +1102,72 @@ function tomorrow(): number {
 
 function parseTags(s: string): string[] {
   return s.split(",").map((t) => t.trim()).filter(Boolean).slice(0, 10);
+}
+
+/** Markdown-lite → semantic HTML (inline formatting, headings, lists, quotes, code, tables, images, links). */
+export function noteToHtml(title: string, body: string): string {
+  const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const inline = (x: string): string => esc(x)
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/~~([^~]+)~~/g, "<del>$1</del>")
+    .replace(/==([^=]+)==/g, "<mark>$1</mark>")
+    .replace(/\*([^*\n]+)\*/g, "<em>$1</em>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, '<a href="$2">$1</a>');
+  const lines = body.split("\n");
+  const out: string[] = [`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title></head><body>`, `<h1>${esc(title)}</h1>`];
+  let i = 0, inCode = false, codeBuf: string[] = [], inUl = false, inOl = false;
+  const closeLists = () => { if (inUl) { out.push("</ul>"); inUl = false; } if (inOl) { out.push("</ol>"); inOl = false; } };
+  while (i < lines.length) {
+    const l = lines[i], t = l.trim();
+    if (t.startsWith("```")) {
+      if (inCode) { out.push(`<pre><code>${esc(codeBuf.join("\n"))}</code></pre>`); codeBuf = []; inCode = false; }
+      else { closeLists(); inCode = true; }
+      i++; continue;
+    }
+    if (inCode) { codeBuf.push(l); i++; continue; }
+    const img = /^!\[([^\]]*)\]\(([^)\s]+)[^)]*\)$/.exec(t);
+    if (img) { closeLists(); out.push(`<figure><img src="${esc(img[2])}" alt="${esc(img[1])}"/></figure>`); i++; continue; }
+    const h = /^(#{1,4})\s+(.*)$/.exec(t);
+    if (h) { closeLists(); const lvl = Math.min(6, h[1].length + 1); out.push(`<h${lvl}>${inline(h[2])}</h${lvl}>`); i++; continue; }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { closeLists(); out.push("<hr/>"); i++; continue; }
+    if (t.startsWith(">")) {
+      closeLists(); const buf: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith(">")) { buf.push(lines[i].trim().slice(1).trim()); i++; }
+      out.push(`<blockquote><p>${buf.map(inline).join("<br/>")}</p></blockquote>`); continue;
+    }
+    const task = /^[-*+]\s+\[([ xX])\]\s+(.*)$/.exec(t);
+    const ul = /^[-*•]\s+(.*)$/.exec(t);
+    const ol = /^\d+[.)]\s+(.*)$/.exec(t);
+    if (task || ul || ol) {
+      if (task || ul) { if (inOl) { out.push("</ol>"); inOl = false; } if (!inUl) { out.push("<ul>"); inUl = true; } }
+      else { if (inUl) { out.push("</ul>"); inUl = false; } if (!inOl) { out.push("<ol>"); inOl = true; } }
+      if (task) out.push(`<li>${task[1].toLowerCase() === "x" ? "☑" : "☐"} ${inline(task[2])}</li>`);
+      else if (ul) out.push(`<li>${inline(ul[1])}</li>`);
+      else out.push(`<li>${inline(ol![1])}</li>`);
+      i++; continue;
+    }
+    if (t.startsWith("|") && i + 1 < lines.length && /^\|[\s:-]+\|/.test(lines[i + 1].trim())) {
+      closeLists();
+      const header = t.slice(1, -1).split("|").map((c) => c.trim());
+      i += 2; const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim().startsWith("|") && lines[i].trim().endsWith("|")) {
+        rows.push(lines[i].trim().slice(1, -1).split("|").map((c) => c.trim())); i++;
+      }
+      out.push("<table><thead><tr>" + header.map((c) => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>" +
+        rows.map((r) => "<tr>" + header.map((_, ci) => `<td>${r[ci] ? inline(r[ci]) : ""}</td>`).join("") + "</tr>").join("") + "</tbody></table>");
+      continue;
+    }
+    if (!t) { closeLists(); i++; continue; }
+    closeLists();
+    const buf: string[] = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|[-*+]\s|\d+[.)]\s|>|```)/.test(lines[i].trim()) && !lines[i].trim().startsWith("|")) { buf.push(lines[i]); i++; }
+    out.push(`<p>${buf.map(inline).join("<br/>")}</p>`);
+  }
+  if (inCode) out.push(`<pre><code>${esc(codeBuf.join("\n"))}</code></pre>`);
+  closeLists();
+  out.push("</body></html>");
+  return out.join("\n");
 }
 
 const styles = StyleSheet.create({
@@ -1045,6 +1203,8 @@ try {
 
 function PdfViewer({ uri }: { uri: string }) {
   const Pdf = PdfLib;
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(0);
   if (!Pdf) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
@@ -1052,7 +1212,22 @@ function PdfViewer({ uri }: { uri: string }) {
       </View>
     );
   }
-  return <Pdf source={{ uri, cache: true }} style={{ flex: 1, backgroundColor: "#fff" }} trustAllCerts={false} />;
+  return (
+    <View style={{ flex: 1 }}>
+      <Pdf
+        source={{ uri, cache: true }}
+        style={{ flex: 1, backgroundColor: "#fff" }}
+        trustAllCerts={false}
+        onLoadComplete={(n: number) => setPages(n)}
+        onPageChanged={(p: number) => setPage(p + 1)}
+      />
+      {pages > 1 && (
+        <View style={{ position: "absolute", bottom: 14, alignSelf: "center", backgroundColor: "rgba(0,0,0,0.6)", borderRadius: 12, paddingHorizontal: 12, paddingVertical: 4 }}>
+          <Text style={{ color: "#fff", fontSize: 12 }}>{page} / {pages}</Text>
+        </View>
+      )}
+    </View>
+  );
 }
 
 
@@ -1062,7 +1237,7 @@ function VoiceWidget({ uri, t }: { uri: string; t: any }) {
   const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginRight: 4 }}>
-      <Pressable onPress={() => { try { status.playing ? player.pause() : player.play(); } catch {} }} hitSlop={8} style={{ padding: 6 }}>
+      <Pressable onPress={() => { try { if (status.playing) player.pause(); else player.play(); } catch {} }} hitSlop={8} style={{ padding: 6 }}>
         <Ionicons name={status.playing ? "pause" : "play"} size={15} color={t.accent} />
       </Pressable>
       <Text style={{ color: t.sub, fontSize: 10, fontVariant: ["tabular-nums"] }}>{fmt(status.currentTime ?? 0)}/{fmt(status.duration ?? 0)}</Text>
@@ -1071,19 +1246,61 @@ function VoiceWidget({ uri, t }: { uri: string; t: any }) {
 }
 
 
-function AudioNotePlayer({ uri }: { uri: string }) {
-  const t = useTheme();
+function FileAudioPlay({ uri, t }: { uri: string; t: any }) {
   const player = useAudioPlayer({ uri });
   const status = useAudioPlayerStatus(player);
   const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
   return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <Pressable onPress={() => { try { if (status.playing) player.pause(); else player.play(); } catch {} }} hitSlop={6} style={{ padding: 4 }}>
+        <Ionicons name={status.playing ? "pause" : "play"} size={14} color={t.accent} />
+      </Pressable>
+      <Text style={{ color: t.sub, fontSize: 10, fontVariant: ["tabular-nums"] }}>{fmt(status.currentTime ?? 0)}/{fmt(status.duration ?? 0)}</Text>
+    </View>
+  );
+}
+
+function AudioNotePlayer({ uri }: { uri: string }) {
+  const t = useTheme();
+  const player = useAudioPlayer({ uri });
+  const status = useAudioPlayerStatus(player);
+  const [barW, setBarW] = useState(0);
+  const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  useEffect(() => {
+    // ensure playback isn't muted by the silent switch
+    setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => {});
+    return () => { try { player.pause(); } catch {} };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const dur = status.duration ?? 0;
+  const frac = dur > 0 ? Math.min(1, (status.currentTime ?? 0) / dur) : 0;
+  return (
     <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 14 }}>
       <Ionicons name="musical-notes" size={64} color={t.accent} />
-      <Pressable onPress={() => { try { status.playing ? player.pause() : player.play(); } catch {} }}
+      <Pressable onPress={() => { try { if (status.playing) player.pause(); else player.play(); } catch {} }}
         style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: t.accent, alignItems: "center", justifyContent: "center" }}>
         <Ionicons name={status.playing ? "pause" : "play"} size={30} color="#fff" />
       </Pressable>
-      <Text style={{ color: t.sub, fontSize: 13, fontVariant: ["tabular-nums"] }}>{fmt(status.currentTime ?? 0)} / {fmt(status.duration ?? 0)}</Text>
+      <Pressable style={{ width: "100%", height: 26, justifyContent: "center" }}
+        onLayout={(e) => setBarW(e.nativeEvent.layout.width)}
+        onPress={(e) => {
+          if (!barW || !dur) return;
+          const x = Math.min(Math.max(e.nativeEvent.locationX, 0), barW);
+          try { player.seekTo((x / barW) * dur); } catch {}
+        }}>
+        <View style={{ height: 4, borderRadius: 2, backgroundColor: t.border, overflow: "hidden" }}>
+          <View style={{ height: 4, width: `${frac * 100}%`, backgroundColor: t.accent }} />
+        </View>
+      </Pressable>
+      <View style={{ flexDirection: "row", gap: 10 }}>
+        {[0.75, 1, 1.25, 1.5, 2].map((sp) => (
+          <Pressable key={sp} onPress={() => { try { (player as any).setPlaybackRate?.(sp); } catch {} }} hitSlop={6}
+            style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, borderWidth: 1, borderColor: t.border }}>
+            <Text style={{ color: t.sub, fontSize: 11 }}>{sp}×</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Text style={{ color: t.sub, fontSize: 13, fontVariant: ["tabular-nums"] }}>{fmt(status.currentTime ?? 0)} / {fmt(dur)}</Text>
     </View>
   );
 }

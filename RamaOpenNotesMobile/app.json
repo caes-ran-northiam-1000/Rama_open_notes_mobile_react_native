@@ -5,9 +5,13 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Rama Open Notes uses the microphone to record voice memos and journal entries.",
+        "NSPhotoLibraryUsageDescription": "Rama Open Notes lets you attach photos from your library to notes."
+      }
     },
     "android": {
       "predictiveBackGestureEnabled": false,
@@ -58,6 +62,10 @@
       ]
     ],
     "scheme": "rama-notes",
+    "runtimeVersion": { "policy": "appVersion" },
+    "updates": {
+      "url": "https://u.expo.dev/3579f656-7d20-4911-8cb9-ed0c97bc1829"
+    },
     "extra": {
       "router": {
         "asyncRoutes": {

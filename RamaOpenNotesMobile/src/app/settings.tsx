@@ -50,8 +50,8 @@ export default function SettingsScreen() {
     const cutoff = Date.now() - 30 * 86400_000;
     store.notes.forEach((n) => { if (n.deletedAt || n.updatedAt < cutoff) return; n.tags.filter((tg) => tg.startsWith("mood:")).forEach((tg) => moods.set(tg, (moods.get(tg) ?? 0) + 1)); });
     return [...moods.entries()].sort((a, b) => b[1] - a[1]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store.notes]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- store.rev is the change signal; store.notes mutates in place
+  }, [store.rev]);
   const folders = store.folderNames();
 
 
@@ -134,7 +134,7 @@ export default function SettingsScreen() {
         <Section title="NOTES" t={t}>
           <Row label="Sort by" t={t}>
             <View style={styles.chipRow}>
-              {(["updated", "created", "title", "folder"] as SortOption[]).map((s) => (
+              {(["updated", "created", "title", "folder", "manual"] as SortOption[]).map((s) => (
                 <Pressable key={s} onPress={() => store.setPrefs({ sortBy: s })}
                   style={[styles.chip, { borderColor: store.prefs.sortBy === s ? t.accent : t.border }]}>
                   <Text style={{ color: store.prefs.sortBy === s ? t.accent : t.text, fontSize: 13, textTransform: "capitalize" }}>{s}</Text>
@@ -195,6 +195,13 @@ export default function SettingsScreen() {
                 The quick brown fox jumps over the lazy dog — 0123456789
               </Text>
             ) : null}
+          </Row>
+          <Row label="Auto-correct & spellcheck" t={t}>
+            <Pressable onPress={() => store.setPrefs({ autoCorrect: !store.prefs.autoCorrect })}>
+              <Text style={{ color: store.prefs.autoCorrect ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>
+                {store.prefs.autoCorrect ? "On" : "Off"}
+              </Text>
+            </Pressable>
           </Row>
           <Row label="Ascending" t={t}>
             <Pressable onPress={() => store.setPrefs({ sortAsc: !store.prefs.sortAsc })}>
@@ -315,6 +322,30 @@ export default function SettingsScreen() {
           <Row label="Expo SDK" t={t}>
             <Text style={{ color: t.text, fontSize: 14 }}>{Constants.expoConfig?.sdkVersion ?? "—"}</Text>
           </Row>
+          <Row label="Storage engine" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>AsyncStorage (JSON) · {store.notes.length} notes · {Object.keys(store.revisionsMap).length} revision sets</Text>
+          </Row>
+        </Section>
+
+        <Section title="PRIVACY" t={t}>
+          <Text style={{ color: t.sub, fontSize: 13, lineHeight: 19 }}>
+            Rama Open Notes stores everything on-device in app-private storage. No accounts, no analytics, no network calls — your notes never leave your phone unless you export or share them yourself.
+          </Text>
+        </Section>
+
+        <Section title="LINKS" t={t}>
+          <Pressable style={styles.actionRow} onPress={() => {
+            Alert.alert("Open-source licenses", "Built with Expo, React Native, expo-router, expo-audio, expo-notifications, react-native-pdf, react-native-android-widget and other MIT/Apache-2.0 packages. See package.json for the full list.", [{ text: "OK" }]);
+          }}>
+            <Ionicons name="library-outline" size={18} color={t.accent} />
+            <Text style={{ color: t.text, fontSize: 15 }}>Open-source licenses</Text>
+          </Pressable>
+          <Pressable style={styles.actionRow} onPress={() => {
+            Alert.alert("Support", "Rama Open Notes is offline-first. For issues or feature requests, export a backup from Settings → Data and share it with the maintainer.", [{ text: "OK" }]);
+          }}>
+            <Ionicons name="help-buoy-outline" size={18} color={t.accent} />
+            <Text style={{ color: t.text, fontSize: 15 }}>Help & support</Text>
+          </Pressable>
         </Section>
 
         <Section title="TEMPLATES" t={t}>

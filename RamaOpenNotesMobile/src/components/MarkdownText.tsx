@@ -1,37 +1,53 @@
 import React from "react";
-import { Text, View, Pressable, StyleSheet, ScrollView } from "react-native";
+import { Text, View, Pressable, StyleSheet, ScrollView, Image, Linking } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../lib/hooks";
 
-/** Minimal markdown: **bold**, *italic*, `code`, # headings-ish (rendered bold). */
+const INLINE_RE = /(\*\*[^*]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|==[^=\n]+==|`[^`]+`|\[\[[^\]]+\]\]|\[[^\]\n]+\]\([^)\n]+\))/g;
+
+function splitHighlight(p: string, q: string, hiColor: string, kp: string): React.ReactNode {
+  if (!q) return p;
+  const out: React.ReactNode[] = [];
+  const lower = p.toLowerCase();
+  let idx = 0, k = 0;
+  for (;;) {
+    const at = lower.indexOf(q, idx);
+    if (at < 0) { out.push(p.slice(idx)); break; }
+    if (at > idx) out.push(p.slice(idx, at));
+    out.push(<Text key={`${kp}h${k++}`} style={{ backgroundColor: hiColor + "55", fontWeight: "600" }}>{p.slice(at, at + q.length)}</Text>);
+    idx = at + q.length;
+  }
+  return <Text>{out}</Text>;
+}
+
+/** Minimal markdown inline: **bold**, *italic*, ~~strike~~, ==mark==, `code`, [[wiki]], [text](url). */
 export function renderInline(text: string, keyPrefix = "", query = "", hiColor = "#F59E0B"): React.ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[\[[^\]]+\]\])/g).filter(Boolean);
+  const parts = text.split(INLINE_RE).filter(Boolean);
   return parts.map((p, i) => {
     const key = `${keyPrefix}${i}`;
     if (p.startsWith("**") && p.endsWith("**") && p.length > 4)
-      return <Text key={key} style={{ fontWeight: "700", fontFamily: "RamaDefault" }}>{p.slice(2, -2)}</Text>;
-    if (p.startsWith("*") && p.endsWith("*") && p.length > 2)
-      return <Text key={key} style={{ fontStyle: "italic", fontFamily: "RamaDefault" }}>{p.slice(1, -1)}</Text>;
+      return <Text key={key} style={{ fontWeight: "700" }}>{p.slice(2, -2)}</Text>;
+    if (p.startsWith("~~") && p.endsWith("~~") && p.length > 4)
+      return <Text key={key} style={{ textDecorationLine: "line-through" }}>{p.slice(2, -2)}</Text>;
+    if (p.startsWith("==") && p.endsWith("==") && p.length > 4)
+      return <Text key={key} style={{ backgroundColor: "rgba(250,204,21,0.35)" }}>{p.slice(2, -2)}</Text>;
+    if (p.startsWith("*") && p.endsWith("*") && p.length > 2 && !p.startsWith("**"))
+      return <Text key={key} style={{ fontStyle: "italic" }}>{p.slice(1, -1)}</Text>;
     if (p.startsWith("`") && p.endsWith("`") && p.length > 2)
       return <Text key={key} style={styles.code}>{p.slice(1, -1)}</Text>;
-    if (p.startsWith("[[") && p.endsWith("]]"))
-      return <Text key={key} style={{ color: "#3B82F6", fontWeight: "600", fontFamily: "RamaDefault" }}>{p.slice(2, -2)}</Text>;
-    // highlight query matches inside plain segments
-    if (query.trim()) {
-      const q = query.trim().toLowerCase();
-      const idx = p.toLowerCase().indexOf(q);
-      if (idx >= 0) {
-        return (
-          <Text key={key}>
-            {p.slice(0, idx)}
-            <Text style={{ backgroundColor: hiColor + "55", fontWeight: "600", fontFamily: "RamaDefault" }}>{p.slice(idx, idx + q.length)}</Text>
-            {p.slice(idx + q.length)}
-          </Text>
-        );
-      }
-    }
-    return <Text key={key}>{p}</Text>;
+    const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(p);
+    if (link)
+      return (
+        <Text key={key} style={{ color: "#3B82F6", textDecorationLine: "underline" }}
+          onPress={() => Linking.openURL(link[2]).catch(() => {})}>
+          {link[1]}
+        </Text>
+      );
+    if (p.startsWith("[[") && p.endsWith("]]") && p.length > 4)
+      return <Text key={key} style={{ color: "#3B82F6", fontWeight: "600" }}>{p.slice(2, -2)}</Text>;
+    // highlight query matches inside plain segments (all occurrences)
+    return <Text key={key}>{splitHighlight(p, query.trim().toLowerCase(), hiColor, key)}</Text>;
   });
 }
 
@@ -55,13 +71,14 @@ function CodeBlock({ code }: { code: string }) {
 
 function isTableRow(l: string) { return l.trim().startsWith("|") && l.trim().endsWith("|"); }
 function isTableSep(l: string) { return /^\|[\s:-]+\|/.test(l.trim()); }
+function isImageLine(l: string) { return /^!\[[^\]]*\]\([^)]+\)\s*$/.test(l.trim()); }
 
-/** Rich block-level markdown renderer: headings, lists, quotes, code, tables, checklists, hr. */
+/** Rich block-level markdown renderer: headings, lists, quotes, code, tables, images, checklists, hr. */
 export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16 }: {
   body: string; query?: string; onToggleCheck?: (lineIndex: number, checked: boolean) => void; fontSize?: number;
 }) {
   const t = useTheme();
-  const base = { color: t.text, fontSize, lineHeight: fontSize * 1.55, fontFamily: "RamaDefault" } as const;
+  const base = { color: t.text, fontSize, lineHeight: fontSize * 1.55 } as const;
   const sub = { color: t.sub } as const;
   const lines = body.split("\n");
   const out: React.ReactNode[] = [];
@@ -79,6 +96,21 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16 }:
       while (i < lines.length && !lines[i].trim().startsWith("```")) { buf.push(lines[i]); i++; }
       i++;
       out.push(<CodeBlock key={key++} code={buf.join("\n")} />);
+      continue;
+    }
+    // standalone image line: ![alt](uri)
+    const img = /^!\[([^\]]*)\]\(([^)\s]+)[^)]*\)$/.exec(trimmed);
+    if (img) {
+      const uri = img[2];
+      const isLocal = uri.startsWith("file://") || uri.startsWith("/") || uri.startsWith("content:");
+      out.push(
+        <View key={key++} style={{ marginVertical: 6 }}>
+          <Image source={{ uri }} style={{ width: "100%", height: 200, borderRadius: 10, backgroundColor: t.sidebar }} resizeMode="cover" />
+          {!!img[1] && <Text style={[sub, { fontSize: fontSize - 3, marginTop: 3 }]}>{img[1]}</Text>}
+          {!isLocal && <Text style={[sub, { fontSize: fontSize - 3, marginTop: 2 }]}>Remote images may not load offline</Text>}
+        </View>
+      );
+      i++;
       continue;
     }
     // table: header row + separator + body rows
@@ -175,7 +207,7 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16 }:
     while (i < lines.length) {
       const l = lines[i];
       const lt = l.trim();
-      if (!lt || lt.startsWith("```") || lt.startsWith(">") || /^(#{1,4}\s|[-*+]\s|\d+[.)]\s|-{3,}$)/.test(lt) || (isTableRow(l) && i + 1 < lines.length && isTableSep(lines[i + 1]))) break;
+      if (!lt || lt.startsWith("```") || lt.startsWith(">") || isImageLine(l) || /^(#{1,4}\s|[-*+]\s|\d+[.)]\s|-{3,}$)/.test(lt) || (isTableRow(l) && i + 1 < lines.length && isTableSep(lines[i + 1]))) break;
       buf.push(l); i++;
     }
     out.push(<Text key={key++} style={[base, { marginBottom: 6 }]}>{buf.map((l, li) => <Text key={li}>{li > 0 ? "\n" : ""}{renderInline(l, `p${key}${li}`, query)}</Text>)}</Text>);

@@ -1,7 +1,7 @@
 import "../../widget/QuickNoteWidget";
 import React, { useEffect } from "react";
-import { Stack } from "expo-router";
-import { View, useWindowDimensions } from "react-native";
+import { Stack, router } from "expo-router";
+import { View, useWindowDimensions, AppState } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { StatusBar } from "expo-status-bar";
 import { store } from "../lib/store";
@@ -9,8 +9,9 @@ import { useStore } from "../lib/useStore";
 import { useTheme } from "../lib/hooks";
 import { SnackbarProvider } from "../components/Snackbar";
 import { LockScreen } from "../components/LockScreen";
-import { scheduleReminder } from "../lib/notifications";
+import { scheduleReminder, scheduleJournalPrompt, onNotificationTap } from "../lib/notifications";
 import { useAppFonts, applyFontPatch } from "../lib/fonts";
+import { JOURNAL_FOLDER, JOURNAL_CARD_BODY, journalEntryFor, promptOfDay } from "../lib/journal";
 
 export default function RootLayout() {
   const t = useTheme();
@@ -28,7 +29,27 @@ export default function RootLayout() {
       for (const n of store.notes) {
         if (!n.deletedAt && n.remindAt && n.remindAt > Date.now()) await scheduleReminder(n);
       }
+      if (store.prefs.journalPrompt) await scheduleJournalPrompt(true);
     });
+    // flush pending debounced writes when the app backgrounds
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "background" || s === "inactive") void store.flushPersist();
+    });
+    // deep-link notification taps to the relevant note / journal entry
+    const unsubTap = onNotificationTap((data) => {
+      if (data?.noteId) { router.push(`/note/${data.noteId}`); return; }
+      if (data?.journal) {
+        const existing = journalEntryFor(store.notes);
+        if (existing) { router.push(`/note/${existing.id}`); return; }
+        const n = store.createNote({
+          folder: JOURNAL_FOLDER,
+          title: new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }),
+          body: `## ${promptOfDay()}\n\n${JOURNAL_CARD_BODY}`,
+        });
+        router.push(`/note/${n.id}`);
+      }
+    });
+    return () => { sub.remove(); unsubTap(); };
   }, []);
   const needsLock = ready && !!store.prefs.passcodeHash && !unlocked;
   return (
@@ -43,13 +64,10 @@ export default function RootLayout() {
           contentStyle: { backgroundColor: t.bg },
         }}
       >
-        {needsLock && <LockScreen expectedHash={store.prefs.passcodeHash} onUnlock={() => setUnlocked(true)} />}
       <Stack.Screen name="index" />
-        {needsLock && <LockScreen expectedHash={store.prefs.passcodeHash} onUnlock={() => setUnlocked(true)} />}
       <Stack.Screen name="note/[id]" options={{ presentation: "modal" }} />
-        {needsLock && <LockScreen expectedHash={store.prefs.passcodeHash} onUnlock={() => setUnlocked(true)} />}
+      <Stack.Screen name="new" />
       <Stack.Screen name="trash" />
-        {needsLock && <LockScreen expectedHash={store.prefs.passcodeHash} onUnlock={() => setUnlocked(true)} />}
       <Stack.Screen name="settings" />
       </Stack>
       </SnackbarProvider>

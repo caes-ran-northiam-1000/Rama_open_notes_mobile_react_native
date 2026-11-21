@@ -5,9 +5,8 @@ export interface Note {
   folder: string;
   tags: string[];
   color: string;        // "" | palette key
-  images: string[];     // data URIs
+  images: string[];     // file URIs on disk (legacy data URIs migrated on load)
   files: NoteFile[];    // document attachments
-  revisions: NoteRevision[]; // recent snapshots (title+body only)
   remindAt: number | null;  // epoch ms for local reminder
   locked: boolean;      // note requires PIN to open
   pinHash: string;
@@ -35,9 +34,10 @@ export interface Folder {
   parent: string | null;
   createdAt: number;
   color: string; // NOTE_COLORS key or ""
+  icon: string;  // emoji or "" for default folder icon
 }
 
-export type SortOption = "updated" | "created" | "title" | "folder";
+export type SortOption = "updated" | "created" | "title" | "folder" | "manual";
 
 export interface Preferences {
   themeId: string;          // rama-shell theme id
@@ -56,4 +56,7 @@ export interface Preferences {
   translucency: number; // 0-100
   wordGoal: number; // daily word target (0 = off)
   fontFamily: string; // app font id ("" = system)
+  autoCorrect: boolean; // spellcheck + autocorrect in editors
+  shareToJournal: boolean; // share-sheet text lands in Journal folder
+  journalPrompt: boolean; // daily 9:00 journal reminder
 }

@@ -157,6 +157,13 @@ export default function NoteEditorScreen() {
     };
   }, [readingMode]);
 
+  // clear pending timers on unmount
+  useEffect(() => () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    if (savedTimer.current) clearTimeout(savedTimer.current);
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+  }, []);
+
   const toggleRecording = async () => {
     if (recording) {
       try {

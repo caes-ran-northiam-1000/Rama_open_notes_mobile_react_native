@@ -126,6 +126,7 @@ export class NoteStore {
 
   trashNote(id: string) {
     const n = this.note(id); if (!n) return;
+    cancelReminder(id);
     this.updateNote(id, { deletedAt: Date.now() });
   }
   restoreNote(id: string) { this.updateNote(id, { deletedAt: null }); }
@@ -135,6 +136,7 @@ export class NoteStore {
     this.persist(); this.emit();
   }
   emptyTrash() {
+    this.notes.filter((n) => n.deletedAt !== null).forEach((n) => cancelReminder(n.id));
     this.notes = this.notes.filter((n) => n.deletedAt === null);
     this.persist(); this.emit();
   }

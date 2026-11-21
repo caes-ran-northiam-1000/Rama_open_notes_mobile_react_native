@@ -41,6 +41,23 @@
             "*/*"
           ]
         }
+      ],
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "QuickNoteWidget",
+              "label": "Rama Quick Note",
+              "description": "Tap to capture a quick note",
+              "minWidth": "110dp",
+              "minHeight": "110dp",
+              "resizeMode": "none",
+              "targetCellWidth": 2,
+              "targetCellHeight": 2
+            }
+          ]
+        }
       ]
     ],
     "scheme": "rama-notes"

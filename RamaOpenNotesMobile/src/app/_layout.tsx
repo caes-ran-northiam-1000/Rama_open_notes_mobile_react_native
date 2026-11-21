@@ -1,3 +1,4 @@
+import "../../widget/QuickNoteWidget";
 import React, { useEffect } from "react";
 import { Stack } from "expo-router";
 import { View, useWindowDimensions } from "react-native";

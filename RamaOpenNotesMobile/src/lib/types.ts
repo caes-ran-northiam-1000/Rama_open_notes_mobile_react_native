@@ -53,6 +53,7 @@ export interface Preferences {
   lastExportAt: number; // epoch ms of last JSON export
   customTemplates: { name: string; body: string }[];
   customThemes: { id: string; name: string; mode: string; colors: Record<string, string> }[];
+  translucency: number; // 0-100
   wordGoal: number; // daily word target (0 = off)
   fontFamily: string; // app font id ("" = system)
 }

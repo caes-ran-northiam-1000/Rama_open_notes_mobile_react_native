@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { saveImageToDisk } from "./fileNotes";
 import { scheduleReminder, cancelReminder } from "./notifications";
 import { Note, Folder, Preferences, SortOption } from "./types";
 import { uid } from "./id";
@@ -9,7 +10,7 @@ const PREFS_KEY = "@rama/prefs/v1";
 
 const defaultPrefs: Preferences = {
   themeId: "daylight", filterId: "none", sortBy: "updated",
-  sortAsc: false, pinnedFirst: true, viewMode: "grid", textScale: 1.0, passcodeHash: "", defaultFolder: "", haptics: true, lastExportAt: 0, customTemplates: [], customThemes: [], wordGoal: 0, fontFamily: "",
+  sortAsc: false, pinnedFirst: true, viewMode: "grid", textScale: 1.0, passcodeHash: "", defaultFolder: "", haptics: true, lastExportAt: 0, customTemplates: [], customThemes: [], translucency: 0, wordGoal: 0, fontFamily: "",
 };
 
 export class NoteStore {
@@ -31,11 +32,30 @@ export class NoteStore {
       if (n) this.notes = JSON.parse(n);
       if (f) this.folders = JSON.parse(f);
       if (p) this.prefs = { ...defaultPrefs, ...(JSON.parse(p) as object), viewMode: (JSON.parse(p) as Preferences).viewMode ?? "grid" };
+      if ([40, 24, 19, 25].includes(this.prefs.translucency)) this.prefs.translucency = 0; // normalize to opaque default
       // auto-purge trash older than 30 days
       const cutoff = Date.now() - 30 * 86400_000;
       const expired = this.notes.filter((n) => n.deletedAt !== null && n.deletedAt < cutoff);
       expired.forEach((n) => cancelReminder(n.id));
       if (expired.length) this.notes = this.notes.filter((n) => !(n.deletedAt !== null && n.deletedAt < cutoff));
+      // migrate: move base64 images out of AsyncStorage onto disk
+      let migrated = false;
+      for (const n of this.notes) {
+        if (!n.images?.length) continue;
+        const nextImgs: string[] = [];
+        for (const uri of n.images) {
+          if (typeof uri === "string" && uri.startsWith("data:image")) {
+            try {
+              const b64 = uri.split(",")[1] ?? "";
+              const ext = uri.includes("png") ? "png" : uri.includes("webp") ? "webp" : uri.includes("gif") ? "gif" : "jpg";
+              nextImgs.push(await saveImageToDisk(b64, ext));
+              migrated = true;
+            } catch { nextImgs.push(uri); }
+          } else nextImgs.push(uri);
+        }
+        n.images = nextImgs;
+      }
+      if (migrated) await this.persist().catch(() => {});
     } catch { /* first run */ }
     this.emit();
   }

@@ -116,7 +116,7 @@ export function Shell({
               {drawer}
             </ScrollView>
             {drawerFooter && <View style={{ paddingBottom: 12 }}>{drawerFooter}</View>}
-            <EdgeFadeOverlay edges={["top", "bottom"]} />
+            <EdgeFadeOverlay edges={["top", "bottom", "left"]} />
           </View>
         </Animated.View>
       )}
@@ -161,6 +161,6 @@ const styles = StyleSheet.create({
   },
   tbBtn: { padding: 8 },
   tbTitle: { flex: 1, fontSize: 16, fontWeight: "600", marginLeft: 6 },
-  drawerPage: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 20, elevation: 20 },
+  drawerPage: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 20 },
   drawerItem: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10, paddingHorizontal: 16, borderRadius: 8, marginHorizontal: 8 },
 });

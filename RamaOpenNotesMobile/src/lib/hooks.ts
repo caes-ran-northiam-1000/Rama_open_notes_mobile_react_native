@@ -8,6 +8,12 @@ export interface Theme extends ShellTheme {
   accent: string; danger: string;
 }
 
+function hexA(hex: string, a: number): string {
+  const h = hex.replace("#", "");
+  if (h.length !== 6) return hex;
+  return `#${h}${Math.round(Math.min(1, Math.max(0, a)) * 255).toString(16).padStart(2, "0")}`;
+}
+
 export function useTheme(): Theme {
   const s = useStore();
   const sys = useColorScheme();
@@ -19,9 +25,11 @@ export function useTheme(): Theme {
     : themeById(s.prefs.themeId);
   const dark = base.mode === "dark" || (s.prefs.themeId === "system" && sys === "dark");
   const c = base.colors;
+  const tr = (s.prefs.translucency ?? 0) / 100;
+  const surf = (col: string) => (tr > 0 ? hexA(col, 1 - tr * 0.65) : col);
   return {
     ...base, dark,
-    bg: c.window, card: c.card, sidebar: c.sidebar, text: c.text, sub: c.muted,
+    bg: surf(c.window), card: surf(c.card), sidebar: surf(c.sidebar), text: c.text, sub: c.muted,
     border: c.border, accent: c.accent, danger: "#EF4444",
   };
 }

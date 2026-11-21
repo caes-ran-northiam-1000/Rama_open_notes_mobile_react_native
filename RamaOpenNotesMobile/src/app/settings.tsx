@@ -82,6 +82,31 @@ export default function SettingsScreen() {
           )}
         </Section>
 
+        <Section title="TRANSPARENCY" t={t}>
+          <Row label="Translucent UI" t={t}>
+            <Pressable onPress={() => store.setPrefs({ translucency: (store.prefs.translucency ?? 0) > 0 ? 0 : 40 })}>
+              <Text style={{ color: (store.prefs.translucency ?? 0) > 0 ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>
+                {(store.prefs.translucency ?? 0) > 0 ? `On · ${store.prefs.translucency}%` : "Off"}
+              </Text>
+            </Pressable>
+          </Row>
+          {(store.prefs.translucency ?? 0) > 0 && (
+            <Row label="Amount" t={t}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <Pressable onPress={() => store.setPrefs({ translucency: Math.max(0, (store.prefs.translucency ?? 0) - 10) })}
+                  style={{ width: 30, height: 30, borderRadius: 8, borderWidth: 1, borderColor: t.border, alignItems: "center", justifyContent: "center" }}>
+                  <Ionicons name="remove" size={16} color={t.text} />
+                </Pressable>
+                <Text style={{ color: t.text, fontSize: 14, minWidth: 38, textAlign: "center" }}>{store.prefs.translucency}%</Text>
+                <Pressable onPress={() => store.setPrefs({ translucency: Math.min(100, (store.prefs.translucency ?? 0) + 10) })}
+                  style={{ width: 30, height: 30, borderRadius: 8, borderWidth: 1, borderColor: t.border, alignItems: "center", justifyContent: "center" }}>
+                  <Ionicons name="add" size={16} color={t.text} />
+                </Pressable>
+              </View>
+            </Row>
+          )}
+        </Section>
+
         <Section title="COLOUR FILTER" t={t}>
           <View style={styles.chipRow}>
             {COLOR_FILTERS.map((f) => {

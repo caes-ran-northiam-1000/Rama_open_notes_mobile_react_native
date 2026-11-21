@@ -9,7 +9,7 @@ import { useStore } from "../lib/useStore";
 import { useTheme } from "../lib/hooks";
 import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../lib/noteColors";
 import { renderInline } from "../components/MarkdownText";
-import { importFiles, kindOf, KIND_ICONS, isTextKind, isImageKind } from "../lib/fileNotes";
+import { importFiles, kindOf, KIND_ICONS, isTextKind, isImageKind, saveImageToDisk } from "../lib/fileNotes";
 import { Note } from "../lib/types";
 
 function displayTitle(n: Note): string {
@@ -180,7 +180,10 @@ export default function HomeScreen() {
       const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.8, base64: true, allowsMultipleSelection: true, selectionLimit: 30 });
       if (res.canceled || !res.assets?.length) { setImporting(false); return; }
       // chunk into notes of up to 30 photos
-      const uris = res.assets.map((a) => a.base64 ? `data:image/jpeg;base64,${a.base64}` : a.uri).filter(Boolean);
+      const uris: string[] = [];
+      for (const a of res.assets) {
+        try { uris.push(a.base64 ? await saveImageToDisk(a.base64) : a.uri); } catch {}
+      }
       let n = 0;
       for (let i = 0; i < uris.length; i += 30) {
         store.createNote({ title: `Photos — ${new Date().toLocaleDateString()}`, body: "", images: uris.slice(i, i + 30) });
@@ -190,6 +193,18 @@ export default function HomeScreen() {
       return;
     }
     const res = await DocumentPicker.getDocumentAsync({ type: kind === "audio" ? ["audio/*"] : kind === "docs" ? ["application/pdf","application/msword","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/vnd.apple.pages","text/plain","text/markdown"] : "*/*", copyToCacheDirectory: true, multiple: true });
+    // images picked via Files/any → group into photo notes (30 per note)
+    if (!res.canceled && res.assets?.length && res.assets.every((a) => (a.mimeType ?? "").startsWith("image/"))) {
+      const uris: string[] = [];
+      for (const a of res.assets) { try { uris.push(a.uri); } catch {} }
+      let n = 0;
+      for (let i = 0; i < uris.length; i += 30) {
+        store.createNote({ title: `Photos — ${new Date().toLocaleDateString()}`, body: "", images: uris.slice(i, i + 30) });
+        n++;
+      }
+      snack.show(`Imported ${uris.length} photo${uris.length === 1 ? "" : "s"} in ${n} note${n === 1 ? "" : "s"}`); success();
+      setImporting(false); return;
+    }
     if (res.canceled || !res.assets?.length) return;
     try {
       const files = await importFiles(res.assets.map((a) => ({ uri: a.uri, name: a.name })));

@@ -39,3 +39,11 @@ export async function importFiles(uris: { uri: string; name?: string | null }[])
 export async function writeFileNote(path: string, content: string) {
   await FileSystem.writeAsStringAsync(path, content);
 }
+
+export async function saveImageToDisk(base64: string, ext = "jpg"): Promise<string> {
+  const dir = `${FileSystem.documentDirectory}images/`;
+  await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+  const dest = `${dir}${uid()}_${Date.now()}.${ext}`;
+  await FileSystem.writeAsStringAsync(dest, base64, { encoding: FileSystem.EncodingType.Base64 });
+  return dest;
+}

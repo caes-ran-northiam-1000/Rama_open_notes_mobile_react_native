@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { View, Text, TextInput, Pressable, StyleSheet, ScrollView, Alert, Modal, Share, Image, KeyboardAvoidingView, Platform, Animated, Linking, ActivityIndicator, Dimensions } from "react-native";
+import { View, Text, TextInput, Pressable, StyleSheet, ScrollView, Alert, Modal, Share, Image, KeyboardAvoidingView, Platform, Animated, Linking, ActivityIndicator, Dimensions, FlatList, useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
@@ -11,7 +11,7 @@ import { useStore } from "../../lib/useStore";
 import { useTheme } from "../../lib/hooks";
 import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../../lib/noteColors";
 import { renderInline, MarkdownView } from "../../components/MarkdownText";
-import { isTextKind, writeFileNote, KIND_ICONS, kindOf, isAudioKind, isImageKind } from "../../lib/fileNotes";
+import { isTextKind, writeFileNote, KIND_ICONS, kindOf, isAudioKind, isImageKind, saveImageToDisk } from "../../lib/fileNotes";
 import { MOODS, moodTag, JOURNAL_FOLDER } from "../../lib/journal";
 import { Note, NoteFile } from "../../lib/types";
 import { success } from "../../lib/haptics";
@@ -67,6 +67,9 @@ export default function NoteEditorScreen() {
   const [findIdx, setFindIdx] = useState(0);
   const [readProg, setReadProg] = useState(0);
   const [viewerImg, setViewerImg] = useState<string | null>(null);
+  const [viewerIdx, setViewerIdx] = useState(0);
+  const [viewerMenu, setViewerMenu] = useState(false);
+  const [fileMenu, setFileMenu] = useState(false);
   const [recording, setRecording] = useState(false);
   const audioFile = [...files].reverse().find((f) => (f.mime ?? "").startsWith("audio/") || /\.(m4a|mp3|wav|aac|ogg)$/i.test(f.path));
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -183,6 +186,26 @@ export default function NoteEditorScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [record]);
 
+
+  async function exportFileNote() {
+    if (!note?.filePath) return;
+    try {
+      const dest = `${FileSystem.cacheDirectory}${note.fileName ?? "file"}`;
+      await FileSystem.copyAsync({ from: note.filePath, to: dest });
+      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(dest, { dialogTitle: note.fileName });
+    } catch {}
+  }
+
+  async function shareImage(uri: string) {
+    try {
+      let path = uri;
+      if (uri.startsWith("data:")) {
+        const b64 = uri.split(",")[1] ?? "";
+        path = await saveImageToDisk(b64);
+      }
+      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(path);
+    } catch {}
+  }
 
   const wordStats = React.useMemo(() => {
     const words = body.trim() ? body.trim().split(/\s+/).length : 0;
@@ -304,6 +327,25 @@ export default function NoteEditorScreen() {
           </Pressable>
           <Text style={[styles.headerTitle, { color: t.sub }]} numberOfLines={1}>{note.fileName}</Text>
         </View>
+        <View style={{ flex: 1 }}>
+        <Pressable onPress={() => setFileMenu((v) => !v)} style={{ position: "absolute", top: 8, right: 12, zIndex: 10, backgroundColor: t.card, borderRadius: 16, padding: 8, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border }} hitSlop={8}>
+          <Ionicons name="ellipsis-vertical" size={17} color={t.text} />
+        </Pressable>
+        {fileMenu && (
+          <View style={{ position: "absolute", top: 52, right: 12, zIndex: 10, backgroundColor: t.card, borderRadius: 12, padding: 6, minWidth: 170, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border }}>
+            {([
+              { icon: "share-outline", label: "Share file", fn: () => { if (note.filePath) Sharing.shareAsync(note.filePath!, { dialogTitle: note.fileName }).catch(() => {}); } },
+              { icon: "open-outline", label: "Open externally", fn: () => { if (note.filePath) Linking.openURL(note.filePath!).catch(() => {}); } },
+              { icon: "document-outline", label: "Export copy", fn: () => exportFileNote() },
+              { icon: "trash-outline", label: "Move to Trash", danger: true, fn: () => { store.trashNote(id); router.back(); } },
+            ] as any[]).map((a) => (
+              <PressableScale key={a.label} onPress={() => { setFileMenu(false); a.fn(); }} style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 8 }}>
+                <Ionicons name={a.icon} size={16} color={a.danger ? t.danger : t.text} />
+                <Text style={{ color: a.danger ? t.danger : t.text, fontSize: 14 }}>{a.label}</Text>
+              </PressableScale>
+            ))}
+          </View>
+        )}
         {note.fileKind === "pdf" ? (
           <PdfViewer uri={note.filePath!} />
         ) : isAudioKind(note.fileKind ?? kindOf(note.fileName ?? "")) ? (
@@ -328,6 +370,7 @@ export default function NoteEditorScreen() {
           </View>
         </View>
         )}
+        </View>
       </View>
     );
   }
@@ -517,23 +560,7 @@ export default function NoteEditorScreen() {
             ))}
           </View>
         )}
-        {images.length > 0 && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
-            {images.map((uri, i) => {
-              // deterministic pseudo-random sizes: big / medium / small cards
-              const h = [...uri].reduce((a, c) => a + c.charCodeAt(0), 0) + i * 7;
-              const size = h % 5 === 0 ? 150 : h % 3 === 0 ? 110 : 76;
-              return (
-              <View key={i} style={[styles.imgWrap, { width: size, height: size }]}>
-                <Pressable onPress={() => setViewerImg(uri)} style={{ flex: 1 }}><Image source={{ uri }} style={{ width: "100%", height: "100%", borderRadius: 10 }} resizeMode="cover" /></Pressable>
-                <Pressable onPress={() => removeImage(i)} style={styles.imgDel} hitSlop={6}>
-                  <Ionicons name="close-circle" size={18} color={t.danger} />
-                </Pressable>
-              </View>
-              );
-            })}
-          </ScrollView>
-        )}
+        {images.length > 0 && <PhotoGrid images={images} onOpen={(i) => { setViewerIdx(i); setViewerImg(images[i]); }} onRemove={removeImage} onShare={shareImage} t={t} />}
         <View style={{ alignItems: "center", marginTop: 14, gap: 4 }}>
           <Text style={{ color: t.sub, fontSize: 10, fontWeight: "700", letterSpacing: 1, textTransform: "uppercase" }}>∑ stats</Text>
           <Text style={{ color: t.sub, fontSize: 11 }}>
@@ -603,8 +630,37 @@ export default function NoteEditorScreen() {
 
       {/* fullscreen image viewer */}
       <Modal visible={viewerImg !== null} transparent animationType="fade" onRequestClose={() => setViewerImg(null)}>
-        <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.9)", alignItems: "center", justifyContent: "center" }} onPress={() => setViewerImg(null)}>
-          {viewerImg && <Image source={{ uri: viewerImg }} style={{ width: "92%", height: "70%", resizeMode: "contain" }} resizeMode="contain" />}
+        <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.9)" }} onPress={() => setViewerImg(null)}>
+          <FlatList
+            horizontal pagingEnabled showsHorizontalScrollIndicator={false}
+            data={images} keyExtractor={(u, i) => i + u.slice(0, 24)}
+            initialScrollIndex={viewerIdx}
+            getItemLayout={(_, i) => ({ length: Dimensions.get("window").width, offset: Dimensions.get("window").width * i, index: i })}
+            onMomentumScrollEnd={(e) => { const i = Math.round(e.nativeEvent.contentOffset.x / Dimensions.get("window").width); setViewerIdx(i); }}
+            renderItem={({ item }) => (
+              <Pressable style={{ width: Dimensions.get("window").width, height: "100%", alignItems: "center", justifyContent: "center" }} onPress={(e) => e.stopPropagation()}>
+                <Image source={{ uri: item }} style={{ width: "92%", height: "72%", resizeMode: "contain" }} resizeMode="contain" />
+              </Pressable>
+            )}
+          />
+          <Text style={{ position: "absolute", bottom: 30, alignSelf: "center", color: "#fff", fontSize: 12, backgroundColor: "rgba(0,0,0,0.5)", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 }}>{viewerIdx + 1} / {images.length}</Text>
+          <Pressable onPress={(e) => { e.stopPropagation(); setViewerMenu((v) => !v); }} style={{ position: "absolute", top: 48, right: 16, backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 20, padding: 10 }} hitSlop={8}>
+            <Ionicons name="ellipsis-vertical" size={20} color="#fff" />
+          </Pressable>
+          {viewerMenu && (
+            <View style={{ position: "absolute", top: 90, right: 16, backgroundColor: "rgba(30,30,30,0.95)", borderRadius: 12, padding: 6, minWidth: 160 }}>
+              {([
+                { icon: "share-outline", label: "Share photo", fn: () => { const u = images[viewerIdx]; if (u) shareImage(u); } },
+                { icon: "copy-outline", label: "Copy image", fn: () => { const u = images[viewerIdx]; if (u?.startsWith("data:")) Clipboard.setStringAsync(u).catch(() => {}); } },
+                { icon: "trash-outline", label: "Delete photo", danger: true, fn: () => { removeImage(viewerIdx); setViewerImg(null); } },
+              ] as any[]).map((a) => (
+                <PressableScale key={a.label} onPress={() => { setViewerMenu(false); a.fn(); }} style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 8 }}>
+                  <Ionicons name={a.icon} size={16} color={a.danger ? "#F87171" : "#E2E8F0"} />
+                  <Text style={{ color: a.danger ? "#F87171" : "#E2E8F0", fontSize: 14 }}>{a.label}</Text>
+                </PressableScale>
+              ))}
+            </View>
+          )}
         </Pressable>
       </Modal>
 
@@ -813,8 +869,15 @@ export default function NoteEditorScreen() {
     if (res.canceled || !res.assets?.length) return;
     const isJournal = folder === JOURNAL_FOLDER;
     const MAXB = 2 * 1024 * 1024;
-    const uris = res.assets.filter((a) => !isJournal || (a.base64 ? a.base64.length * 0.75 : 0) <= MAXB).map((a) => a.base64 ? `data:image/jpeg;base64,${a.base64}` : a.uri).filter(Boolean);
-    if (isJournal && uris.length < res.assets.length) Alert.alert("Journal limit", "Some photos skipped — journal attachments must be under 2 MB.");
+    const picked = res.assets.filter((a) => !isJournal || (a.base64 ? a.base64.length * 0.75 : 0) <= MAXB);
+    if (isJournal && picked.length < res.assets.length) Alert.alert("Journal limit", "Some photos skipped — journal attachments must be under 2 MB.");
+    // store images on disk, not as base64 in AsyncStorage (prevents SQLITE_FULL)
+    const uris: string[] = [];
+    for (const a of picked.slice(0, 30 - images.length)) {
+      try {
+        uris.push(a.base64 ? await saveImageToDisk(a.base64) : a.uri);
+      } catch {}
+    }
     const next = [...images, ...uris].slice(0, 30);
     setImages(next);
     store.updateNote(id, { images: next, files });
@@ -986,6 +1049,72 @@ function AudioNotePlayer({ uri }: { uri: string }) {
         <Ionicons name={status.playing ? "pause" : "play"} size={30} color="#fff" />
       </Pressable>
       <Text style={{ color: t.sub, fontSize: 13, fontVariant: ["tabular-nums"] }}>{fmt(status.currentTime ?? 0)} / {fmt(status.duration ?? 0)}</Text>
+    </View>
+  );
+}
+
+
+function PhotoGrid({ images, onOpen, onRemove, onShare, t }: { images: string[]; onOpen: (i: number) => void; onRemove: (i: number) => void; onShare?: (uri: string) => void; t: any }) {
+  const [dims, setDims] = useState<Record<number, { w: number; h: number }>>({});
+  useEffect(() => {
+    images.forEach((uri, i) => {
+      if (dims[i]) return;
+      Image.getSize(uri, (w, h) => setDims((d) => ({ ...d, [i]: { w, h } })), () => {});
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [images.length]);
+  const [availW, setAvailW] = useState(0);
+  const GAP = 6;
+  const W = availW || 320;
+  const colsFor = (i: number) => {
+    const d = dims[i];
+    if (!d) return 2;
+    const r = d.w / d.h;
+    if (r > 1.15) return 1;   // landscape → full row
+    if (r < 0.87) return 3;   // portrait → thirds
+    return 2;                // square → halves
+  };
+  // pack images into rows greedily by column count
+  const rows: number[][] = [];
+  let cur: number[] = [], curCols = 0;
+  images.forEach((_, i) => {
+    const c = colsFor(i);
+    if (cur.length && curCols !== c) { rows.push(cur); cur = []; }
+    cur.push(i); curCols = c;
+    if (cur.length === c) { rows.push(cur); cur = []; curCols = 0; }
+  });
+  if (cur.length) rows.push(cur);
+  return (
+    <View style={{ gap: GAP, marginTop: 8 }} onLayout={(e) => setAvailW(e.nativeEvent.layout.width)}>
+      {rows.map((row, ri) => {
+        const cols = colsFor(row[0]);
+        const w = (W - GAP * (cols - 1)) / cols;
+        return (
+          <View key={ri} style={{ flexDirection: "row", gap: GAP }}>
+            {row.map((i) => {
+              const d = dims[i];
+              const h = d ? Math.min(w * (d.h / d.w), W * 0.6) : w;
+              return (
+                <View key={i} style={{ width: w, height: h, borderRadius: 10, overflow: "hidden", backgroundColor: t.sidebar }}>
+                  <Pressable onPress={() => onOpen(i)} style={{ flex: 1 }}>
+                    <Image source={{ uri: images[i] }} style={{ width: "100%", height: "100%" }} resizeMode="cover" />
+                  </Pressable>
+                  <View style={{ position: "absolute", top: 4, right: 4, flexDirection: "row", gap: 4 }}>
+                    {onShare && (
+                      <Pressable onPress={() => onShare(images[i])} style={{ backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 10, padding: 3 }} hitSlop={6}>
+                        <Ionicons name="share-outline" size={13} color="#fff" />
+                      </Pressable>
+                    )}
+                    <Pressable onPress={() => onRemove(i)} style={{ backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 10, padding: 3 }} hitSlop={6}>
+                      <Ionicons name="close" size={13} color="#fff" />
+                    </Pressable>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        );
+      })}
     </View>
   );
 }

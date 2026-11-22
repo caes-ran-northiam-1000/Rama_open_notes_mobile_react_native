@@ -17,6 +17,14 @@ export const PROMPTS = [
   "What energy are you carrying into tomorrow?",
 ];
 
+export interface GuidedFlow { title: string; steps: string[] }
+export const GUIDED_FLOWS: GuidedFlow[] = [
+  { title: "Morning pages", steps: ["3 things I'm grateful for:", "What would make today great:", "One thing I'm avoiding:"] },
+  { title: "Evening review", steps: ["What went well today:", "What didn't:", "Tomorrow I will…"] },
+  { title: "Weekly reset", steps: ["Wins this week:", "Lessons learned:", "Focus for next week:"] },
+];
+export const HABIT_TEMPLATE = `# Habit Tracker\n\n| Habit | Mon | Tue | Wed | Thu | Fri | Sat | Sun |\n|---|---|---|---|---|---|---|---|\n| Exercise |  |  |  |  |  |  |  |\n| Read 20m |  |  |  |  |  |  |  |\n| Meditate |  |  |  |  |  |  |  |`;
+
 export const JOURNAL_CARD_BODY = `**Mood:** 😊 😌 😐 😔
 
 ## Highlights
@@ -55,7 +63,7 @@ export function journalEntryFor(notes: Note[], d = new Date()): Note | undefined
     ?? notes.find((n) => new Date(n.createdAt).toDateString() === ds && (n.title || "").toLowerCase().includes("journal"));
 }
 
-export function writingStreak(notes: Note[]): { current: number; best: number; totalDays: number } {
+export function writingStreak(notes: Note[], freeze = false): { current: number; best: number; totalDays: number } {
   const days = new Set<number>();
   for (const n of notes) {
     if (n.deletedAt) continue;
@@ -75,7 +83,19 @@ export function writingStreak(notes: Note[]): { current: number; best: number; t
   const daySet = new Set(sorted.map((t) => new Date(t).toDateString()));
   let cursor = new Date();
   if (!daySet.has(cursor.toDateString())) cursor.setDate(cursor.getDate() - 1);
-  while (daySet.has(cursor.toDateString())) { current++; cursor.setDate(cursor.getDate() - 1); }
+  const frozen = new Set<number>();
+  while (cursor >= new Date(0)) {
+    const key = cursor.toDateString();
+    if (daySet.has(key)) { current++; cursor.setDate(cursor.getDate() - 1); continue; }
+    // streak freeze: allow single rest days, max one per 7 days
+    if (freeze) {
+      const prev = new Date(cursor); prev.setDate(prev.getDate() - 1);
+      if (daySet.has(prev.toDateString()) && !frozen.has(prev.getTime())) {
+        frozen.add(prev.getTime()); current++; cursor.setDate(cursor.getDate() - 2); continue;
+      }
+    }
+    break;
+  }
   return { current, best, totalDays: days.size };
 }
 
@@ -91,7 +111,7 @@ export function onThisDay(notes: Note[], d = new Date()): Note[] {
 export function digestNoteBody(notes: Note[]): string {
   const act = notes.filter((n) => !n.deletedAt);
   const words = act.reduce((a, n) => a + (n.body.trim() ? n.body.trim().split(/\s+/).length : 0), 0);
-  const streak = writingStreak(act);
+  const streak = writingStreak(act, true);
   const moods = new Map<string, number>();
   act.forEach((n) => n.tags.filter((t) => t.startsWith("mood:")).forEach((t) => moods.set(t, (moods.get(t) ?? 0) + 1)));
   const topMood = [...moods.entries()].sort((a, b) => b[1] - a[1])[0];

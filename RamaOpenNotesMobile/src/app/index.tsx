@@ -1,15 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, TextInput, FlatList, Pressable, StyleSheet, Alert, Modal, Animated, Image, ActivityIndicator, Share } from "react-native";
+import { View, Text, TextInput, FlatList, Pressable, StyleSheet, Alert, Modal, Animated, Image, ActivityIndicator, Share, ScrollView, PanResponder } from "react-native";
 import { router } from "expo-router";
+import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import { useStore } from "../lib/useStore";
+import { store as appStore } from "../lib/store";
 import { useTheme } from "../lib/hooks";
 import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../lib/noteColors";
 import { renderInline } from "../components/MarkdownText";
-import { importFiles, kindOf, KIND_ICONS, isTextKind, isImageKind, saveImageToDisk } from "../lib/fileNotes";
+import { importFiles, kindOf, KIND_ICONS, isTextKind, isImageKind, saveImageToDisk, downscaleImageUri, saveImageUriToDisk } from "../lib/fileNotes";
 import { Note } from "../lib/types";
 import { Shell, DrawerSection, DrawerItem } from "../components/shell/Shell";
 import { useSnackbar } from "../components/Snackbar";
@@ -17,6 +19,8 @@ import { PressableScale, FadeIn, PopIn } from "../components/Animated";
 import { EdgeFadeOverlay } from "../components/EdgeFade";
 import { useShareIntent } from "expo-share-intent";
 import { JOURNAL_FOLDER, promptOfDay, journalEntryFor, onThisDay, JOURNAL_CARD_BODY } from "../lib/journal";
+import { expandTemplate } from "../lib/template";
+import { STRINGS } from "../lib/strings";
 import { success, warn } from "../lib/haptics";
 
 function displayTitle(n: Note): string {
@@ -63,6 +67,9 @@ export default function HomeScreen() {
   const [folder, setFolder] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [fileMode, setFileMode] = useState(false);
+  const [archivedMode, setArchivedMode] = useState(false);
+  const [renameTag, setRenameTag] = useState<string | null>(null);
+  const [renameVal, setRenameVal] = useState("");
   const [smart, setSmart] = useState<((n: Note) => boolean) | null>(null);
   const [drawerClose, setDrawerClose] = useState(0);
   const [recentOpen, setRecentOpen] = useState(true);
@@ -105,17 +112,19 @@ export default function HomeScreen() {
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [templateModal, setTemplateModal] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [switcherQ, setSwitcherQ] = useState("");
   const [renameModal, setRenameModal] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
 
   const notes = useMemo(
     () => {
-      const q = store.query({ folder: folder ?? undefined, search, tag: tagFilter ?? undefined });
+      const q = archivedMode ? store.archivedNotes().filter((n) => (!folder || n.folder === folder) && (!tagFilter || n.tags.includes(tagFilter)) && (!search || (n.title + " " + n.body).toLowerCase().includes(search.toLowerCase()))) : store.query({ folder: folder ?? undefined, search, tag: tagFilter ?? undefined });
       const base = fileMode ? q.filter((n) => !!n.fileName) : q;
       return smart ? base.filter(smart) : base;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- store.rev is the change signal; store.notes mutates in place
-    [store, store.rev, folder, search, tagFilter, fileMode, smart]
+    [store, store.rev, folder, search, tagFilter, fileMode, smart, archivedMode]
   );
   // group list-mode notes into date buckets
   const listData = useMemo(() => {
@@ -181,12 +190,12 @@ export default function HomeScreen() {
       return;
     }
     if (kind === "photos") {
-      const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.8, base64: true, allowsMultipleSelection: true, selectionLimit: 30 });
+      const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.9, allowsMultipleSelection: true, selectionLimit: 30 });
       if (res.canceled || !res.assets?.length) { setImporting(false); return; }
       // chunk into notes of up to 30 photos
       const uris: string[] = [];
       for (const a of res.assets) {
-        try { uris.push(a.base64 ? await saveImageToDisk(a.base64) : a.uri); } catch {}
+        try { const small = a.uri ? await downscaleImageUri(a.uri) : null; uris.push(small ? await saveImageUriToDisk(small) : a.uri); } catch { if (a.uri) uris.push(a.uri); }
       }
       let n = 0;
       for (let i = 0; i < uris.length; i += 30) {
@@ -237,13 +246,19 @@ export default function HomeScreen() {
             countFor={countFor} folderColorOf={folderColorOf} folderActions={folderActions}
             onSelect={(name: string) => { setFolder(name); setFileMode(false); closeDrawer(); }} t={t} />
         ))}
-        <DrawerItem icon="add-circle-outline" label="New Folder" onPress={() => { setFolderModal(true); closeDrawer(); }} />
+        <DrawerItem icon="add-circle-outline" label={STRINGS.newFolder} onPress={() => { setFolderModal(true); closeDrawer(); }} />
       </DrawerSection>
       <DrawerSection title="SMART">
         {([["pin", "Pinned", (n: Note) => n.pinned], ["musical-notes", "With audio", (n: Note) => n.files.some((f) => /\.(m4a|mp3|wav|aac|ogg)$/i.test(f.path))], ["image", "With photos", (n: Note) => n.images.length > 0], ["time", "Stale 30d", (n: Note) => Date.now() - n.updatedAt > 30 * 86400_000]] as const).map(([icon, label, pred]) => (
           <DrawerItem key={label} icon={icon as any} label={label} onPress={() => { setSmart(pred as any); setFolder(null); setTagFilter(null); setFileMode(false); closeDrawer(); }} />
         ))}
       </DrawerSection>
+      <DrawerItem icon="git-network-outline" label="Graph" onPress={() => { setSwitcherOpen(false); router.push("/graph"); closeDrawer(); }} />
+      <DrawerItem icon="checkbox-outline" label={`Tasks (${store.activeNotes().reduce((a,n)=>a+n.body.split("\n").filter(l=>/^[-*+]\s+\[ \]/.test(l.trim())).length,0)})`} onPress={() => { setSwitcherOpen(false); router.push("/tasks"); closeDrawer(); }} />
+      <DrawerItem icon="archive-outline" label={`Archived (${store.archivedNotes().length})`} active={archivedMode}
+        onPress={() => { setArchivedMode((v) => !v); setFolder(null); setTagFilter(null); setFileMode(false); setSmart(null); closeDrawer(); }} />
+      <DrawerItem icon="copy-outline" label="Possible duplicates" onPress={() => { setSwitcherOpen(false); router.push("/dupes"); closeDrawer(); }} />
+      <DrawerItem icon="flash-outline" label={STRINGS.quickSwitch} onPress={() => { setSwitcherOpen(true); setSwitcherQ(""); closeDrawer(); }} />
       <DrawerSection title="FILES">
         <DrawerItem icon="attach" label={`File Notes (${store.notes.filter((n) => !!n.fileName).length})`} active={fileMode}
           onPress={() => { setFileMode((v) => !v); setFolder(null); setTagFilter(null); closeDrawer(); }} />
@@ -251,10 +266,11 @@ export default function HomeScreen() {
       {allTags.length > 0 && (
       <DrawerSection title="TAGS">
           {allTags.map((tag) => {
-            const cnt = store.activeNotes().filter((n) => n.tags.includes(tag)).length;
+            const cnt = store.activeNotes().filter((n) => n.tags.some((tg) => tg === tag || tg.startsWith(tag + "/"))).length;
             return (
               <DrawerItem key={tag} icon="pricetag-outline" label={`${tag} (${cnt})`} active={tagFilter === tag}
-                onPress={() => { setTagFilter(tagFilter === tag ? null : tag); setFileMode(false); closeDrawer(); }} />
+                onPress={() => { setTagFilter(tagFilter === tag ? null : tag); setFileMode(false); closeDrawer(); }}
+                onLongPress={() => { setRenameTag(tag); setRenameVal(tag); closeDrawer(); }} />
             );
           })}
         </DrawerSection>
@@ -304,7 +320,7 @@ export default function HomeScreen() {
 
   return (
     <Shell
-      title={smart ? "Smart filter" : fileMode ? "File Notes" : tagFilter ? `#${tagFilter}` : folder ?? "Rama Notes"}
+      title={smart ? "Smart filter" : fileMode ? "File Notes" : archivedMode ? "Archived" : tagFilter ? `#${tagFilter}` : folder ?? "Rama Notes"}
       closeSignal={drawerClose}
       drawer={drawer}
       drawerFooter={
@@ -597,6 +613,54 @@ export default function HomeScreen() {
         </Pressable>
       </Modal>
 
+      {/* quick switcher + command palette */}
+      <Modal visible={switcherOpen} transparent animationType="fade" onRequestClose={() => setSwitcherOpen(false)}>
+        <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "flex-start", paddingTop: 90, paddingHorizontal: 20 }} onPress={() => setSwitcherOpen(false)}>
+          <Pressable style={{ backgroundColor: t.card, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, padding: 10, maxHeight: "70%" }} onPress={(e) => e.stopPropagation()}>
+            <TextInput value={switcherQ} onChangeText={setSwitcherQ} placeholder="Type to find a note or run a command…" placeholderTextColor={t.sub} autoFocus
+              style={{ color: t.text, fontSize: 15, paddingHorizontal: 10, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }} />
+            <ScrollView keyboardShouldPersistTaps="handled">
+              {/* commands */}
+              {[["add-circle-outline","New note",()=>{const n=store.createNote({folder:folder??store.prefs.defaultFolder});setSwitcherOpen(false);router.push(`/note/${n.id}`);}],
+                ["brush-outline","New sketch",()=>{setSwitcherOpen(false);router.push("/sketch");}],
+                ["journal-outline","Open today's journal",()=>{const j=journalEntryFor(store.notes);setSwitcherOpen(false);router.push(j?`/note/${j.id}`:"/settings");}],
+                ["trash-outline","Open trash",()=>{setSwitcherOpen(false);router.push("/trash");}],
+                ["settings-outline","Open settings",()=>{setSwitcherOpen(false);router.push("/settings");}],
+                ["contrast-outline","Toggle theme",()=>{store.setPrefs({themeId:store.prefs.themeId==="dark"?"light":store.prefs.themeId==="light"?"dark":"system"});setSwitcherOpen(false);}],
+               ].filter(([, ,]) => !switcherQ || (switcherQ.length < 2)).map(([icon,label,fn]:any)=>(
+                <PressableScale key={label} onPress={fn} style={{ flexDirection:"row", alignItems:"center", gap:10, paddingHorizontal:10, paddingVertical:11, borderRadius:10 }}>
+                  <Ionicons name={icon} size={16} color={t.accent} /><Text style={{color:t.text,fontSize:14}}>{label}</Text>
+                </PressableScale>
+              ))}
+              {/* notes */}
+              {store.activeNotes().filter((n)=>!n.incognito && (()=>{const q=switcherQ.trim().toLowerCase();if(!q)return false;return (n.title+" "+n.body).toLowerCase().includes(q)||n.tags.some(tg=>tg.includes(q));})()).slice(0,12).map((n)=>(
+                <PressableScale key={n.id} onPress={()=>{setSwitcherOpen(false);router.push(`/note/${n.id}`);}} style={{ flexDirection:"row", alignItems:"center", gap:10, paddingHorizontal:10, paddingVertical:11, borderRadius:10 }}>
+                  <Ionicons name="document-text-outline" size={15} color={t.sub} />
+                  <View style={{flex:1}}><Text style={{color:t.text,fontSize:14}} numberOfLines={1}>{n.title||"Untitled"}</Text>
+                  <Text style={{color:t.sub,fontSize:11}} numberOfLines={1}>{n.folder||""}</Text></View>
+                </PressableScale>
+              ))}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* tag rename modal */}
+      <Modal visible={renameTag !== null} transparent animationType="fade" onRequestClose={() => setRenameTag(null)}>
+        <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", padding: 40 }} onPress={() => setRenameTag(null)}>
+          <Pressable style={{ backgroundColor: t.card, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, padding: 16 }} onPress={(e) => e.stopPropagation()}>
+            <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, marginBottom: 8 }}>RENAME TAG</Text>
+            <TextInput value={renameVal} onChangeText={setRenameVal} autoFocus placeholder={renameTag ?? ""} placeholderTextColor={t.sub}
+              style={{ color: t.text, fontSize: 15, borderWidth: 1, borderColor: t.border, borderRadius: 10, padding: 10, marginBottom: 12 }} />
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 10 }}>
+              <Pressable onPress={() => setRenameTag(null)} style={{ paddingHorizontal: 14, paddingVertical: 8 }}><Text style={{ color: t.sub }}>Cancel</Text></Pressable>
+              <Pressable onPress={() => { if (renameTag && renameVal.trim()) { store.renameTag(renameTag, renameVal.trim()); if (tagFilter === renameTag) setTagFilter(renameVal.trim().toLowerCase().replace(/\s+/g, "-")); } setRenameTag(null); }}
+                style={{ backgroundColor: t.accent, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8 }}><Text style={{ color: "#fff", fontWeight: "600" }}>Rename</Text></Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       {/* template chooser */}
       <Modal visible={templateModal} transparent animationType="fade" onRequestClose={() => setTemplateModal(false)}>
         <Pressable style={styles.modalBg} onPress={() => setTemplateModal(false)}>
@@ -605,7 +669,7 @@ export default function HomeScreen() {
             {[...TEMPLATES, ...store.prefs.customTemplates.map((ct) => ({ name: ct.name, icon: "star-outline", title: "", body: ct.body }))].map((tp) => (
               <PressableScale key={tp.name} onPress={() => {
                 setTemplateModal(false);
-                const n = store.createNote({ folder: folder ?? store.prefs.defaultFolder, title: tp.title || "Voice memo — " + new Date().toLocaleString(), body: tp.body }); success();
+                const n = store.createNote({ folder: folder ?? store.prefs.defaultFolder, title: tp.title, body: expandTemplate(tp.body) }); success();
                 router.push(`/note/${n.id}${tp.name === "Voice Memo" ? "?record=1" : ""}`);
               }} style={[styles.tplRow, { borderBottomColor: t.border, flexDirection: "column", alignItems: "flex-start" }]}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
@@ -640,6 +704,21 @@ export default function HomeScreen() {
           </Pressable>
         </Pressable>
       </Modal>
+
+      <PressableScale
+        onPress={() => {
+          const n = store.createNote({ folder: folder ?? store.prefs.defaultFolder });
+          success();
+          router.push(`/note/${n.id}`);
+        }}
+        hitSlop={6}
+        accessibilityLabel="New note"
+        accessibilityRole="button"
+        style={[styles.fab, { borderColor: t.border }]}
+      >
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: t.card, opacity: 0.72, borderRadius: 28 }]} />
+        <Ionicons name="add" size={28} color={t.accent} />
+      </PressableScale>
     </Shell>
   );
 
@@ -818,17 +897,35 @@ const NoteCard = React.memo(function NoteCard({ note, query, onPress, onLongPres
   );
 });
 
-const NoteRow = React.memo(function NoteRow({ note, query, onPress, onLongPress }: { note: Note; query?: string; onPress: () => void; onLongPress?: () => void }) {
+const NoteRow = React.memo(function NoteRow({ note, query, onPress, onLongPress, reorderable = false, rowIndex = 0 }: { note: Note; query?: string; onPress: () => void; onLongPress?: () => void; reorderable?: boolean; rowIndex?: number }) {
+  const swipeRef = React.useRef<any>(null);
   const t = useTheme();
   const bg = NOTE_COLORS[note.color] ?? "transparent";
   const isDarkCard = needsLightText(note.color);
   return (
+    <ReanimatedSwipeable
+      ref={swipeRef}
+      renderLeftActions={() => (
+        <Pressable onPress={() => { swipeRef.current?.close(); appStore.updateNote(note.id, { pinned: !note.pinned }); }}
+          style={{ backgroundColor: "#3B82F6", justifyContent: "center", paddingHorizontal: 20 }}>
+          <Ionicons name={note.pinned ? "pin-outline" : "pin"} size={18} color="#fff" />
+        </Pressable>
+      )}
+      renderRightActions={() => (
+        <Pressable onPress={() => { swipeRef.current?.close(); appStore.trashNote(note.id); }}
+          style={{ backgroundColor: "#EF4444", justifyContent: "center", paddingHorizontal: 20 }}>
+          <Ionicons name="trash-outline" size={18} color="#fff" />
+        </Pressable>
+      )}
+      overshootLeft={false} overshootRight={false}>
     <PressableScale onPress={onPress} onLongPress={onLongPress} delayLongPress={350}
       style={[styles.rowCard, { backgroundColor: bg === "transparent" ? t.card : bg, borderColor: note.color ? "transparent" : t.border }]}>
+      {reorderable && <DragHandle noteId={note.id} rowIndex={rowIndex} />}
       <View style={{ flex: 1 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {note.pinned && <Ionicons name="pin" size={11} color={t.accent} />}
           {note.locked && <Ionicons name="lock-closed" size={10} color={t.sub} />}
+          {note.incognito && <Ionicons name="eye-off" size={10} color={t.sub} />}
           {note.remindAt != null && <Ionicons name="notifications-outline" size={10} color={t.accent} />}
           {(note.images?.length ?? 0) > 0 && <Ionicons name="image-outline" size={11} color={t.sub} />}
           {(note.files?.length ?? 0) > 0 && <Ionicons name="document-attach-outline" size={10} color={t.sub} />}
@@ -868,15 +965,45 @@ const NoteRow = React.memo(function NoteRow({ note, query, onPress, onLongPress 
         </Text>
       </View>
     </PressableScale>
+    </ReanimatedSwipeable>
   );
 });
 
+const ROW_H = 72;
+function DragHandle({ noteId, rowIndex }: { noteId: string; rowIndex: number }) {
+  const [dy, setDy] = useState(0);
+  const startIdx = useRef(rowIndex);
+  // eslint-disable-next-line react-hooks/refs -- gesture callbacks only
+  const [pan] = useState(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onPanResponderGrant: () => { startIdx.current = rowIndex; },
+    onPanResponderMove: (_e, g) => setDy(g.dy),
+    onPanResponderRelease: (_e, g) => {
+      const delta = Math.round(g.dy / ROW_H);
+      setDy(0);
+      if (delta !== 0) appStore.moveNoteTo(noteId, startIdx.current + delta);
+    },
+    onPanResponderTerminate: () => setDy(0),
+  }));
+  return (
+    <View {...pan.panHandlers} style={{ justifyContent: "center", paddingHorizontal: 4, transform: [{ translateY: dy }] }}>
+      <Ionicons name="reorder-three" size={18} color="#94A3B8" />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   hbtn: { padding: 8 },
+  fab: {
+    position: "absolute", right: 20, bottom: 24, width: 56, height: 56, borderRadius: 28,
+    alignItems: "center", justifyContent: "center", overflow: "hidden",
+    borderWidth: StyleSheet.hairlineWidth, zIndex: 5,
+    elevation: 8, shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 8, shadowOffset: { width: 0, height: 3 },
+  },
   menuPanel: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, minWidth: 200, paddingVertical: 4, elevation: 12 },
   menuItem: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 11 },
   search: { paddingHorizontal: 16, paddingVertical: 10, fontSize: 15, borderBottomWidth: StyleSheet.hairlineWidth },
-  grid: { padding: 16, gap: 10 },
+  grid: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 96, gap: 10 },
   card: { flex: 1, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 12, minHeight: 180, justifyContent: "space-between" },
   cardTop: { flexDirection: "row", alignItems: "center", gap: 4 },
   cardFolder: { fontSize: 11, flex: 1 },

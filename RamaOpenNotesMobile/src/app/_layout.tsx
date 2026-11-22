@@ -2,6 +2,7 @@ import "../../widget/QuickNoteWidget";
 import React, { useEffect } from "react";
 import { Stack, router } from "expo-router";
 import { View, useWindowDimensions, AppState } from "react-native";
+import * as Clipboard from "expo-clipboard";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { StatusBar } from "expo-status-bar";
 import { store } from "../lib/store";
@@ -9,7 +10,7 @@ import { useStore } from "../lib/useStore";
 import { useTheme } from "../lib/hooks";
 import { SnackbarProvider } from "../components/Snackbar";
 import { LockScreen } from "../components/LockScreen";
-import { scheduleReminder, scheduleJournalPrompt, onNotificationTap } from "../lib/notifications";
+import { scheduleReminder, scheduleJournalPrompt, onNotificationTap, cancelReminder, setupReminderCategory, scheduleOnThisDay, scheduleStreakRisk, scheduleWeeklyReport, scheduleReview } from "../lib/notifications";
 import { useAppFonts, applyFontPatch } from "../lib/fonts";
 import { JOURNAL_FOLDER, JOURNAL_CARD_BODY, journalEntryFor, promptOfDay } from "../lib/journal";
 
@@ -30,13 +31,55 @@ export default function RootLayout() {
         if (!n.deletedAt && n.remindAt && n.remindAt > Date.now()) await scheduleReminder(n);
       }
       if (store.prefs.journalPrompt) await scheduleJournalPrompt(true);
+      void setupReminderCategory(); void scheduleOnThisDay(); void scheduleStreakRisk(); void scheduleWeeklyReport(); void scheduleReview();
+      // auto-create today's journal entry once per day
+      if (store.prefs.dailyNoteAuto && !journalEntryFor(store.notes)) {
+        store.createNote({
+          folder: JOURNAL_FOLDER,
+          title: new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }),
+          body: `## ${promptOfDay()}\n\n${JOURNAL_CARD_BODY}`,
+        });
+      }
     });
-    // flush pending debounced writes when the app backgrounds
+    // flush pending debounced writes when the app backgrounds; auto re-lock on resume
+    let bgAt = 0;
     const sub = AppState.addEventListener("change", (s) => {
-      if (s === "background" || s === "inactive") void store.flushPersist();
+      if (s === "background" || s === "inactive") { bgAt = Date.now(); void store.flushPersist(); }
+      if (s === "active") {
+        const mins = store.prefs.appLockTimeout ?? 0;
+        if (mins > 0 && bgAt && Date.now() - bgAt > mins * 60_000) { setUnlocked(false); Clipboard.setStringAsync("").catch(() => {}); }
+      }
     });
     // deep-link notification taps to the relevant note / journal entry
-    const unsubTap = onNotificationTap((data) => {
+    const unsubTap = onNotificationTap(async (data) => {
+      if (data?.actionIdentifier === "done" && data.noteId) {
+        const n = store.note(data.noteId);
+        if (n?.remindAt != null) { await cancelReminder(n.id); store.updateNote(n.id, { remindAt: null }); }
+        return;
+      }
+      if (data?.actionIdentifier === "snooze" && data.noteId) {
+        const n = store.note(data.noteId);
+        if (n) {
+          const at = Date.now() + 3600_000;
+          await cancelReminder(n.id);
+          await scheduleReminder({ ...n, remindAt: at, remindRepeat: null });
+          store.updateNote(n.id, { remindAt: at, remindRepeat: null });
+        }
+        return;
+      }
+      if (data?.onThisDay) {
+        const now = new Date();
+        const match = store.notes.find((n) => { const d = new Date(n.createdAt); return !n.deletedAt && d.getMonth() === now.getMonth() && d.getDate() === now.getDate() && d.getFullYear() < now.getFullYear(); });
+        if (match) router.push(`/note/${match.id}`);
+        return;
+      }
+      if (data?.streakRisk) { router.push("/"); return; }
+      if (data?.weeklyReport) { router.push("/settings"); return; }
+      if (data?.review) {
+        const old = store.notes.filter((n) => !n.deletedAt && !n.archivedAt && !n.incognito && Date.now() - n.updatedAt > 7 * 86400_000 && n.body.trim().length > 50);
+        if (old.length) { const pick = old[Math.floor(Math.random() * old.length)]; router.push(`/note/${pick.id}`); return; }
+        router.push("/"); return;
+      }
       if (data?.noteId) { router.push(`/note/${data.noteId}`); return; }
       if (data?.journal) {
         const existing = journalEntryFor(store.notes);
@@ -57,7 +100,7 @@ export default function RootLayout() {
       <View style={{ width: width / zoom, height: height / zoom, transform: [{ scale: zoom }] }}>
       <SnackbarProvider>
       <StatusBar style={t.dark ? "light" : "dark"} />
-      {needsLock && <LockScreen expectedHash={store.prefs.passcodeHash} onUnlock={() => setUnlocked(true)} />}
+      {needsLock && <LockScreen expectedHash={store.prefs.passcodeHash} salt={store.prefs.pinSalt} onUnlock={() => setUnlocked(true)} />}
       <Stack
         screenOptions={{
           headerShown: false,

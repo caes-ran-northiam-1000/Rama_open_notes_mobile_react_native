@@ -1,2 +1,0 @@
-# Rama_open_notes_mobile
-Rama_open_notes_mobile

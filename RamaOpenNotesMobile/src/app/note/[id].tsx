@@ -7,18 +7,25 @@ import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import * as Clipboard from "expo-clipboard";
+import * as ScreenCapture from "expo-screen-capture";
 import { useStore } from "../../lib/useStore";
 import { useTheme } from "../../lib/hooks";
 import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../../lib/noteColors";
 import { MarkdownView } from "../../components/MarkdownText";
 import { isTextKind, writeFileNote, KIND_ICONS, kindOf, isAudioKind, isImageKind, saveImageToDisk } from "../../lib/fileNotes";
-import { MOODS, moodTag, JOURNAL_FOLDER } from "../../lib/journal";
+import { MOODS, moodTag, JOURNAL_FOLDER, GUIDED_FLOWS, HABIT_TEMPLATE } from "../../lib/journal";
 import { Note, NoteFile } from "../../lib/types";
-import { success } from "../../lib/haptics";
+import { success, warn } from "../../lib/haptics";
 import { uid } from "../../lib/id";
 import { useAudioRecorder, useAudioPlayer, useAudioPlayerStatus, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync } from "expo-audio";
 import { ensurePermission, scheduleReminder, cancelReminder } from "../../lib/notifications";
-import { LockScreen, hashPasscode } from "../../components/LockScreen";
+import { LockScreen } from "../../components/LockScreen";
+import { hashPasscode } from "../../lib/cryptoNotes";
+import { expandTemplate } from "../../lib/template";
+import { lineDiff } from "../../lib/diff";
+import { htmlToMarkdown, looksLikeHtml } from "../../lib/htmlMd";
+import { createZip, b64ToBytes, bytesToB64 } from "../../lib/zip";
+import { SketchCanvas, loadSketch, type Stroke } from "../sketch";
 import { PopIn, PressableScale } from "../../components/Animated";
 import { EdgeFadeOverlay } from "../../components/EdgeFade";
 import { StatusBar } from "expo-status-bar";
@@ -37,11 +44,14 @@ export default function NoteEditorScreen() {
   const [pinned, setPinned] = useState(note?.pinned ?? false);
   const [showMeta, setShowMeta] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [paraFocus, setParaFocus] = useState(false);
   const [images, setImages] = useState<string[]>(note?.images ?? []);
   const [files, setFiles] = useState<NoteFile[]>(note?.files ?? []);
   const [remindAt, setRemindAt] = useState<number | null>(note?.remindAt ?? null);
   const [folderModal, setFolderModal] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [diffRev, setDiffRev] = useState<any>(null);
+  const [mergePicker, setMergePicker] = useState(false);
   const [noteUnlocked, setNoteUnlocked] = useState(false);
   const [lockModal, setLockModal] = useState<"lock" | "unlock" | null>(null);
   const [lockPin, setLockPin] = useState("");
@@ -74,9 +84,11 @@ export default function NoteEditorScreen() {
   const [recording, setRecording] = useState(false);
   const [recPaused, setRecPaused] = useState(false);
   const [recSecs, setRecSecs] = useState(0);
+  const [recWave, setRecWave] = useState<number[]>([]);
   const recTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const waveTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioFile = [...files].reverse().find((f) => (f.mime ?? "").startsWith("audio/") || /\.(m4a|mp3|wav|aac|ogg)$/i.test(f.path));
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
   const [readingMode, setReadingMode] = useState(false);
   const [typewriter, setTypewriter] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
@@ -163,9 +175,13 @@ export default function NoteEditorScreen() {
     };
   }, [readingMode]);
 
-  const stopRecTimer = () => { if (recTimer.current) { clearInterval(recTimer.current); recTimer.current = null; } };
+  const stopRecTimer = () => { if (recTimer.current) { clearInterval(recTimer.current); recTimer.current = null; } if (waveTimer.current) { clearInterval(waveTimer.current); waveTimer.current = null; } };
 
   // clear pending timers on unmount
+  useEffect(() => {
+    const sub = ScreenCapture.addScreenshotListener(() => { warn(); });
+    return () => { sub?.remove?.(); };
+  }, []);
   useEffect(() => () => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     if (savedTimer.current) clearTimeout(savedTimer.current);
@@ -188,7 +204,7 @@ export default function NoteEditorScreen() {
           setFiles(next); store.updateNote(id, { files: next });
           success();
         }
-      } catch {} finally { setRecording(false); setRecPaused(false); setRecSecs(0); stopRecTimer(); }
+      } catch {} finally { setRecording(false); setRecPaused(false); setRecSecs(0); setRecWave([]); stopRecTimer(); }
       return;
     }
     const perm = await requestRecordingPermissionsAsync();
@@ -199,6 +215,9 @@ export default function NoteEditorScreen() {
       setRecording(true); setRecPaused(false); setRecSecs(0); success();
       stopRecTimer();
       recTimer.current = setInterval(() => setRecSecs((s) => s + 1), 1000);
+      waveTimer.current = setInterval(() => {
+        try { const m = recorder.getStatus?.().metering; if (typeof m === "number") setRecWave((w) => [...w.slice(-40), Math.max(0.08, Math.min(1, (m + 60) / 60))]); } catch {}
+      }, 120);
     } catch { Alert.alert("Recording failed"); }
   };
 
@@ -305,7 +324,7 @@ export default function NoteEditorScreen() {
   if (note.locked && !noteUnlocked) {
     return (
       <View style={{ flex: 1, backgroundColor: t.bg }}>
-        <LockScreen expectedHash={note.pinHash || store.prefs.passcodeHash} onUnlock={() => setNoteUnlocked(true)} />
+        <LockScreen expectedHash={note.pinHash || store.prefs.passcodeHash} salt={store.prefs.pinSalt} onUnlock={() => setNoteUnlocked(true)} />
       </View>
     );
   }
@@ -314,6 +333,7 @@ export default function NoteEditorScreen() {
 
   const menuItems: { icon: string; label: string; danger?: boolean; onPress: () => void }[] = [
     { icon: preview ? "create" : "eye-outline", label: preview ? "Edit" : "Preview", onPress: () => setPreview((v) => !v) },
+    { icon: "scan-outline", label: paraFocus ? "Paragraph focus: on" : "Paragraph focus", onPress: () => setParaFocus((v) => !v) },
     { icon: showMeta ? "information-circle" : "information-circle-outline", label: "Details", onPress: () => setShowMeta((v) => !v) },
     { icon: pinned ? "pin" : "pin-outline", label: pinned ? "Unpin" : "Pin", onPress: () => { const nv = !pinned; setPinned(nv); store.updateNote(id, { pinned: nv }); } },
     { icon: "albums-outline", label: "Insert template", onPress: () => setTplOpen(true) },
@@ -338,6 +358,17 @@ export default function NoteEditorScreen() {
         success(); router.push(`/note/${n.id}`);
       })();
     } },
+    { icon: "git-merge-outline", label: "Merge another note…", onPress: () => setMergePicker(true) },
+    { icon: "cut-outline", label: "Split at cursor", onPress: () => {
+      const { start } = selection;
+      if (start <= 0 || start >= body.length) { warn(); Alert.alert("Split", "Place the cursor where you want to split"); return; }
+      const before = body.slice(0, start).replace(/\s+$/, "");
+      const after = body.slice(start).replace(/^\s+/, "");
+      if (!before.trim() || !after.trim()) { warn(); Alert.alert("Split", "Nothing to split — cursor must be between text"); return; }
+      const n = store.createNote({ title: `${title || "Untitled"} (part 2)`, body: after, folder, tags: parseTags(tags), color });
+      setBody(before); scheduleSave({ body: before });
+      success(); router.push(`/note/${n.id}`);
+    } },
     { icon: note.locked ? "lock-closed" : "lock-open-outline", label: note.locked ? "Unlock note" : "Lock note", onPress: () => { setLockPin(""); setLockModal(note.locked ? "unlock" : "lock"); } },
     { icon: "share-outline", label: "Share", onPress: () => Share.share({ message: `# ${title || "Untitled"}\n\n${body}` }).catch(() => {}) },
     { icon: "document-text-outline", label: "Export Markdown", onPress: exportMarkdown },
@@ -346,16 +377,33 @@ export default function NoteEditorScreen() {
     { icon: "list", label: "Note outline", onPress: () => setOutlineOpen(true) },
     { icon: "color-palette-outline", label: "Page color", onPress: () => setShowMeta(true) },
     { icon: "document-outline", label: "Copy as plain text", onPress: () => { Clipboard.setStringAsync(`# ${title || "Untitled"}\n\n${body}`).catch(() => {}); success(); } },
+    { icon: "clipboard-outline", label: "Paste as Markdown", onPress: async () => {
+      try {
+        const clip = await Clipboard.getStringAsync();
+        if (!clip) return;
+        const md = looksLikeHtml(clip) ? htmlToMarkdown(clip) : clip;
+        const { start, end } = selection;
+        const next = body.slice(0, start) + md + body.slice(end);
+        setBody(next); scheduleSave({ body: next });
+        const caret = start + md.length;
+        setSelection({ start: caret, end: caret });
+        success();
+      } catch { /* clipboard unavailable */ }
+    } },
     { icon: "code-slash-outline", label: "Copy as HTML", onPress: () => {
       Clipboard.setStringAsync(noteToHtml(title || "Untitled", body)).catch(() => {});
       success();
     } },
     { icon: "document-outline", label: "Export HTML", onPress: () => exportHtml() },
+    { icon: "logo-markdown", label: "Export Obsidian (.md)", onPress: () => exportObsidian() },
+    ...(images.length > 0 ? [{ icon: "archive-outline", label: "Export images (.zip)", onPress: () => exportImagesZip() }] : []),
     { icon: "time-outline", label: "Revision history", onPress: () => setShowHistory((v) => !v) },
     { icon: focusMode ? "scan-outline" : "scan", label: focusMode ? "Exit focus" : "Focus mode", onPress: () => setFocusMode((v) => !v) },
     { icon: "search", label: "Find in note", onPress: () => setFindOpen((v) => !v) },
     { icon: "arrow-back", label: "Previous note", onPress: () => stepNote(-1) },
     { icon: "arrow-forward", label: "Next note", onPress: () => stepNote(1) },
+    { icon: note?.archivedAt ? "archive" : "archive-outline", label: note?.archivedAt ? "Unarchive" : "Archive", onPress: () => { store.archiveNote(id, !note?.archivedAt); success(); router.back(); } },
+    { icon: note?.incognito ? "eye-off" : "eye-outline", label: note?.incognito ? "Incognito: on" : "Make incognito", onPress: () => { store.updateNote(id, { incognito: !note?.incognito }); success(); } },
     { icon: "trash-outline", label: "Move to Trash", danger: true, onPress: () => Alert.alert("Move to Trash?", "You can restore it later.", [
       { text: "Cancel", style: "cancel" },
       { text: "Trash", style: "destructive", onPress: () => { persistAll(); store.trashNote(id); success(); router.back(); } },
@@ -391,7 +439,15 @@ export default function NoteEditorScreen() {
             ))}
           </View>
         )}
-        {note.fileKind === "pdf" ? (
+        {note.filePath && /\.(csv)$/i.test(note.fileName ?? "") ? (
+          <CsvViewer uri={note.filePath} />
+        ) : note.filePath && /\.json$/i.test(note.fileName ?? "") && !/\.sketch\.json$/i.test(note.fileName ?? "") ? (
+          <JsonViewer uri={note.filePath} />
+        ) : note.filePath && /\.(js|jsx|ts|tsx|py|rb|go|rs|java|c|cpp|h|css|html|sh|yml|yaml|xml|sql)$/i.test(note.fileName ?? "") ? (
+          <CodeViewer uri={note.filePath} />
+        ) : (note.fileName ?? "").endsWith(".sketch.json") && note.filePath ? (
+          <SketchFileViewer uri={note.filePath} />
+        ) : note.fileKind === "pdf" ? (
           <PdfViewer uri={note.filePath!} />
         ) : isAudioKind(note.fileKind ?? kindOf(note.fileName ?? "")) ? (
           <AudioNotePlayer uri={note.filePath!} />
@@ -511,6 +567,11 @@ export default function NoteEditorScreen() {
           <Ionicons name={recording ? "stop-circle" : "mic-outline"} size={17} color={recording ? t.danger : t.text} />
         </Pressable>
         {recording && (<>
+          {recWave.length > 2 && (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 2, height: 18 }}>
+              {recWave.slice(-24).map((v, i) => <View key={i} style={{ width: 3, height: 4 + v * 14, borderRadius: 1.5, backgroundColor: t.danger }} />)}
+            </View>
+          )}
           <Text style={{ color: t.danger, fontSize: 11, fontVariant: ["tabular-nums"], alignSelf: "center" }}>
             {Math.floor(recSecs / 60)}:{String(recSecs % 60).padStart(2, "0")}{recPaused ? " ‖" : " ●"}
           </Text>
@@ -583,6 +644,20 @@ export default function NoteEditorScreen() {
               {tags.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 4).map((tag) => <Text key={tag} style={{ color: t.sub, fontSize: 11 }}>#{tag}</Text>)}
             </View>
           )}
+          {folder === "Journal" && !body.trim() && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 8 }}>
+              {GUIDED_FLOWS.map((f) => (
+                <PressableScale key={f.title} onPress={() => { const b = f.steps.map((st) => `## ${st}\n\n`).join(""); setBody(b); scheduleSave({ body: b }); success(); }}
+                  style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, borderWidth: 1, borderColor: t.border, backgroundColor: t.card }}>
+                  <Text style={{ color: t.accent, fontSize: 12, fontWeight: "600" }}>{f.title}</Text>
+                </PressableScale>
+              ))}
+              <PressableScale onPress={() => { const b = `## Today\n\n${HABIT_TEMPLATE}`; setBody(b); scheduleSave({ body: b }); success(); }}
+                style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, borderWidth: 1, borderColor: t.border, backgroundColor: t.card }}>
+                <Text style={{ color: t.accent, fontSize: 12, fontWeight: "600" }}>Habit tracker</Text>
+              </PressableScale>
+            </ScrollView>
+          )}
           <TextInput
             style={[styles.titleInput, { color: t.text, fontSize: 22 * scale }]}
             placeholder="Title"
@@ -592,7 +667,7 @@ export default function NoteEditorScreen() {
           />
           {preview ? (
             <View style={styles.bodyInput}>
-              {body.trim() ? <MarkdownView body={body} onToggleCheck={toggleCheck} fontSize={16} /> : <Text style={{ color: t.sub }}>Nothing to preview</Text>}
+              {body.trim() ? <MarkdownView body={body} onToggleCheck={toggleCheck} fontSize={16} focusPara={paraFocus ? Math.max(0, body.slice(0, selection.start).split(/\n\s*\n/).length - 1) : -1} /> : <Text style={{ color: t.sub }}>Nothing to preview</Text>}
             </View>
           ) : (
             <TextInput
@@ -660,17 +735,61 @@ export default function NoteEditorScreen() {
               <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 4 }}>REVISION HISTORY</Text>
               <ScrollView>
                 {(store.revisionsFor(note?.id ?? "")).length === 0 && <Text style={{ color: t.sub, fontSize: 13, padding: 12 }}>No revisions yet — they&apos;re saved automatically as you edit.</Text>}
-                {(store.revisionsFor(note?.id ?? "")).map((r, i) => (
-                  <PressableScale key={i} onPress={() => {
-                    Alert.alert("Restore revision?", new Date(r.ts).toLocaleString(), [
-                      { text: "Cancel", style: "cancel" },
-                      { text: "Restore", onPress: () => {
-                        setTitle(r.title); setBody(r.body); scheduleSave({ title: r.title, body: r.body }); setShowHistory(false); success();
-                      }},
-                    ]);
+                {(store.revisionsFor(note?.id ?? "")).map((r) => (
+                  <View key={r.ts}>
+                    <View style={{ flexDirection: "row", alignItems: "center" }}>
+                      <PressableScale onPress={() => {
+                        Alert.alert("Restore revision?", new Date(r.ts).toLocaleString(), [
+                          { text: "Cancel", style: "cancel" },
+                          { text: "Restore", onPress: () => {
+                            setTitle(r.title); setBody(r.body); scheduleSave({ title: r.title, body: r.body }); setShowHistory(false); success();
+                          }},
+                        ]);
+                      }} style={{ flex: 1, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10 }}>
+                        <Text style={{ color: t.text, fontSize: 13, fontWeight: "600" }}>{r.pinned ? "📌 " : ""}{r.title || "Untitled"}</Text>
+                        <Text style={{ color: t.sub, fontSize: 11, marginTop: 2 }}>{new Date(r.ts).toLocaleString()} · {r.body.length} chars</Text>
+                      </PressableScale>
+                      <Pressable onPress={() => setDiffRev(diffRev?.ts === r.ts ? null : r)} hitSlop={8} style={{ padding: 8 }}>
+                        <Ionicons name="git-compare-outline" size={15} color={diffRev?.ts === r.ts ? t.accent : t.sub} />
+                      </Pressable>
+                      <Pressable onPress={() => store.pinRevision(note?.id ?? "", r.ts)} hitSlop={8} style={{ padding: 8 }}>
+                        <Ionicons name={r.pinned ? "pin" : "pin-outline"} size={15} color={r.pinned ? t.accent : t.sub} />
+                      </Pressable>
+                    </View>
+                    {diffRev?.ts === r.ts && (
+                      <ScrollView style={{ maxHeight: 220, marginHorizontal: 8, marginBottom: 6, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, backgroundColor: t.bg }}>
+                        {lineDiff(r.body, body).map((d, di) => (
+                          <Text key={di} style={{ fontSize: 11, fontFamily: "Menlo", paddingHorizontal: 8, paddingVertical: 1,
+                            color: d.type === "add" ? "#22C55E" : d.type === "del" ? "#EF4444" : t.sub,
+                            backgroundColor: d.type === "add" ? "rgba(34,197,94,0.08)" : d.type === "del" ? "rgba(239,68,68,0.08)" : "transparent" }}>
+                            {d.type === "add" ? "+ " : d.type === "del" ? "− " : "  "}{d.text}
+                          </Text>
+                        ))}
+                      </ScrollView>
+                    )}
+                  </View>
+                ))}
+              </ScrollView>
+            </Pressable>
+          </Pressable>
+        </Modal>
+
+        {/* merge-into-this-note picker */}
+        <Modal visible={mergePicker} transparent animationType="fade" onRequestClose={() => setMergePicker(false)}>
+          <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 32 }} onPress={() => setMergePicker(false)}>
+            <Pressable style={{ backgroundColor: t.card, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, padding: 8, maxHeight: "60%" }} onPress={(e) => e.stopPropagation()}>
+              <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 4 }}>MERGE NOTE INTO THIS ONE</Text>
+              <ScrollView>
+                {store.activeNotes().filter((n) => n.id !== id && !n.deletedAt && !n.fileName).slice(0, 50).map((n) => (
+                  <PressableScale key={n.id} onPress={() => {
+                    const merged = `${body.trim()}\n\n---\n\n${n.body}`;
+                    const mergedTags = [...new Set([...parseTags(tags), ...n.tags])].slice(0, 10).join(", ");
+                    setBody(merged); setTags(mergedTags);
+                    scheduleSave({ body: merged, tags: parseTags(mergedTags) });
+                    store.trashNote(n.id); setMergePicker(false); success();
                   }} style={{ paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10 }}>
-                    <Text style={{ color: t.text, fontSize: 13, fontWeight: "600" }}>{r.title || "Untitled"}</Text>
-                    <Text style={{ color: t.sub, fontSize: 11, marginTop: 2 }}>{new Date(r.ts).toLocaleString()} · {r.body.length} chars</Text>
+                    <Text style={{ color: t.text, fontSize: 13, fontWeight: "600" }}>{n.title || "Untitled"}</Text>
+                    <Text style={{ color: t.sub, fontSize: 11, marginTop: 2 }}>{n.folder || ""} · {n.body.length} chars</Text>
                   </PressableScale>
                 ))}
               </ScrollView>
@@ -712,7 +831,7 @@ export default function NoteEditorScreen() {
               <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 10, marginTop: 14 }}>
                 <Pressable onPress={() => setLockModal(null)} style={{ paddingVertical: 8, paddingHorizontal: 14 }}><Text style={{ color: t.sub }}>Cancel</Text></Pressable>
                 <Pressable onPress={async () => {
-                  const h = await hashPasscode(lockPin);
+                  const h = await hashPasscode(lockPin, store.prefs.pinSalt);
                   if (lockModal === "lock") {
                     if (lockPin.length < 4) { return; }
                     store.updateNote(id, { locked: true, pinHash: h });
@@ -883,6 +1002,23 @@ export default function NoteEditorScreen() {
               <Text style={{ color: t.accent, fontSize: 13, fontWeight: "600" }}>+ Save body as template</Text>
             </Pressable>
             <Text style={[styles.metaLabel, { color: t.sub, marginTop: 14 }]}>REMINDER</Text>
+            {note?.remindAt != null && (
+              <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
+                {([["daily","Daily"],["weekly","Weekly"]] as const).map(([v,label]) => (
+                  <Pressable key={v} onPress={async () => {
+                    const rep = note?.remindRepeat === v ? null : v;
+                    store.updateNote(id, { remindRepeat: rep });
+                    await cancelReminder(note!.id); await scheduleReminder({ ...note!, remindRepeat: rep });
+                  }} style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, borderWidth: 1, borderColor: note?.remindRepeat === v ? t.accent : t.border }}>
+                    <Text style={{ color: note?.remindRepeat === v ? t.accent : t.sub, fontSize: 11, fontWeight: "600" }}>{label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+            <Pressable onPress={async () => { const nn = !note?.remindSilent; store.updateNote(id, { remindSilent: nn }); if (note?.remindAt) { await cancelReminder(note.id); await scheduleReminder({ ...note, remindSilent: nn }); } }} style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6 }}>
+              <Ionicons name={note?.remindSilent ? "checkmark-circle" : "ellipse-outline"} size={16} color={note?.remindSilent ? t.accent : t.sub} />
+              <Text style={{ color: t.sub, fontSize: 13 }}>Silent notification</Text>
+            </Pressable>
             <View style={styles.chipRow}>
               {reminderPresets.map((r) => (
                 <Pressable key={r.label} onPress={async () => {
@@ -932,6 +1068,40 @@ export default function NoteEditorScreen() {
               })}
             </View>
 
+            {/* auto-title suggestion */}
+            {!title.trim() && (() => {
+              const first = body.split("\n").map((l) => l.replace(/^[#>*\-\[\]\s]+/, "").trim()).find(Boolean) ?? "";
+              const words = first.split(/\s+/).filter(Boolean).length;
+              if (words < 3 || words > 20) return null;
+              return (
+                <Pressable onPress={() => { const t2 = first.slice(0, 60); setTitle(t2); scheduleSave({ title: t2 }); success(); }}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 8, backgroundColor: t.accent + "11", marginTop: 10 }}>
+                  <Ionicons name="sparkles-outline" size={14} color={t.accent} />
+                  <Text style={{ color: t.accent, fontSize: 12, flex: 1 }} numberOfLines={1}>Use &quot;{first.slice(0, 40)}{first.length > 40 ? "…" : ""}&quot; as title</Text>
+                </Pressable>
+              );
+            })()}
+            {/* backlinks: notes that wikilink or mention this title */}
+            {(() => {
+              const ttl = (title || "").trim();
+              if (ttl.length < 3) return null;
+              const links = store.activeNotes().filter((n) => n.id !== id && !n.deletedAt && (
+                n.body.includes(`[[${ttl}]]`) || (ttl.length >= 4 && n.body.toLowerCase().includes(ttl.toLowerCase()))
+              )).slice(0, 8);
+              if (!links.length) return null;
+              return (
+                <>
+                  <Text style={[styles.metaLabel, { color: t.sub, marginTop: 14 }]}>LINKED MENTIONS ({links.length})</Text>
+                  {links.map((n) => (
+                    <Pressable key={n.id} onPress={() => { setShowMeta(false); router.push(`/note/${n.id}`); }}
+                      style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6 }}>
+                      <Ionicons name="link-outline" size={13} color={t.accent} />
+                      <Text style={{ color: t.accent, fontSize: 13, flex: 1 }} numberOfLines={1}>{n.title || "Untitled"}</Text>
+                    </Pressable>
+                  ))}
+                </>
+              );
+            })()}
             <Text style={[styles.metaLabel, { color: t.sub, marginTop: 14 }]}>PAGE COLOR</Text>
             <View style={styles.chipRow}>
               {NOTE_COLOR_KEYS.map((k) => (
@@ -987,11 +1157,60 @@ export default function NoteEditorScreen() {
     } catch { /* ignore */ }
   }
 
+  async function exportObsidian() {
+    try {
+      const tagList = parseTags(tags).map((x) => `  - ${x}`).join("\n");
+      const fm = ["---", `created: ${new Date(note?.createdAt ?? Date.now()).toISOString().slice(0, 10)}`, `updated: ${new Date().toISOString().slice(0, 10)}`, folder ? `folder: "${folder}"` : "", tagList ? "tags:\n" + tagList : "", "---", ""].filter(Boolean).join("\n");
+      const fname = `${(title || "note").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "note"}.md`;
+      const path = `${FileSystem.cacheDirectory}${fname}`;
+      await FileSystem.writeAsStringAsync(path, fm + (title ? `# ${title}\n\n` : "") + body);
+      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(path, { mimeType: "text/markdown", dialogTitle: "Export Obsidian note" });
+      success();
+    } catch { /* ignore */ }
+  }
+
+  async function exportImagesZip() {
+    try {
+      const entries = [];
+      for (let i = 0; i < images.length; i++) {
+        const uri = images[i];
+        try {
+          let bytes: Uint8Array;
+          if (uri.startsWith("file") || uri.startsWith("content")) {
+            const b64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+            bytes = b64ToBytes(b64);
+          } else if (uri.startsWith("data:")) {
+            bytes = b64ToBytes(uri.split(",")[1] ?? "");
+          } else continue;
+          const ext = /\.(png|jpe?g|gif|webp|heic)$/i.exec(uri)?.[1] ?? "jpg";
+          entries.push({ name: `image_${i + 1}.${ext}`, data: bytes });
+        } catch { /* skip unreadable image */ }
+      }
+      if (!entries.length) return;
+      const zip = createZip(entries);
+      const b64 = bytesToB64(zip);
+      const path = `${FileSystem.cacheDirectory}${(title || "images").replace(/[^\w-]/g, "_")}.zip`;
+      await FileSystem.writeAsStringAsync(path, b64, { encoding: FileSystem.EncodingType.Base64 });
+      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(path, { mimeType: "application/zip", dialogTitle: "Export images" });
+      success();
+    } catch { /* ignore */ }
+  }
+
   async function exportHtml() {
     try {
       const fname = `${(title || "note").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "note"}.html`;
       const path = `${FileSystem.cacheDirectory}${fname}`;
-      await FileSystem.writeAsStringAsync(path, noteToHtml(title || "Untitled", body));
+      // embed local images as base64 so the HTML works fully offline
+      let htmlBody = body;
+      const imgRefs = [...body.matchAll(/!\[[^\]]*\]\(([^)\s]+)[^)]*\)/g)].map((m) => m[1]).filter((u) => u.startsWith("file") || u.startsWith("/"));
+      for (const uri of [...new Set(imgRefs)]) {
+        try {
+          const b64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+          const ext = /\.(png|jpe?g|gif|webp|svg)/i.exec(uri)?.[1] ?? "png";
+          htmlBody = htmlBody.split(uri).join(`data:image/${ext === "jpg" ? "jpeg" : ext};base64,${b64}`);
+        } catch { /* keep original uri */ }
+      }
+      await FileSystem.writeAsStringAsync(path, noteToHtml(title || "Untitled", htmlBody));
       if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(path, { mimeType: "text/html", dialogTitle: "Export note" });
     } catch { /* ignore */ }
   }
@@ -1200,6 +1419,61 @@ let PdfLib: any = null;
 try {  
   PdfLib = require("react-native-pdf").default;
 } catch {}
+
+async function readText(uri: string): Promise<string> { try { return await FileSystem.readAsStringAsync(uri); } catch { return ""; } }
+
+function CsvViewer({ uri }: { uri: string }) {
+  const t = useTheme();
+  const [rows, setRows] = useState<string[][] | null>(null);
+  useEffect(() => { readText(uri).then((txt) => {
+    const parse = (line: string) => { const out: string[] = []; let cur = "", q = false; for (let i = 0; i < line.length; i++) { const c = line[i]; if (c === '"') { if (q && line[i+1] === '"') { cur += '"'; i++; } else q = !q; } else if (c === "," && !q) { out.push(cur); cur = ""; } else cur += c; } out.push(cur); return out; };
+    setRows(txt.split("\n").filter((l) => l.trim()).map(parse));
+  }); }, [uri]);
+  if (!rows) return <ActivityIndicator color="#64748B" />;
+  return <ScrollView horizontal contentContainerStyle={{ padding: 12 }}><View>
+    {rows.map((r, i) => <View key={i} style={{ flexDirection: "row", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}>
+      {r.map((c, j) => <Text key={j} style={{ color: i === 0 ? t.accent : t.text, fontSize: 12, fontFamily: "Menlo", padding: 6, minWidth: 90, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: t.border, fontWeight: i === 0 ? "700" : "400" }} numberOfLines={1}>{c}</Text>)}
+    </View>)}
+  </View></ScrollView>;
+}
+
+function JsonViewer({ uri }: { uri: string }) {
+  const t = useTheme();
+  const [txt, setTxt] = useState<string | null>(null);
+  useEffect(() => { readText(uri).then((raw) => { try { setTxt(JSON.stringify(JSON.parse(raw), null, 2)); } catch { setTxt(raw); } }); }, [uri]);
+  if (txt === null) return <ActivityIndicator color="#64748B" />;
+  return <ScrollView horizontal contentContainerStyle={{ padding: 12 }}><Text style={{ color: t.text, fontSize: 12, fontFamily: "Menlo" }}>{txt}</Text></ScrollView>;
+}
+
+const CODE_RE = /(\/\/[^\n]*|#[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\b\d+\b|\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|def|try|catch|async|await|new|true|false|null|undefined|SELECT|FROM|WHERE|INSERT|INTO|VALUES)\b)/g;
+function CodeViewer({ uri }: { uri: string }) {
+  const t = useTheme();
+  const [lines, setLines] = useState<string[] | null>(null);
+  useEffect(() => { readText(uri).then((txt) => setLines(txt.split("\n"))); }, [uri]);
+  if (!lines) return <ActivityIndicator color="#64748B" />;
+  return <ScrollView horizontal contentContainerStyle={{ padding: 12 }}>
+    {lines.map((l, i) => (
+      <Text key={i} style={{ fontFamily: "Menlo", fontSize: 12, lineHeight: 18, color: t.text }}>
+        <Text style={{ color: t.sub, marginRight: 10 }}>{String(i + 1).padStart(3)}</Text>
+        {l.split(CODE_RE).map((part, j) => {
+          const isKw = /^(const|let|var|function|return|if|else|for|while|import|export|from|class|def|try|catch|async|await|new|true|false|null|undefined|SELECT|FROM|WHERE|INSERT|INTO|VALUES)$/.test(part);
+          const isStr = /^["']/.test(part);
+          const isCom = /^[/#]/.test(part);
+          const isNum = /^\d+$/.test(part);
+          return <Text key={j} style={{ color: isKw ? "#C084FC" : isStr ? "#4ADE80" : isCom ? "#64748B" : isNum ? "#FBBF24" : t.text }}>{part}</Text>;
+        })}
+        {"\n"}
+      </Text>
+    ))}
+  </ScrollView>;
+}
+
+function SketchFileViewer({ uri }: { uri: string }) {
+  const [strokes, setStrokes] = useState<Stroke[] | null>(null);
+  useEffect(() => { loadSketch(uri).then(setStrokes); }, [uri]);
+  if (strokes === null) return <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}><ActivityIndicator color="#64748B" /></View>;
+  return <SketchCanvas strokes={strokes} color="#000" width={0} />;
+}
 
 function PdfViewer({ uri }: { uri: string }) {
   const Pdf = PdfLib;

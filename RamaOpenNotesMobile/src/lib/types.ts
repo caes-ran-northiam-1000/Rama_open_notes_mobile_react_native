@@ -8,6 +8,8 @@ export interface Note {
   images: string[];     // file URIs on disk (legacy data URIs migrated on load)
   files: NoteFile[];    // document attachments
   remindAt: number | null;  // epoch ms for local reminder
+  remindSilent?: boolean;   // reminder uses low-importance silent channel
+  remindRepeat?: "daily" | "weekly" | null;
   locked: boolean;      // note requires PIN to open
   pinHash: string;
   pinned: boolean;
@@ -16,7 +18,9 @@ export interface Note {
   fileKind?: string;  // ext: md|txt|pdf|swift|...
   createdAt: number;
   updatedAt: number;
-  deletedAt: number | null; // trash
+  deletedAt: number | null;
+  archivedAt: number | null;  // archived = hidden but never purged
+  incognito?: boolean;         // excluded from widgets/search/stats
 }
 
 export interface NoteFile {
@@ -27,7 +31,7 @@ export interface NoteFile {
   size: number;
 }
 
-export interface NoteRevision { ts: number; title: string; body: string }
+export interface NoteRevision { ts: number; title: string; body: string; pinned?: boolean }
 
 export interface Folder {
   name: string;
@@ -48,6 +52,8 @@ export interface Preferences {
   viewMode: "grid" | "list";
   textScale: number; // 0.85 - 1.4
   passcodeHash: string;  // "" = lock disabled
+  pinSalt: string;       // salt for passcode hashing
+  appLockTimeout: number; // minutes before auto re-lock on resume (0 = never)
   defaultFolder: string; // folder assigned to new notes ("" = none)
   haptics: boolean;
   lastExportAt: number; // epoch ms of last JSON export
@@ -59,4 +65,11 @@ export interface Preferences {
   autoCorrect: boolean; // spellcheck + autocorrect in editors
   shareToJournal: boolean; // share-sheet text lands in Journal folder
   journalPrompt: boolean; // daily 9:00 journal reminder
+  dailyNoteAuto: boolean; // auto-create today's journal entry on launch
+  streakFreeze: boolean; // allow one rest day per week without breaking streak
+  autoBackup: boolean;   // weekly auto-backup to chosen folder
+  backupDirUri: string;  // SAF directory uri (Android)
+  lastBackupAt: number;
+  lastManualBackupAt: number;  // epoch ms of last manual cloud backup export
+  lastManualRestoreAt: number; // epoch ms of last manual backup restore
 }

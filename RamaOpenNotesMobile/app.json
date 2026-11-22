@@ -59,10 +59,13 @@
             }
           ]
         }
-      ]
+      ],
+      "./plugins/withAppShortcuts.js"
     ],
     "scheme": "rama-notes",
-    "runtimeVersion": { "policy": "appVersion" },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "updates": {
       "url": "https://u.expo.dev/3579f656-7d20-4911-8cb9-ed0c97bc1829"
     },

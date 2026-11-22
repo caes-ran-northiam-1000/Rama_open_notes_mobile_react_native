@@ -4,7 +4,7 @@ import { Animated, Pressable } from "react-native";
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 /** Pressable with a subtle scale-down/up spring on touch. */
-export function PressableScale({ children, style, onPress, onLongPress, hitSlop, delayLongPress, disabled }: any) {
+export function PressableScale({ children, style, onPress, onLongPress, hitSlop, delayLongPress, disabled, ...rest }: any) {
   const [scale] = useState(() => new Animated.Value(1));
   const spring = (to: number) =>
     Animated.spring(scale, { toValue: to, speed: 60, bounciness: 6, useNativeDriver: true }).start();
@@ -18,6 +18,7 @@ export function PressableScale({ children, style, onPress, onLongPress, hitSlop,
       onPressIn={() => !disabled && spring(0.96)}
       onPressOut={() => spring(1)}
       style={[style, { transform: [{ scale }] }]}
+      {...rest}
     >
       {children}
     </AnimatedPressable>

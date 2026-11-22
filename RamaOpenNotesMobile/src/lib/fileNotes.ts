@@ -1,4 +1,7 @@
 import * as FileSystem from "expo-file-system/legacy";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import CryptoJS from "crypto-js";
+import * as ImageManipulator from "expo-image-manipulator";
 import { uid } from "./id";
 
 export const TEXT_KINDS = new Set(["txt","md","markdown","json","csv","html","htm","xml","swift","c","h","cpp","hpp","ts","tsx","js","jsx","py","rb","go","rs","java","kt","css","scss","less","sql","sh","log","tex","rtf","yaml","yml","ini","cfg","env","lua","php","toml"]);
@@ -40,7 +43,34 @@ export async function writeFileNote(path: string, content: string) {
   await FileSystem.writeAsStringAsync(path, content);
 }
 
+const IMG_INDEX_KEY = "@rama/image-index/v1";
+async function imgIndex(): Promise<Record<string, string>> {
+  try { return JSON.parse(await AsyncStorage.getItem(IMG_INDEX_KEY) ?? "{}"); } catch { return {}; }
+}
+/** Downscale an image file URI to max 2048px longest edge, JPEG q0.85. */
+export async function downscaleImageUri(uri: string): Promise<string> {
+  try {
+    const res = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: 2048 } }], { compress: 0.85, format: ImageManipulator.SaveFormat.JPEG });
+    return res.uri;
+  } catch { return uri; }
+}
+
+/** Copy an image URI into the app's images dir and return the file path. */
+export async function saveImageUriToDisk(uri: string): Promise<string> {
+  const dir = `${FileSystem.documentDirectory}images/`;
+  await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
+  const dest = `${dir}${Date.now()}_${Math.random().toString(36).slice(2, 8)}.jpg`;
+  await FileSystem.copyAsync({ from: uri, to: dest });
+  return dest;
+}
+
 export async function saveImageToDisk(base64: string, ext = "jpg"): Promise<string> {
+  const hash = CryptoJS.SHA256(base64.slice(0, 1 << 16) + base64.length).toString();
+  const idx = await imgIndex();
+  if (idx[hash]) {
+    const info = await FileSystem.getInfoAsync(idx[hash]).catch(() => null);
+    if (info?.exists) return idx[hash];
+  }
   const dir = `${FileSystem.documentDirectory}images/`;
   await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
   const dest = `${dir}${uid()}_${Date.now()}.${ext}`;
@@ -60,3 +90,6 @@ export async function deleteNoteArtifacts(note: { images?: string[]; files?: { p
   for (const f of note.files ?? []) await deleteFileIfLocal(f.path);
   await deleteFileIfLocal(note.filePath);
 }
+
+export const VIDEO_KINDS = ["mp4","mov","m4v","webm","mkv","avi","3gp"];
+export const isVideoKind = (k: string) => VIDEO_KINDS.includes(k.toLowerCase());

@@ -4,7 +4,7 @@ import * as Clipboard from "expo-clipboard";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../lib/hooks";
 
-const INLINE_RE = /(\*\*[^*]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|==[^=\n]+==|`[^`]+`|\[\[[^\]]+\]\]|\[[^\]\n]+\]\([^)\n]+\))/g;
+const INLINE_RE = /(\*\*[^*]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|==[^=\n]+==|`[^`]+`|\[\[[^\]]+\]\]|\[[^\]\n]+\]\([^)\n]+\)|\[\^[^\]\n]+\]|\$[^$\n]+\$)/g;
 
 function splitHighlight(p: string, q: string, hiColor: string, kp: string): React.ReactNode {
   if (!q) return p;
@@ -44,6 +44,11 @@ export function renderInline(text: string, keyPrefix = "", query = "", hiColor =
           {link[1]}
         </Text>
       );
+    const fnref = /^\[\^([^\]]+)\]$/.exec(p);
+    if (fnref)
+      return <Text key={key} style={{ fontSize: 10, color: "#3B82F6", fontWeight: "600" }}>[{fnref[1]}]</Text>;
+    if (p.startsWith("$") && p.endsWith("$") && p.length > 2)
+      return <Text key={key} style={{ fontStyle: "italic", fontFamily: "Georgia" }}>{p.slice(1, -1)}</Text>;
     if (p.startsWith("[[") && p.endsWith("]]") && p.length > 4)
       return <Text key={key} style={{ color: "#3B82F6", fontWeight: "600" }}>{p.slice(2, -2)}</Text>;
     // highlight query matches inside plain segments (all occurrences)
@@ -74,14 +79,16 @@ function isTableSep(l: string) { return /^\|[\s:-]+\|/.test(l.trim()); }
 function isImageLine(l: string) { return /^!\[[^\]]*\]\([^)]+\)\s*$/.test(l.trim()); }
 
 /** Rich block-level markdown renderer: headings, lists, quotes, code, tables, images, checklists, hr. */
-export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16 }: {
-  body: string; query?: string; onToggleCheck?: (lineIndex: number, checked: boolean) => void; fontSize?: number;
+export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, focusPara = -1 }: {
+  body: string; query?: string; onToggleCheck?: (lineIndex: number, checked: boolean) => void; fontSize?: number; focusPara?: number;
 }) {
   const t = useTheme();
   const base = { color: t.text, fontSize, lineHeight: fontSize * 1.55 } as const;
   const sub = { color: t.sub } as const;
   const lines = body.split("\n");
   const out: React.ReactNode[] = [];
+  let paraCount = 0;
+  const footDefs = new Map<string, string>();
   let i = 0, key = 0;
 
   while (i < lines.length) {
@@ -89,6 +96,25 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16 }:
     const trimmed = line.trim();
     if (!trimmed) { i++; continue; }
 
+    // footnote definition: [^id]: text
+    const fnDef = /^\[\^([^\]\n]+)\]:\s*(.*)$/.exec(trimmed);
+    if (fnDef) {
+      footDefs.set(fnDef[1], fnDef[2]);
+      i++; continue;
+    }
+    // display math $$...$$
+    if (trimmed.startsWith("$$")) {
+      const buf: string[] = [];
+      if (trimmed.length > 2 && trimmed.endsWith("$$") && trimmed.length > 4) {
+        buf.push(trimmed.slice(2, -2).trim()); i++;
+      } else {
+        i++;
+        while (i < lines.length && !lines[i].trim().endsWith("$$")) { buf.push(lines[i]); i++; }
+        if (i < lines.length) i++;
+      }
+      out.push(<Text key={key++} style={[base, { fontFamily: "Georgia", fontStyle: "italic", textAlign: "center", color: t.accent, marginVertical: 8 }]}>{buf.join(" ").trim()}</Text>);
+      continue;
+    }
     // fenced code block
     if (trimmed.startsWith("```")) {
       const buf: string[] = [];
@@ -210,7 +236,8 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16 }:
       if (!lt || lt.startsWith("```") || lt.startsWith(">") || isImageLine(l) || /^(#{1,4}\s|[-*+]\s|\d+[.)]\s|-{3,}$)/.test(lt) || (isTableRow(l) && i + 1 < lines.length && isTableSep(lines[i + 1]))) break;
       buf.push(l); i++;
     }
-    out.push(<Text key={key++} style={[base, { marginBottom: 6 }]}>{buf.map((l, li) => <Text key={li}>{li > 0 ? "\n" : ""}{renderInline(l, `p${key}${li}`, query)}</Text>)}</Text>);
+    const pIdx = paraCount++;
+    out.push(<Text key={key++} style={[base, { marginBottom: 6, opacity: focusPara >= 0 && pIdx !== focusPara ? 0.3 : 1 }]}>{buf.map((l, li) => <Text key={li}>{li > 0 ? "\n" : ""}{renderInline(l, `p${key}${li}`, query)}</Text>)}</Text>);
   }
   return <View>{out}</View>;
 }

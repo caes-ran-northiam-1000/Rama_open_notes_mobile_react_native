@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useStore } from "../lib/useStore";
 import { useTheme } from "../lib/hooks";
+import { STRINGS } from "../lib/strings";
 import { EdgeFadeOverlay } from "../components/EdgeFade";
 import { NOTE_COLORS } from "../lib/noteColors";
 import { Note } from "../lib/types";
@@ -34,7 +35,7 @@ export default function TrashScreen() {
         <Pressable onPress={() => router.back()} hitSlop={8} style={styles.hbtn}>
           <Ionicons name="chevron-back" size={22} color={t.text} />
         </Pressable>
-        <Text style={[styles.headerTitle, { color: t.text }]}>Trash</Text>
+        <Text style={[styles.headerTitle, { color: t.text }]}>{STRINGS.trashTitle}</Text>
         {notes.length > 0 && (
           <Pressable onPress={() => { setSelectMode((v) => !v); setSelected(new Set()); }} hitSlop={8} style={styles.hbtn}>
             <Ionicons name={selectMode ? "close" : "checkbox-outline"} size={20} color={selectMode ? t.accent : t.text} />

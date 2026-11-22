@@ -1,30 +1,43 @@
 import React, { useRef, useState } from "react";
 import { View, Text, Pressable, StyleSheet } from "react-native";
-import * as Crypto from "expo-crypto";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../lib/hooks";
+import { hashPasscode, legacyHashPasscode } from "../lib/cryptoNotes";
+import * as LocalAuthentication from "expo-local-authentication";
+import { STRINGS } from "../lib/strings";
 
-export async function hashPasscode(pin: string): Promise<string> {
-  return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, "rama:" + pin);
-}
-
-/** Numeric PIN pad lock screen. */
-export function LockScreen({ expectedHash, onUnlock }: { expectedHash: string; onUnlock: () => void }) {
+/** Numeric PIN pad lock screen with salted hash + brute-force backoff. */
+export function LockScreen({ expectedHash, salt = "", onUnlock }: { expectedHash: string; salt?: string; onUnlock: () => void }) {
   const t = useTheme();
   const [pin, setPin] = useState("");
   const [error, setError] = useState(false);
+  const [waitLeft, setWaitLeft] = useState(0);
   const busy = useRef(false);
+  const fails = useRef(0);
 
   const press = async (d: string) => {
-    if (busy.current || pin.length >= 8) return;
+    if (busy.current || pin.length >= 8 || waitLeft > 0) return;
     const next = pin + d;
     setPin(next); setError(false);
     if (next.length >= 4) {
       busy.current = true;
-      const h = await hashPasscode(next);
-      if (h === expectedHash) { onUnlock(); return; }
-      // keep collecting until 8 digits; wrong-prefix hashes just won't match
+      const h = await hashPasscode(next, salt);
+      const legacy = salt ? await legacyHashPasscode(next) : "";
+      if (h === expectedHash || legacy === expectedHash) {
+        // successful legacy login → caller may rehash; nothing else needed
+        onUnlock(); return;
+      }
       if (next.length < 8) { busy.current = false; return; }
+      fails.current += 1;
+      // exponential backoff: 1s, 2s, 4s … capped at 30s
+      const delay = Math.min(30000, 1000 * 2 ** (fails.current - 1));
+      setWaitLeft(Math.ceil(delay / 1000));
+      const iv = setInterval(() => {
+        setWaitLeft((w) => {
+          if (w <= 1) { clearInterval(iv); return 0; }
+          return w - 1;
+        });
+      }, 1000);
       setError(true); setPin("");
       busy.current = false;
     }
@@ -36,7 +49,15 @@ export function LockScreen({ expectedHash, onUnlock }: { expectedHash: string; o
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
       <Ionicons name="lock-closed" size={40} color={t.accent} />
-      <Text style={{ color: t.text, fontSize: 18, fontWeight: "600", marginTop: 14 }}>Rama Notes is locked</Text>
+      <Text style={{ color: t.text, fontSize: 18, fontWeight: "600", marginTop: 14 }}>{STRINGS.locked}</Text>
+      <Pressable onPress={async () => {
+        try {
+          const ok = await LocalAuthentication.authenticateAsync({ promptMessage: "Unlock Rama Notes" });
+          if (ok.success) onUnlock();
+        } catch { /* biometric unavailable */ }
+      }} style={{ marginTop: 10, alignItems: "center" }}>
+        <Ionicons name="finger-print" size={30} color={t.accent} />
+      </Pressable>
       <View style={styles.dots}>
         {[0,1,2,3,4,5,6,7].map((i) => (
           <View key={i} style={[styles.dot, {
@@ -45,11 +66,13 @@ export function LockScreen({ expectedHash, onUnlock }: { expectedHash: string; o
           }]} />
         ))}
       </View>
-      {error && <Text style={{ color: t.danger, fontSize: 13, marginTop: 6 }}>Wrong passcode</Text>}
+      {error && <Text style={{ color: t.danger, fontSize: 13, marginTop: 6 }}>
+        {waitLeft > 0 ? STRINGS.tooManyAttempts(waitLeft) : STRINGS.wrongPasscode}
+      </Text>}
       <View style={styles.pad}>
         {keys.map((k, i) => (
-          <Pressable key={i} disabled={!k} onPress={() => k === "del" ? back() : press(k)}
-            style={[styles.key, { backgroundColor: k ? t.card : "transparent", borderColor: t.border }]}>
+          <Pressable key={i} disabled={!k || waitLeft > 0} onPress={() => k === "del" ? back() : press(k)}
+            style={[styles.key, { backgroundColor: k ? t.card : "transparent", borderColor: t.border, opacity: !k || waitLeft > 0 ? 0.4 : 1 }]}>
             {k === "del"
               ? <Ionicons name="backspace-outline" size={22} color={t.text} />
               : <Text style={{ color: t.text, fontSize: 24 }}>{k}</Text>}

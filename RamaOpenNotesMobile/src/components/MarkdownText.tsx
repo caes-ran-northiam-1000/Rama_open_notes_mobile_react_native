@@ -3,6 +3,7 @@ import { Text, View, Pressable, StyleSheet, ScrollView, Image, Linking } from "r
 import * as Clipboard from "expo-clipboard";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../lib/hooks";
+import { isSafeLinkUrl } from "../lib/safeUrl";
 
 const INLINE_RE = /(\*\*[^*]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|==[^=\n]+==|`[^`]+`|\[\[[^\]]+\]\]|\[[^\]\n]+\]\([^)\n]+\)|\[\^[^\]\n]+\]|\$[^$\n]+\$)/g;
 
@@ -37,10 +38,16 @@ export function renderInline(text: string, keyPrefix = "", query = "", hiColor =
     if (p.startsWith("`") && p.endsWith("`") && p.length > 2)
       return <Text key={key} style={styles.code}>{p.slice(1, -1)}</Text>;
     const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(p);
-    if (link)
+    if (link && isSafeLinkUrl(link[2]))
       return (
-        <Text key={key} style={{ color: "#3B82F6", textDecorationLine: "underline" }}
-          onPress={() => Linking.openURL(link[2]).catch(() => {})}>
+        <Text
+          key={key}
+          accessibilityRole="link"
+          accessibilityLabel={`Open link: ${link[1]}`}
+          accessibilityHint="Opens the linked destination"
+          style={{ color: "#3B82F6", textDecorationLine: "underline" }}
+          onPress={() => Linking.openURL(link[2]).catch(() => {})}
+        >
           {link[1]}
         </Text>
       );
@@ -61,6 +68,9 @@ function CodeBlock({ code }: { code: string }) {
   return (
     <View style={[styles.codeBlock, { backgroundColor: t.dark ? "#0F172A" : "#1E293B", borderColor: t.border }]}>
       <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Copy code"
+        accessibilityHint="Copies the entire code block to the clipboard"
         onPress={() => Clipboard.setStringAsync(code).catch(() => {})}
         hitSlop={6}
         style={{ position: "absolute", top: 6, right: 8, zIndex: 2 }}
@@ -131,7 +141,12 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, f
       const isLocal = uri.startsWith("file://") || uri.startsWith("/") || uri.startsWith("content:");
       out.push(
         <View key={key++} style={{ marginVertical: 6 }}>
-          <Image source={{ uri }} style={{ width: "100%", height: 200, borderRadius: 10, backgroundColor: t.sidebar }} resizeMode="cover" />
+          <Image
+            accessibilityLabel={img[1] || "Image embedded in note"}
+            source={{ uri }}
+            style={{ width: "100%", height: 200, borderRadius: 10, backgroundColor: t.sidebar }}
+            resizeMode="cover"
+          />
           {!!img[1] && <Text style={[sub, { fontSize: fontSize - 3, marginTop: 3 }]}>{img[1]}</Text>}
           {!isLocal && <Text style={[sub, { fontSize: fontSize - 3, marginTop: 2 }]}>Remote images may not load offline</Text>}
         </View>
@@ -167,7 +182,7 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, f
     if (h) {
       const lvl = h[1].length;
       const size = lvl === 1 ? fontSize * 1.6 : lvl === 2 ? fontSize * 1.35 : lvl === 3 ? fontSize * 1.15 : fontSize;
-      out.push(<Text key={key++} style={[base, { fontSize: size, fontWeight: "800", marginTop: lvl <= 2 ? 14 : 8, marginBottom: 4 }]}>{renderInline(h[2], `h${key}`, query)}</Text>);
+      out.push(<Text accessibilityRole="header" key={key++} style={[base, { fontSize: size, fontWeight: "800", marginTop: lvl <= 2 ? 14 : 8, marginBottom: 4 }]}>{renderInline(h[2], `h${key}`, query)}</Text>);
       i++;
       continue;
     }
@@ -211,7 +226,16 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, f
           {buf.map((it, bi) => {
             n = it.kind === "ol" ? n + 1 : n;
             const marker = it.kind === "task"
-              ? <Pressable onPress={() => onToggleCheck?.(it.line, !it.checked)} hitSlop={8} style={{ width: 20, alignItems: "center", marginTop: 2 }}>
+              ? <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityLabel={`Task: ${it.text}`}
+                  accessibilityHint={it.checked ? "Marks this task as incomplete" : "Marks this task as complete"}
+                  accessibilityState={{ checked: !!it.checked, disabled: !onToggleCheck }}
+                  disabled={!onToggleCheck}
+                  onPress={() => onToggleCheck?.(it.line, !it.checked)}
+                  hitSlop={8}
+                  style={{ width: 20, alignItems: "center", marginTop: 2 }}
+                >
                   <Ionicons name={it.checked ? "checkbox" : "square-outline"} size={16} color={it.checked ? t.accent : t.sub} />
                 </Pressable>
               : <Text style={[base, sub, { width: 22, textAlign: "center" }]}>{it.kind === "ol" ? `${n}.` : "•"}</Text>;
@@ -238,6 +262,17 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, f
     }
     const pIdx = paraCount++;
     out.push(<Text key={key++} style={[base, { marginBottom: 6, opacity: focusPara >= 0 && pIdx !== focusPara ? 0.3 : 1 }]}>{buf.map((l, li) => <Text key={li}>{li > 0 ? "\n" : ""}{renderInline(l, `p${key}${li}`, query)}</Text>)}</Text>);
+  }
+  if (footDefs.size) {
+    out.push(
+      <View key={key++} style={{ marginTop: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.border, paddingTop: 8 }}>
+        {[...footDefs.entries()].map(([fid, ftxt]) => (
+          <Text key={fid} style={[base, sub, { fontSize: fontSize - 2, marginBottom: 4 }]}>
+            [{fid}]: {ftxt}
+          </Text>
+        ))}
+      </View>
+    );
   }
   return <View>{out}</View>;
 }

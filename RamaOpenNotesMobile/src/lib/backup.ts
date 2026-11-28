@@ -1,38 +1,84 @@
 import CryptoJS from "crypto-js";
-import { createZip, readZip, type ZipEntry } from "./zip.ts";
-import type { Folder, Note, NoteRevision, Preferences } from "./types";
+import {
+  b64ToBytes, bytesToB64, isSafeZipEntryName, openZipArchive, openZipBytes, writeZip,
+  ZipLimitError, ZipRandomAccessUnavailableError,
+  type ZipArchive, type ZipEntry, type ZipEntryHandle, type ZipRandomAccessSource,
+} from "./zip.ts";
+import {
+  BACKUP_CIPHER, BACKUP_PBKDF2_ITERATIONS, decryptBackupValue,
+  deriveBackupKey, encryptBackupValue,
+  type BackupCipherEnvelope,
+} from "./backupCrypto.ts";
+import type { Folder, Note, NoteRevision, Preferences } from "./types.ts";
+import { normalizeTags } from "./tags.ts";
 
 export const BACKUP_APP_NAME = "Rama Open Notes";
 export const BACKUP_FORMAT = "rama-open-notes-backup";
-export const BACKUP_SCHEMA_VERSION = 1;
+export const BACKUP_SCHEMA_VERSION = 3;
 export const PAYLOAD_VERSION = 2;
 export const ASSET_PREFIX = "rama-asset://";
 export const MANIFEST_ENTRY = "manifest.json";
 export const PAYLOAD_ENTRY = "payload.json";
 export const ATTACHMENT_DIR = "attachments/";
+export const ATTACHMENT_ENCRYPTION = BACKUP_CIPHER;
+const LEGACY_ATTACHMENT_ENCRYPTION = "aes-cbc-pbkdf2";
+
+const MIB = 1024 * 1024;
+const BACKUP_ZIP_READ_CHUNK_BYTES = 64 * 1024;
+
+export const BACKUP_LIMITS = Object.freeze({
+  MAX_ARCHIVE_BYTES: 512 * MIB,
+  MAX_MANIFEST_BYTES: 2 * MIB,
+  MAX_PAYLOAD_BYTES: 64 * MIB,
+  MAX_PAYLOAD_ENTRY_BYTES: Math.ceil(64 * MIB * 4 / 3) + 64 * 1024,
+  MAX_ATTACHMENT_BYTES: 64 * MIB,
+  MAX_ATTACHMENT_ENTRY_BYTES: Math.ceil(64 * MIB * 4 / 3) + 64 * 1024,
+  MAX_TOTAL_ATTACHMENT_BYTES: 256 * MIB,
+  MAX_ATTACHMENTS: 2000,
+  MAX_ATTACHMENT_REFERENCES: 10000,
+  MAX_NOTES: 10000,
+  MAX_FOLDERS: 2000,
+  MAX_REVISIONS_PER_NOTE: 200,
+  MAX_REVISIONS_TOTAL: 50000,
+  MAX_IMAGES_PER_NOTE: 200,
+  MAX_FILES_PER_NOTE: 100,
+  MAX_BODY_BYTES: 8 * MIB,
+  MAX_TITLE_BYTES: 100 * 1024,
+});
 
 export class BackupError extends Error {
   code: string;
-  constructor(code: string, message: string) { super(message); this.code = code; }
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "BackupError";
+    this.code = code;
+  }
 }
 
 export interface BackupAttachmentMeta {
-  key: string;          // ASSET_PREFIX + entry name, as referenced inside payload notes
+  key: string;          // ASSET_PREFIX + key, as referenced inside payload notes
   entry: string;        // zip entry path
   name: string;         // original file name
   dir: "images" | "files";
   mime?: string;
+  /** New encrypted backups set this on every attachment. Missing means legacy plaintext. */
+  encrypted?: boolean;
+  size?: number;
+  sha256?: string;
 }
 
 export interface BackupManifest {
   format: typeof BACKUP_FORMAT;
   appName: typeof BACKUP_APP_NAME;
   schemaVersion: number;
-  exportedAt: string;   // ISO-8601
+  exportedAt: string;
   noteCount: number;
   checksum: string;     // SHA-256 hex of payload.json entry contents
   encrypted: boolean;
   attachments: BackupAttachmentMeta[];
+  attachmentEncryption?: typeof ATTACHMENT_ENCRYPTION;
+  attachmentSalt?: string;
+  encryptedManifest?: BackupCipherEnvelope;
 }
 
 export interface BackupPayload {
@@ -44,40 +90,209 @@ export interface BackupPayload {
   revisions: Record<string, NoteRevision[]>;
 }
 
-export interface BackupFileEntry { key: string; entry: string; name: string; dir: "images" | "files"; mime?: string; data: Uint8Array }
+export interface BackupFileEntry {
+  key: string;
+  entry: string;
+  name: string;
+  dir: "images" | "files";
+  mime?: string;
+  data?: Uint8Array;
+  read?: () => Promise<Uint8Array>;
+}
+
+export interface BackupArchivePlan {
+  manifest: BackupManifest;
+  payloadEntry: Uint8Array;
+  attachments: { meta: BackupAttachmentMeta; data?: Uint8Array; read?: () => Promise<Uint8Array> }[];
+  key?: string;
+}
+
+export type InspectedBackupFile = Uint8Array | ZipEntryHandle;
+
+export interface InspectedBackup {
+  manifest: BackupManifest;
+  payloadText: string;
+  /** File-backed inspections retain lazy handles, not attachment plaintext buffers. */
+  files: Map<string, InspectedBackupFile>;
+}
 
 const enc = new TextEncoder();
-const dec = new TextDecoder();
+const dec = new TextDecoder("utf-8", { fatal: true });
+const HEX_64 = /^[0-9a-f]{64}$/;
+const HEX_16 = /^[0-9a-f]{16}$/;
+const ASSET_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+const CONTROL = /[\u0000-\u001f\u007f]/;
+const UNSAFE_OBJECT_KEYS = new Set([...Object.getOwnPropertyNames(Object.prototype), "prototype"]);
 
-function sha256Hex(text: string): string {
-  return CryptoJS.SHA256(text).toString();
+type UnknownRecord = Record<string, unknown>;
+
+function invalid(message: string): never {
+  throw new BackupError("invalid-file", `Invalid backup data: ${message}`);
 }
 
-// ---- optional passphrase encryption (AES-CBC + PBKDF2-SHA256) ----
-
-const PBKDF2_ITERATIONS = 10000;
-
-function deriveKey(passphrase: string, salt: string): any {
-  return CryptoJS.PBKDF2(passphrase, salt, { keySize: 256 / 32, iterations: PBKDF2_ITERATIONS, hasher: CryptoJS.algo.SHA256 });
+function limit(message: string): never {
+  throw new BackupError("limit-exceeded", `Backup exceeds the allowed ${message}`);
 }
 
-function encryptPayload(text: string, passphrase: string): { salt: string; iv: string; data: string } {
-  const salt = CryptoJS.lib.WordArray.random(8).toString();
-  const iv = CryptoJS.lib.WordArray.random(16);
-  const key = deriveKey(passphrase, salt);
-  const cipher = CryptoJS.AES.encrypt(text, key, { iv }).toString();
-  return { salt, iv: iv.toString(CryptoJS.enc.Base64), data: cipher };
+function isRecord(value: unknown): value is UnknownRecord {
+  return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function decryptPayload(encObj: { salt: string; iv: string; data: string }, passphrase: string): string {
+function hasOwn(value: UnknownRecord, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function byteLength(text: string): number { return enc.encode(text).length; }
+
+function stringValue(value: unknown, label: string, max: number, fallback = ""): string {
+  if (value === undefined) return fallback;
+  if (typeof value !== "string") invalid(`${label} must be a string`);
+  if (byteLength(value) > max) limit(`${label} size`);
+  return value;
+}
+
+function optionalString(value: UnknownRecord, key: string, max: number, label = key): string | undefined {
+  return hasOwn(value, key) ? stringValue(value[key], label, max) : undefined;
+}
+
+function integerValue(value: unknown, label: string, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    invalid(`${label} must be a non-negative integer`);
+  }
+  return value;
+}
+
+function nullableInteger(value: unknown, label: string): number | null {
+  if (value === undefined || value === null) return null;
+  return integerValue(value, label, 0);
+}
+
+function booleanValue(value: unknown, label: string, fallback: boolean): boolean {
+  if (value === undefined) return fallback;
+  if (typeof value !== "boolean") invalid(`${label} must be a boolean`);
+  return value;
+}
+
+function arrayValue(value: unknown, label: string, max: number): unknown[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) invalid(`${label} must be an array`);
+  if (value.length > max) limit(`${label} count`);
+  return value;
+}
+
+function recordValue(value: unknown, label: string): UnknownRecord {
+  if (!isRecord(value)) invalid(`${label} must be an object`);
+  return value;
+}
+
+function validId(value: string): boolean {
+  return !!value && !CONTROL.test(value) && !UNSAFE_OBJECT_KEYS.has(value);
+}
+
+function safeDisplayName(value: string, label: string): string {
+  if (!value || value === "." || value === ".." || /[\/\\]/.test(value) || CONTROL.test(value)) {
+    invalid(`${label} is not a safe file name`);
+  }
+  return value;
+}
+
+function safeAssetKey(value: string): boolean {
+  return value.startsWith(ASSET_PREFIX) && ASSET_KEY.test(value.slice(ASSET_PREFIX.length));
+}
+
+function safeReference(value: string, label: string): string {
+  if (!value || CONTROL.test(value)) invalid(`${label} is empty or contains control characters`);
+  if (value.startsWith(ASSET_PREFIX)) {
+    if (!safeAssetKey(value)) invalid(`${label} contains an unsafe asset key`);
+    return value;
+  }
+  if (value.startsWith("data:")) {
+    if (!/^data:[^,]*;base64,[A-Za-z0-9+/=\s]+$/.test(value)) invalid(`${label} is not a valid base64 data URI`);
+    return value;
+  }
+  if (!(value.startsWith("file:") || value.startsWith("content:") || value.startsWith("/"))) {
+    invalid(`${label} is not a supported local asset reference`);
+  }
+  let decoded: string;
+  try { decoded = decodeURIComponent(value); }
+  catch { invalid(`${label} has invalid URI encoding`); }
+  if (decoded.includes("\\") || decoded.split("/").includes("..") || decoded.split("/").includes(".")) {
+    invalid(`${label} contains path traversal`);
+  }
+  return value;
+}
+
+function sha256Hex(text: string): string { return CryptoJS.SHA256(text).toString(); }
+
+function sha256Bytes(bytes: Uint8Array): string {
+  return CryptoJS.SHA256(CryptoJS.enc.Base64.parse(bytesToB64(bytes))).toString();
+}
+
+// ---- passphrase encryption (AES-CBC + HMAC-SHA256, one PBKDF2 key per archive) ----
+
+function encryptionEnvelope(
+  value: string | Uint8Array,
+  key: string,
+  context: string,
+  salt: string,
+): BackupCipherEnvelope {
+  return {
+    enc: BACKUP_CIPHER,
+    salt,
+    iter: BACKUP_PBKDF2_ITERATIONS,
+    ...encryptBackupValue(value, key, context),
+  };
+}
+
+function decryptEnvelope(
+  envelope: { iv?: unknown; data?: unknown; mac?: unknown },
+  key: string,
+  context: string,
+  output: "text" | "bytes",
+): string | Uint8Array {
   try {
-    const key = deriveKey(passphrase, encObj.salt);
-    const bytes = CryptoJS.AES.decrypt(encObj.data, key, { iv: CryptoJS.enc.Base64.parse(encObj.iv) });
-    const out = bytes.toString(CryptoJS.enc.Utf8);
+    return decryptBackupValue(envelope, key, context, output);
+  } catch {
+    throw new BackupError("wrong-passphrase", "Wrong backup passphrase or corrupted encrypted backup");
+  }
+}
+
+async function decryptLegacyPayload(encObj: UnknownRecord, passphrase: string): Promise<string> {
+  try {
+    if (typeof encObj.salt !== "string" || !HEX_16.test(encObj.salt) ||
+        typeof encObj.data !== "string" || !encObj.data || typeof encObj.iv !== "string") {
+      throw new Error("invalid");
+    }
+    const keyHex = await deriveBackupKey(passphrase, encObj.salt);
+    const key = CryptoJS.enc.Hex.parse(keyHex);
+    const iv = CryptoJS.enc.Base64.parse(encObj.iv);
+    if (iv.sigBytes !== 16) throw new Error("invalid iv");
+    const out = CryptoJS.AES.decrypt(encObj.data, key, { iv }).toString(CryptoJS.enc.Utf8);
     if (!out) throw new Error("empty");
     return out;
   } catch {
     throw new BackupError("wrong-passphrase", "Wrong backup passphrase or corrupted encrypted payload");
+  }
+}
+
+async function decryptLegacyAttachment(raw: Uint8Array, passphrase: string, salt: string, keyHex?: string): Promise<Uint8Array> {
+  let envelope: unknown;
+  try { envelope = JSON.parse(dec.decode(raw)); }
+  catch { throw new BackupError("wrong-passphrase", "Wrong backup passphrase or corrupted attachment"); }
+  if (!isRecord(envelope) || envelope.enc !== LEGACY_ATTACHMENT_ENCRYPTION ||
+      typeof envelope.data !== "string" || typeof envelope.iv !== "string") {
+    throw new BackupError("wrong-passphrase", "Wrong backup passphrase or corrupted attachment");
+  }
+  try {
+    const key = CryptoJS.enc.Hex.parse(keyHex ?? await deriveBackupKey(passphrase, salt));
+    const iv = CryptoJS.enc.Base64.parse(envelope.iv);
+    if (iv.sigBytes !== 16) throw new Error("invalid iv");
+    const plain = CryptoJS.AES.decrypt(envelope.data, key, { iv }).toString(CryptoJS.enc.Utf8);
+    if (!plain) throw new Error("empty");
+    return b64ToBytes(plain);
+  } catch {
+    throw new BackupError("wrong-passphrase", "Wrong backup passphrase or corrupted attachment");
   }
 }
 
@@ -89,110 +304,776 @@ export function sanitizePrefs(prefs: Preferences): Preferences {
     pinSalt: "",
     backupDirUri: "",
     autoBackup: false,
+    lastBackupError: undefined,
     lastBackupAt: 0,
   };
 }
 
-/** Build the .zip archive bytes for a backup. Pure — no device APIs. */
-export function createBackupArchive(opts: {
+const DEFAULT_PREFS: Preferences = {
+  themeId: "daylight", filterId: "none", sortBy: "updated", sortAsc: false,
+  pinnedFirst: true, viewMode: "grid", textScale: 1, passcodeHash: "", pinSalt: "",
+  appLockTimeout: 0, defaultFolder: "", haptics: true, lastExportAt: 0,
+  customTemplates: [], customThemes: [], savedSearches: [], translucency: 0, highContrast: false, wordGoal: 0, fontFamily: "",
+  autoCorrect: true, shareToJournal: false, journalPrompt: false, dailyNoteAuto: false,
+  streakFreeze: false, autoBackup: false, backupDirUri: "", lastBackupAt: 0,
+  lastManualBackupAt: 0, lastManualRestoreAt: 0, notifyOnThisDay: true,
+  notifyStreakRisk: true, notifyWeeklyReport: true, notifyReview: true,
+  reviewIntervalDays: 7, reviewMinWords: 50,
+};
+
+function normalizePrefs(value: unknown): Preferences {
+  if (value === undefined) return sanitizePrefs({ ...DEFAULT_PREFS, customTemplates: [], customThemes: [] });
+  const raw = recordValue(value, "prefs");
+  const templates = arrayValue(raw.customTemplates, "prefs.customTemplates", 200).map((item, i) => {
+    const t = recordValue(item, `prefs.customTemplates[${i}]`);
+    return {
+      name: stringValue(t.name, "template name", 200),
+      body: stringValue(t.body, "template body", 100 * 1024),
+    };
+  });
+  const themes = arrayValue(raw.customThemes, "prefs.customThemes", 100).map((item, i) => {
+    const t = recordValue(item, `prefs.customThemes[${i}]`);
+    const rawColors = t.colors === undefined ? {} : recordValue(t.colors, "theme colors");
+    const colorKeys = Object.keys(rawColors);
+    if (colorKeys.length > 32) limit("theme color count");
+    const colors: Record<string, string> = {};
+    for (const key of colorKeys) {
+      if (!validId(key) || byteLength(key) > 80) invalid("theme color key");
+      colors[key] = stringValue(rawColors[key], "theme color", 100);
+    }
+    return {
+      id: stringValue(t.id, "theme id", 120),
+      name: stringValue(t.name, "theme name", 200),
+      mode: stringValue(t.mode, "theme mode", 40),
+      colors,
+    };
+  });
+
+  const savedSearches = arrayValue(raw.savedSearches, "prefs.savedSearches", 30).map((item, i) => {
+    const search = recordValue(item, `prefs.savedSearches[${i}]`);
+    const id = stringValue(search.id, "saved search id", 80);
+    const name = stringValue(search.name, "saved search name", 120).trim();
+    const query = stringValue(search.query, "saved search query", 500).trim();
+    if (!validId(id) || !name || !query) invalid("saved search");
+    return {
+      id, name, query,
+      folder: search.folder === undefined || search.folder === null || search.folder === "" ? null : stringValue(search.folder, "saved search folder", 500),
+      tag: search.tag === undefined || search.tag === null || search.tag === "" ? null : stringValue(search.tag, "saved search tag", 60),
+      archived: booleanValue(search.archived, "saved search archived", false),
+    };
+  });
+
+  const sortBy = stringValue(raw.sortBy, "prefs.sortBy", 20, "updated");
+  if (!["updated", "created", "title", "folder", "manual"].includes(sortBy)) invalid("prefs.sortBy");
+  const viewMode = stringValue(raw.viewMode, "prefs.viewMode", 10, "grid");
+  if (viewMode !== "grid" && viewMode !== "list") invalid("prefs.viewMode");
+  const textScale = raw.textScale === undefined ? 1 : raw.textScale;
+  if (typeof textScale !== "number" || !Number.isFinite(textScale) || textScale < 0.75 || textScale > 1.5) {
+    invalid("prefs.textScale");
+  }
+  const translucency = integerValue(raw.translucency, "prefs.translucency", 0);
+  const wordGoal = integerValue(raw.wordGoal, "prefs.wordGoal", 0);
+  const appLockTimeout = integerValue(raw.appLockTimeout, "prefs.appLockTimeout", 0);
+  const reviewIntervalDays = integerValue(raw.reviewIntervalDays, "prefs.reviewIntervalDays", 7);
+  const reviewMinWords = integerValue(raw.reviewMinWords, "prefs.reviewMinWords", 50);
+  if (translucency > 100 || wordGoal > 10_000_000 || appLockTimeout > 10080
+    || reviewIntervalDays < 1 || reviewIntervalDays > 365
+    || reviewMinWords < 1 || reviewMinWords > 1_000_000) invalid("preference numeric range");
+
+  const prefs: Preferences = {
+    themeId: stringValue(raw.themeId, "prefs.themeId", 120, "daylight"),
+    filterId: stringValue(raw.filterId, "prefs.filterId", 120, "none"),
+    sortBy: sortBy as Preferences["sortBy"],
+    sortAsc: booleanValue(raw.sortAsc, "prefs.sortAsc", false),
+    pinnedFirst: booleanValue(raw.pinnedFirst, "prefs.pinnedFirst", true),
+    viewMode,
+    textScale,
+    passcodeHash: stringValue(raw.passcodeHash, "prefs.passcodeHash", 1000),
+    pinSalt: stringValue(raw.pinSalt, "prefs.pinSalt", 1000),
+    appLockTimeout,
+    defaultFolder: stringValue(raw.defaultFolder, "prefs.defaultFolder", 500),
+    haptics: booleanValue(raw.haptics, "prefs.haptics", true),
+    lastExportAt: integerValue(raw.lastExportAt, "prefs.lastExportAt", 0),
+    customTemplates: templates,
+    customThemes: themes,
+    savedSearches,
+    translucency,
+    highContrast: booleanValue(raw.highContrast, "prefs.highContrast", false),
+    wordGoal,
+    fontFamily: stringValue(raw.fontFamily, "prefs.fontFamily", 200),
+    autoCorrect: booleanValue(raw.autoCorrect, "prefs.autoCorrect", true),
+    shareToJournal: booleanValue(raw.shareToJournal, "prefs.shareToJournal", false),
+    journalPrompt: booleanValue(raw.journalPrompt, "prefs.journalPrompt", false),
+    dailyNoteAuto: booleanValue(raw.dailyNoteAuto, "prefs.dailyNoteAuto", false),
+    streakFreeze: booleanValue(raw.streakFreeze, "prefs.streakFreeze", false),
+    autoBackup: booleanValue(raw.autoBackup, "prefs.autoBackup", false),
+    backupDirUri: stringValue(raw.backupDirUri, "prefs.backupDirUri", 4096),
+    lastBackupAt: integerValue(raw.lastBackupAt, "prefs.lastBackupAt", 0),
+    ...(raw.lastBackupError !== undefined ? { lastBackupError: stringValue(raw.lastBackupError, "prefs.lastBackupError", 500) } : {}),
+    lastManualBackupAt: integerValue(raw.lastManualBackupAt, "prefs.lastManualBackupAt", 0),
+    lastManualRestoreAt: integerValue(raw.lastManualRestoreAt, "prefs.lastManualRestoreAt", 0),
+    notifyOnThisDay: booleanValue(raw.notifyOnThisDay, "prefs.notifyOnThisDay", true),
+    notifyStreakRisk: booleanValue(raw.notifyStreakRisk, "prefs.notifyStreakRisk", true),
+    notifyWeeklyReport: booleanValue(raw.notifyWeeklyReport, "prefs.notifyWeeklyReport", true),
+    notifyReview: booleanValue(raw.notifyReview, "prefs.notifyReview", true),
+    reviewIntervalDays,
+    reviewMinWords,
+  };
+  return sanitizePrefs(prefs);
+}
+
+function normalizeNote(value: unknown, index: number): Note {
+  const raw = recordValue(value, `notes[${index}]`);
+  const id = stringValue(raw.id, `notes[${index}].id`, 80);
+  if (!validId(id)) invalid(`notes[${index}].id`);
+  const images = arrayValue(raw.images, `notes[${index}].images`, BACKUP_LIMITS.MAX_IMAGES_PER_NOTE)
+    .map((uri, i) => safeReference(stringValue(uri, `notes[${index}].images[${i}]`, 4096), `notes[${index}].images[${i}]`));
+  const files = arrayValue(raw.files, `notes[${index}].files`, BACKUP_LIMITS.MAX_FILES_PER_NOTE)
+    .map((item, i) => {
+      const f = recordValue(item, `notes[${index}].files[${i}]`);
+      const path = safeReference(stringValue(f.path, "attachment path", 4096), "attachment path");
+      const name = safeDisplayName(stringValue(f.name, "attachment name", 300, "file"), "attachment name");
+      const size = integerValue(f.size, "attachment size", 0);
+      if (size > BACKUP_LIMITS.MAX_ATTACHMENT_BYTES) limit("attachment size");
+      return {
+        id: stringValue(f.id, "attachment id", 80, `attachment-${index}-${i}`),
+        name, path,
+        mime: stringValue(f.mime, "attachment mime", 120),
+        size,
+      };
+    });
+  const filePath = hasOwn(raw, "filePath") && raw.filePath !== undefined
+    ? safeReference(stringValue(raw.filePath, "filePath", 4096), "filePath") : undefined;
+  const repeat = raw.remindRepeat === undefined ? null : raw.remindRepeat;
+  if (repeat !== null && repeat !== "daily" && repeat !== "weekly") invalid("notes.remindRepeat");
+
+  return {
+    id,
+    title: stringValue(raw.title, "note title", BACKUP_LIMITS.MAX_TITLE_BYTES),
+    body: stringValue(raw.body, "note body", BACKUP_LIMITS.MAX_BODY_BYTES),
+    folder: stringValue(raw.folder, "note folder", 500),
+    tags: normalizeTags(arrayValue(raw.tags, "note tags", 10).map((tag, i) =>
+      stringValue(tag, `note tag ${i}`, 60))),
+    color: stringValue(raw.color, "note color", 60),
+    images,
+    files,
+    remindAt: nullableInteger(raw.remindAt, "note remindAt"),
+    remindSilent: booleanValue(raw.remindSilent, "note remindSilent", false),
+    remindRepeat: repeat,
+    locked: booleanValue(raw.locked, "note locked", false),
+    pinHash: stringValue(raw.pinHash, "note pinHash", 500),
+    pinSalt: optionalString(raw, "pinSalt", 500),
+    pinned: booleanValue(raw.pinned, "note pinned", false),
+    fileName: hasOwn(raw, "fileName") && raw.fileName !== undefined
+      ? safeDisplayName(stringValue(raw.fileName, "fileName", 300), "fileName") : undefined,
+    filePath,
+    fileKind: optionalString(raw, "fileKind", 40),
+    createdAt: integerValue(raw.createdAt, "note createdAt", 0),
+    updatedAt: integerValue(raw.updatedAt, "note updatedAt", 0),
+    deletedAt: nullableInteger(raw.deletedAt, "note deletedAt"),
+    archivedAt: nullableInteger(raw.archivedAt, "note archivedAt"),
+    incognito: booleanValue(raw.incognito, "note incognito", false),
+  };
+}
+
+function normalizeFolders(value: unknown): Folder[] {
+  const items = arrayValue(value, "folders", BACKUP_LIMITS.MAX_FOLDERS);
+  const folders = items.map((item, i) => {
+    const raw = recordValue(item, `folders[${i}]`);
+    const name = stringValue(raw.name, `folders[${i}].name`, 500);
+    if (!name || CONTROL.test(name)) invalid(`folders[${i}].name`);
+    const parent = raw.parent === undefined || raw.parent === null || raw.parent === ""
+      ? null : stringValue(raw.parent, `folders[${i}].parent`, 500);
+    return {
+      name, parent,
+      createdAt: integerValue(raw.createdAt, "folder createdAt", 0),
+      color: stringValue(raw.color, "folder color", 60),
+      icon: stringValue(raw.icon, "folder icon", 32),
+    };
+  });
+  const seen = new Set<string>();
+  for (const folder of folders) {
+    const key = JSON.stringify([folder.name, folder.parent]);
+    if (seen.has(key)) invalid("duplicate folder");
+    seen.add(key);
+    if (folder.parent === folder.name) invalid("folder parent cycle");
+  }
+  for (const folder of folders) {
+    const visited = new Set<string>([folder.name]);
+    let parent = folder.parent;
+    while (parent) {
+      if (visited.has(parent)) invalid("folder parent cycle");
+      visited.add(parent);
+      parent = folders.find((candidate) => candidate.name === parent)?.parent ?? null;
+    }
+  }
+  return folders;
+}
+
+function normalizeRevisions(value: unknown): Record<string, NoteRevision[]> {
+  if (value === undefined) return {};
+  const raw = recordValue(value, "revisions");
+  const keys = Object.keys(raw);
+  if (keys.length > BACKUP_LIMITS.MAX_REVISIONS_TOTAL) limit("revision note count");
+  const out: Record<string, NoteRevision[]> = {};
+  let total = 0;
+  for (const key of keys) {
+    if (!validId(key) || byteLength(key) > 80) invalid("revision note id");
+    const items = arrayValue(raw[key], `revisions.${key}`, BACKUP_LIMITS.MAX_REVISIONS_PER_NOTE);
+    total += items.length;
+    if (total > BACKUP_LIMITS.MAX_REVISIONS_TOTAL) limit("revision count");
+    out[key] = items.map((item, i) => {
+      const revision = recordValue(item, `revisions.${key}[${i}]`);
+      if (!hasOwn(revision, "ts")) invalid("revision ts");
+      return {
+        ts: integerValue(revision.ts, "revision ts", 0),
+        title: stringValue(revision.title, "revision title", BACKUP_LIMITS.MAX_TITLE_BYTES),
+        body: stringValue(revision.body, "revision body", BACKUP_LIMITS.MAX_BODY_BYTES),
+        pinned: booleanValue(revision.pinned, "revision pinned", false),
+      };
+    });
+  }
+  return out;
+}
+
+function normalizePayload(value: unknown): BackupPayload {
+  const raw = recordValue(value, "payload");
+  const version = integerValue(raw.version, "payload version", 1);
+  if (version < 1) invalid("payload version");
+  if (version > PAYLOAD_VERSION) {
+    throw new BackupError("unsupported-version", "This backup was made by a newer version of the app — please update Rama Open Notes");
+  }
+  const exportedAt = stringValue(raw.exportedAt, "payload exportedAt", 64);
+  if (exportedAt && !Number.isFinite(Date.parse(exportedAt))) invalid("payload exportedAt");
+  const notes = arrayValue(raw.notes, "notes", BACKUP_LIMITS.MAX_NOTES).map(normalizeNote);
+  const ids = new Set<string>();
+  let references = 0;
+  for (const note of notes) {
+    if (ids.has(note.id)) invalid("duplicate note id");
+    ids.add(note.id);
+    references += note.images.length + note.files.length + (note.filePath ? 1 : 0);
+    if (references > BACKUP_LIMITS.MAX_ATTACHMENT_REFERENCES) limit("attachment reference count");
+  }
+  const revisions = normalizeRevisions(raw.revisions);
+  for (const noteId of Object.keys(revisions)) {
+    if (!ids.has(noteId)) invalid("revision note ownership");
+  }
+  return {
+    version,
+    exportedAt,
+    notes,
+    folders: normalizeFolders(raw.folders),
+    prefs: normalizePrefs(raw.prefs),
+    revisions,
+  };
+}
+
+function normalizeAttachment(value: unknown, index: number): BackupAttachmentMeta {
+  const raw = recordValue(value, `attachments[${index}]`);
+  const key = stringValue(raw.key, "attachment key", ASSET_PREFIX.length + 80);
+  if (!safeAssetKey(key)) invalid("attachment key");
+  const entry = stringValue(raw.entry, "attachment entry", 4096);
+  if (!entry.startsWith(ATTACHMENT_DIR) || !isSafeZipEntryName(entry) || entry.length === ATTACHMENT_DIR.length) {
+    invalid("attachment entry path");
+  }
+  const name = safeDisplayName(stringValue(raw.name, "attachment name", 300), "attachment name");
+  const dir = raw.dir;
+  if (dir !== "images" && dir !== "files") invalid("attachment directory");
+  const encrypted = hasOwn(raw, "encrypted") ? booleanValue(raw.encrypted, "attachment encrypted", false) : undefined;
+  const size = hasOwn(raw, "size") ? integerValue(raw.size, "attachment size", 0) : undefined;
+  if (size !== undefined && size > BACKUP_LIMITS.MAX_ATTACHMENT_BYTES) limit("attachment size");
+  const sha256 = optionalString(raw, "sha256", 64);
+  if (sha256 !== undefined && !HEX_64.test(sha256)) invalid("attachment checksum");
+  const mime = optionalString(raw, "mime", 120);
+  if (mime !== undefined && CONTROL.test(mime)) invalid("attachment mime");
+  return { key, entry, name, dir, ...(mime !== undefined ? { mime } : {}),
+    ...(encrypted !== undefined ? { encrypted } : {}),
+    ...(size !== undefined ? { size } : {}),
+    ...(sha256 !== undefined ? { sha256 } : {}) };
+}
+
+function normalizeCipherEnvelope(value: unknown, label: string): BackupCipherEnvelope {
+  const raw = recordValue(value, label);
+  if (raw.enc !== BACKUP_CIPHER || typeof raw.salt !== "string" || !HEX_16.test(raw.salt) ||
+      typeof raw.iv !== "string" || typeof raw.data !== "string" || !raw.data ||
+      typeof raw.mac !== "string" || !HEX_64.test(raw.mac)) {
+    invalid(`${label} is malformed`);
+  }
+  const iter = integerValue(raw.iter, `${label}.iter`, BACKUP_PBKDF2_ITERATIONS);
+  if (iter < 1 || iter > 1_000_000) invalid(`${label}.iter`);
+  return {
+    enc: BACKUP_CIPHER, salt: raw.salt, iter, iv: raw.iv, data: raw.data, mac: raw.mac,
+  };
+}
+
+function normalizeManifest(value: unknown): BackupManifest {
+  const raw = recordValue(value, "manifest");
+  if (raw.format !== BACKUP_FORMAT || raw.appName !== BACKUP_APP_NAME) {
+    throw new BackupError("invalid-file", "This file is not a Rama Open Notes backup");
+  }
+  const schemaVersion = integerValue(raw.schemaVersion, "manifest schemaVersion", 0);
+  if (schemaVersion < 1) invalid("manifest schemaVersion");
+  if (schemaVersion > BACKUP_SCHEMA_VERSION) {
+    throw new BackupError("unsupported-version", "This backup was made by a newer version of the app — please update Rama Open Notes");
+  }
+  const exportedAt = stringValue(raw.exportedAt, "manifest exportedAt", 64);
+  if (!exportedAt || !Number.isFinite(Date.parse(exportedAt))) invalid("manifest exportedAt");
+  const noteCount = integerValue(raw.noteCount, "manifest noteCount", 0);
+  if (noteCount > BACKUP_LIMITS.MAX_NOTES) limit("note count");
+  const checksum = stringValue(raw.checksum, "manifest checksum", 64);
+  if (!HEX_64.test(checksum)) invalid("manifest checksum");
+  const encrypted = booleanValue(raw.encrypted, "manifest encrypted", false);
+  const attachments = arrayValue(raw.attachments, "manifest attachments", BACKUP_LIMITS.MAX_ATTACHMENTS)
+    .map(normalizeAttachment);
+  const keys = new Set<string>();
+  const entries = new Set<string>();
+  let declaredSize = 0;
+  for (const attachment of attachments) {
+    if (keys.has(attachment.key)) invalid("duplicate attachment key");
+    if (entries.has(attachment.entry)) invalid("duplicate attachment entry");
+    keys.add(attachment.key);
+    entries.add(attachment.entry);
+    if (attachment.size !== undefined) declaredSize += attachment.size;
+  }
+  if (declaredSize > BACKUP_LIMITS.MAX_TOTAL_ATTACHMENT_BYTES) limit("total attachment size");
+
+  const mode = raw.attachmentEncryption;
+  if (mode !== undefined && mode !== ATTACHMENT_ENCRYPTION && mode !== LEGACY_ATTACHMENT_ENCRYPTION) {
+    invalid("attachment encryption mode");
+  }
+  if (mode !== undefined) {
+    if (!encrypted || typeof raw.attachmentSalt !== "string" || !HEX_16.test(raw.attachmentSalt)) {
+      invalid("attachment encryption metadata");
+    }
+    for (const attachment of attachments) {
+      if (attachment.encrypted !== true || attachment.size === undefined || attachment.sha256 === undefined) {
+        invalid("encrypted attachment metadata");
+      }
+    }
+  } else {
+    if (raw.attachmentSalt !== undefined || attachments.some((attachment) => attachment.encrypted === true)) {
+      invalid("attachment encryption metadata");
+    }
+  }
+  if (schemaVersion >= 2) {
+    if (attachments.some((attachment) => attachment.size === undefined || attachment.sha256 === undefined)) {
+      invalid("attachment integrity metadata");
+    }
+    if (encrypted && attachments.length > 0 && mode === undefined) {
+      invalid("attachment encryption metadata");
+    }
+  }
+  const encryptedManifest = raw.encryptedManifest !== undefined
+    ? normalizeCipherEnvelope(raw.encryptedManifest, "encryptedManifest") : undefined;
+  if (encryptedManifest && (schemaVersion < BACKUP_SCHEMA_VERSION || !encrypted ||
+      mode !== ATTACHMENT_ENCRYPTION || attachments.length !== 0 || noteCount !== 0)) {
+    invalid("encrypted manifest metadata");
+  }
+  return {
+    format: BACKUP_FORMAT, appName: BACKUP_APP_NAME, schemaVersion, exportedAt,
+    noteCount, checksum, encrypted, attachments,
+    ...(mode !== undefined ? { attachmentEncryption: mode as typeof ATTACHMENT_ENCRYPTION } : {}),
+    ...(mode !== undefined ? { attachmentSalt: raw.attachmentSalt as string } : {}),
+    ...(encryptedManifest ? { encryptedManifest } : {}),
+  };
+}
+
+async function readAttachment(file: Pick<BackupFileEntry, "data" | "read">): Promise<Uint8Array> {
+  if (file.data !== undefined) return file.data;
+  if (file.read) return file.read();
+  invalid("attachment data or reader");
+}
+
+function portablePayload(payload: BackupPayload, passphrase?: string): BackupPayload {
+  const hasLocks = payload.notes.some((note) => note.locked || !!note.pinHash);
+  if (hasLocks && !passphrase) {
+    throw new BackupError("needs-passphrase", "Locked notes require a backup passphrase; their PINs are not exported");
+  }
+  return {
+    ...payload,
+    notes: payload.notes.map((note) => ({
+      ...note,
+      locked: false,
+      pinHash: "",
+      pinSalt: undefined,
+    })),
+  };
+}
+
+/** Build a reusable archive plan. Device code can stream backupArchiveEntries(plan) to disk. */
+export async function createBackupArchivePlan(opts: {
   payload: BackupPayload;
   attachmentFiles: BackupFileEntry[];
   passphrase?: string;
-}): { zip: Uint8Array; manifest: BackupManifest } {
-  const payloadJson = JSON.stringify(opts.payload);
+}): Promise<BackupArchivePlan> {
+  if (!Array.isArray(opts.attachmentFiles)) invalid("attachmentFiles");
+  if (opts.attachmentFiles.length > BACKUP_LIMITS.MAX_ATTACHMENTS) limit("attachment count");
   const passphrase = opts.passphrase?.trim();
   const encrypted = !!passphrase;
+  const payload = portablePayload(normalizePayload(opts.payload), passphrase);
+  const payloadJson = JSON.stringify(payload);
+  if (byteLength(payloadJson) > BACKUP_LIMITS.MAX_PAYLOAD_BYTES) limit("payload size");
+  const attachmentSalt = encrypted ? CryptoJS.lib.WordArray.random(8).toString() : undefined;
+  const key = encrypted ? await deriveBackupKey(passphrase!, attachmentSalt!) : undefined;
   const payloadText = encrypted
-    ? JSON.stringify({ enc: "aes-cbc-pbkdf2", ...encryptPayload(payloadJson, passphrase!) })
+    ? JSON.stringify(encryptionEnvelope(payloadJson, key!, "payload", attachmentSalt!))
     : payloadJson;
+  if (byteLength(payloadText) > BACKUP_LIMITS.MAX_PAYLOAD_ENTRY_BYTES) limit("payload size");
 
-  const manifest: BackupManifest = {
+  const attachments: BackupArchivePlan["attachments"] = [];
+  let totalSize = 0;
+  for (const file of opts.attachmentFiles) {
+    const data = await readAttachment(file);
+    if (!(data instanceof Uint8Array)) invalid("attachment data");
+    if (data.length > BACKUP_LIMITS.MAX_ATTACHMENT_BYTES) limit("attachment size");
+    totalSize += data.length;
+    if (totalSize > BACKUP_LIMITS.MAX_TOTAL_ATTACHMENT_BYTES) limit("total attachment size");
+    const meta = normalizeAttachment({
+      key: file.key,
+      entry: encrypted ? `${ATTACHMENT_DIR}${attachments.length}.bin` : file.entry,
+      name: file.name,
+      dir: file.dir,
+      ...(file.mime !== undefined ? { mime: file.mime } : {}),
+      ...(encrypted ? { encrypted: true } : {}),
+      size: data.length,
+      sha256: sha256Bytes(data),
+    }, attachments.length);
+    attachments.push({
+      meta,
+      ...(file.data !== undefined ? { data: file.data } : {}),
+      ...(file.read ? { read: file.read } : {}),
+    });
+  }
+
+  const fullManifest: BackupManifest = {
     format: BACKUP_FORMAT,
     appName: BACKUP_APP_NAME,
     schemaVersion: BACKUP_SCHEMA_VERSION,
-    exportedAt: opts.payload.exportedAt,
-    noteCount: opts.payload.notes.length,
+    exportedAt: payload.exportedAt || new Date().toISOString(),
+    noteCount: payload.notes.length,
     checksum: sha256Hex(payloadText),
     encrypted,
-    attachments: opts.attachmentFiles.map(({ key, entry, name, dir, mime }) => ({ key, entry, name, dir, mime })),
+    attachments: attachments.map((attachment) => attachment.meta),
+    ...(attachmentSalt ? { attachmentEncryption: ATTACHMENT_ENCRYPTION, attachmentSalt } : {}),
   };
-
-  const entries: ZipEntry[] = [
-    { name: MANIFEST_ENTRY, data: enc.encode(JSON.stringify(manifest, null, 2)) },
-    { name: PAYLOAD_ENTRY, data: enc.encode(payloadText) },
-    ...opts.attachmentFiles.map((f) => ({ name: f.entry, data: f.data })),
-  ];
-  return { zip: createZip(entries), manifest };
+  const manifest: BackupManifest = encrypted ? {
+    ...fullManifest,
+    exportedAt: new Date(0).toISOString(),
+    noteCount: 0,
+    attachments: [],
+    encryptedManifest: encryptionEnvelope(JSON.stringify(fullManifest), key!, "manifest", attachmentSalt!),
+  } : fullManifest;
+  normalizeManifest(manifest);
+  validatePayloadAssetReferences(payload, fullManifest);
+  return { manifest, payloadEntry: enc.encode(payloadText), attachments, ...(key ? { key } : {}) };
 }
 
-export interface InspectedBackup {
-  manifest: BackupManifest;
-  payloadText: string;
-  files: Map<string, Uint8Array>; // attachment entry name → bytes
+export async function* backupArchiveEntries(plan: BackupArchivePlan): AsyncGenerator<ZipEntry> {
+  yield { name: MANIFEST_ENTRY, data: enc.encode(JSON.stringify(plan.manifest, null, 2)) };
+  yield { name: PAYLOAD_ENTRY, data: plan.payloadEntry };
+  for (const attachment of plan.attachments) {
+    const plaintext = await readAttachment(attachment);
+    if (plaintext.length !== attachment.meta.size || sha256Bytes(plaintext) !== attachment.meta.sha256) {
+      invalid("attachment changed while creating the backup");
+    }
+    const data = plan.key
+      ? enc.encode(JSON.stringify(encryptionEnvelope(plaintext, plan.key, `attachment:${attachment.meta.entry}`, plan.manifest.attachmentSalt!)))
+      : plaintext;
+    if (data.length > BACKUP_LIMITS.MAX_ATTACHMENT_ENTRY_BYTES) limit("attachment size");
+    yield { name: attachment.meta.entry, data };
+  }
 }
 
-/** Unpack + validate a backup archive. Throws BackupError with a machine-readable code. */
-export function inspectBackup(bytes: Uint8Array): InspectedBackup {
-  let entries;
-  try { entries = readZip(bytes); }
-  catch (e: any) { throw new BackupError("invalid-file", e?.message?.includes("ZIP") ? "Not a Rama Open Notes backup file" : `Unreadable backup: ${e?.message ?? "unknown error"}`); }
+/** Build the .zip archive bytes in memory. Compatibility API for tests and small callers. */
+export async function createBackupArchive(opts: {
+  payload: BackupPayload;
+  attachmentFiles: BackupFileEntry[];
+  passphrase?: string;
+}): Promise<{ zip: Uint8Array; manifest: BackupManifest }> {
+  const plan = await createBackupArchivePlan(opts);
+  const chunks: Uint8Array[] = [];
+  await writeZip(backupArchiveEntries(plan), (chunk) => { chunks.push(chunk); }, 64 * 1024);
+  const zip = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.length, 0));
+  let offset = 0;
+  for (const chunk of chunks) { zip.set(chunk, offset); offset += chunk.length; }
+  return { zip, manifest: plan.manifest };
+}
 
-  const byName = new Map(entries.map((e) => [e.name, e]));
-  const manifestEntry = byName.get(MANIFEST_ENTRY);
-  const payloadEntry = byName.get(PAYLOAD_ENTRY);
-  if (!manifestEntry || !payloadEntry) throw new BackupError("invalid-file", "Not a Rama Open Notes backup file");
-
-  let manifest: BackupManifest;
-  try { manifest = JSON.parse(dec.decode(manifestEntry.data)); }
-  catch { throw new BackupError("invalid-file", "Backup manifest is corrupted"); }
-
-  if (manifest?.format !== BACKUP_FORMAT || manifest?.appName !== BACKUP_APP_NAME) {
-    throw new BackupError("invalid-file", "This file is not a Rama Open Notes backup");
+function inspectedFileSize(file: InspectedBackupFile): number {
+  if (file instanceof Uint8Array) return file.length;
+  if (!file || typeof file.read !== "function" || !Number.isSafeInteger(file.size) || file.size < 0) {
+    invalid("attachment data or reader");
   }
-  if (typeof manifest.schemaVersion !== "number") throw new BackupError("invalid-file", "Backup manifest is missing a schema version");
-  if (manifest.schemaVersion > BACKUP_SCHEMA_VERSION) {
-    throw new BackupError("unsupported-version", "This backup was made by a newer version of the app — please update Rama Open Notes");
-  }
+  return file.size;
+}
 
-  const payloadText = dec.decode(payloadEntry.data);
-  if (sha256Hex(payloadText) !== manifest.checksum) {
+export function validateInspectedBackup(inspected: InspectedBackup): BackupManifest {
+  const manifest = normalizeManifest(inspected.manifest);
+  if (typeof inspected.payloadText !== "string") invalid("payload entry");
+  if (byteLength(inspected.payloadText) > BACKUP_LIMITS.MAX_PAYLOAD_ENTRY_BYTES) limit("payload size");
+  if (sha256Hex(inspected.payloadText) !== manifest.checksum) {
     throw new BackupError("checksum-mismatch", "Backup failed its integrity check — the file is corrupted or truncated");
   }
-
-  const files = new Map<string, Uint8Array>();
-  for (const e of entries) if (e.name.startsWith(ATTACHMENT_DIR)) files.set(e.name, e.data);
-  return { manifest, payloadText, files };
+  if (!(inspected.files instanceof Map)) invalid("attachment entries");
+  const declared = new Set(manifest.attachments.map((attachment) => attachment.entry));
+  const wrapped = !!manifest.encryptedManifest;
+  let total = 0;
+  for (const [entry, file] of inspected.files) {
+    if (!isSafeZipEntryName(entry)) invalid("unsafe attachment entry");
+    if (wrapped ? !/^attachments\/\d+\.bin$/.test(entry) : !declared.has(entry)) {
+      invalid("unexpected attachment entry");
+    }
+    const size = inspectedFileSize(file);
+    if (size > BACKUP_LIMITS.MAX_ATTACHMENT_ENTRY_BYTES) limit("attachment size");
+    total += size;
+  }
+  if (total > BACKUP_LIMITS.MAX_ARCHIVE_BYTES) limit("archive size");
+  if (wrapped) return manifest;
+  for (const attachment of manifest.attachments) {
+    const file = inspected.files.get(attachment.entry);
+    if (!file) invalid(`missing attachment ${attachment.entry}`);
+    const size = inspectedFileSize(file);
+    if (attachment.encrypted) {
+      if (size > BACKUP_LIMITS.MAX_ATTACHMENT_ENTRY_BYTES) limit("attachment size");
+    } else {
+      if (size > BACKUP_LIMITS.MAX_ATTACHMENT_BYTES) limit("attachment size");
+      if (attachment.size !== undefined && size !== attachment.size) invalid("attachment size");
+    }
+  }
+  if (total > BACKUP_LIMITS.MAX_TOTAL_ATTACHMENT_BYTES && !manifest.attachmentEncryption) {
+    limit("total attachment size");
+  }
+  return manifest;
 }
 
-/** Decrypt (if needed) and parse the payload JSON. */
-export function parseBackupPayload(payloadText: string, passphrase?: string): BackupPayload {
-  let text = payloadText;
-  try {
-    const probe = JSON.parse(text);
-    if (probe && typeof probe === "object" && probe.enc === "aes-cbc-pbkdf2") {
-      if (!passphrase?.trim()) throw new BackupError("needs-passphrase", "This backup is encrypted — enter its passphrase");
-      text = decryptPayload(probe, passphrase.trim());
+function backupZipOptions() {
+  return {
+    maxArchiveBytes: BACKUP_LIMITS.MAX_ARCHIVE_BYTES,
+    maxEntries: BACKUP_LIMITS.MAX_ATTACHMENTS + 2,
+    maxEntryBytes: BACKUP_LIMITS.MAX_ATTACHMENT_ENTRY_BYTES,
+    readChunkBytes: BACKUP_ZIP_READ_CHUNK_BYTES,
+  };
+}
+
+function unreadableZip(error: unknown): never {
+  if (error instanceof BackupError || error instanceof ZipRandomAccessUnavailableError) throw error;
+  if (error instanceof ZipLimitError) throw new BackupError("limit-exceeded", error.message);
+  const message = error instanceof Error ? error.message : "unreadable ZIP";
+  throw new BackupError("invalid-file", `Unreadable backup: ${message}`);
+}
+
+function requiredBackupEntries(archive: ZipArchive): { manifest: ZipEntryHandle; payload: ZipEntryHandle } {
+  const byName = new Map(archive.entries.map((entry) => [entry.name, entry]));
+  const manifest = byName.get(MANIFEST_ENTRY);
+  const payload = byName.get(PAYLOAD_ENTRY);
+  if (!manifest || !payload) throw new BackupError("invalid-file", "Not a Rama Open Notes backup file");
+  if (manifest.size > BACKUP_LIMITS.MAX_MANIFEST_BYTES) limit("manifest size");
+  if (payload.size > BACKUP_LIMITS.MAX_PAYLOAD_ENTRY_BYTES) limit("payload size");
+  return { manifest, payload };
+}
+
+function buildInspectedBackup(archive: ZipArchive, manifestData: Uint8Array, payloadData: Uint8Array): InspectedBackup {
+  let rawManifest: unknown;
+  try { rawManifest = JSON.parse(dec.decode(manifestData)); }
+  catch { throw new BackupError("invalid-file", "Backup manifest is corrupted"); }
+  const manifest = normalizeManifest(rawManifest);
+  let payloadText: string;
+  try { payloadText = dec.decode(payloadData); }
+  catch { throw new BackupError("invalid-file", "Backup payload is corrupted"); }
+
+  const declared = new Map(manifest.attachments.map((attachment) => [attachment.entry, attachment]));
+  const files = new Map<string, ZipEntryHandle>();
+  for (const entry of archive.entries) {
+    if (entry.name === MANIFEST_ENTRY || entry.name === PAYLOAD_ENTRY) continue;
+    if (!entry.name.startsWith(ATTACHMENT_DIR) || !isSafeZipEntryName(entry.name) ||
+        (manifest.encryptedManifest ? !/^attachments\/\d+\.bin$/.test(entry.name) : !declared.has(entry.name))) {
+      throw new BackupError("invalid-file", `Unexpected backup entry: ${entry.name}`);
     }
-  } catch (e) {
-    if (e instanceof BackupError) throw e;
+    const meta = declared.get(entry.name);
+    const maxSize = meta?.encrypted ? BACKUP_LIMITS.MAX_ATTACHMENT_ENTRY_BYTES : BACKUP_LIMITS.MAX_ATTACHMENT_BYTES;
+    if (!manifest.encryptedManifest && entry.size > maxSize) limit("attachment size");
+    files.set(entry.name, entry);
+  }
+  const inspected: InspectedBackup = { manifest, payloadText, files };
+  validateInspectedBackup(inspected);
+  return inspected;
+}
+
+/** Unpack + validate an owned buffer without decrypting protected metadata or copying attachments. */
+export function inspectBackup(bytes: Uint8Array): InspectedBackup {
+  if (!(bytes instanceof Uint8Array)) invalid("archive bytes");
+  let archive: ZipArchive;
+  try { archive = openZipBytes(bytes, backupZipOptions()); }
+  catch (error) { unreadableZip(error); }
+  const required = requiredBackupEntries(archive);
+  let manifestData: Uint8Array;
+  let payloadData: Uint8Array;
+  try {
+    if (!required.manifest.readSync || !required.payload.readSync) throw new Error("Synchronous ZIP reads are unavailable");
+    manifestData = required.manifest.readSync();
+    payloadData = required.payload.readSync();
+  } catch (error) { unreadableZip(error); }
+  return buildInspectedBackup(archive, manifestData, payloadData);
+}
+
+/** Validate an already-open archive, materializing only manifest.json and payload.json. */
+export async function inspectBackupArchive(archive: ZipArchive): Promise<InspectedBackup> {
+  const required = requiredBackupEntries(archive);
+  let manifestData: Uint8Array;
+  let payloadData: Uint8Array;
+  try {
+    manifestData = await required.manifest.read();
+    payloadData = await required.payload.read();
+  } catch (error) { unreadableZip(error); }
+  return buildInspectedBackup(archive, manifestData, payloadData);
+}
+
+/** Inspect a file through bounded random-access reads; attachment bytes stay lazy. */
+export async function inspectBackupSource(source: ZipRandomAccessSource): Promise<InspectedBackup> {
+  let archive: ZipArchive;
+  try { archive = await openZipArchive(source, backupZipOptions()); }
+  catch (error) { unreadableZip(error); }
+  return inspectBackupArchive(archive);
+}
+
+async function parsePayloadText(payloadText: string, passphrase?: string, archiveKey?: string): Promise<BackupPayload> {
+  if (typeof payloadText !== "string") invalid("payload entry");
+  if (byteLength(payloadText) > BACKUP_LIMITS.MAX_PAYLOAD_ENTRY_BYTES) limit("payload size");
+  let text = payloadText;
+  let encrypted = false;
+  let probe: unknown;
+  try { probe = JSON.parse(text); }
+  catch { throw new BackupError("invalid-file", "Backup payload is not valid JSON"); }
+  if (isRecord(probe) && hasOwn(probe, "enc")) {
+    if (probe.enc !== ATTACHMENT_ENCRYPTION && probe.enc !== LEGACY_ATTACHMENT_ENCRYPTION) {
+      invalid("payload encryption mode");
+    }
+    encrypted = true;
+    if (!passphrase?.trim()) throw new BackupError("needs-passphrase", "This backup is encrypted — enter its passphrase");
+    if (probe.enc === ATTACHMENT_ENCRYPTION) {
+      const envelope = normalizeCipherEnvelope(probe, "payload");
+      const key = archiveKey ?? await deriveBackupKey(passphrase.trim(), envelope.salt!, envelope.iter);
+      text = decryptEnvelope(envelope, key, "payload", "text") as string;
+    } else {
+      text = await decryptLegacyPayload(probe, passphrase.trim());
+    }
+  }
+  if (byteLength(text) > BACKUP_LIMITS.MAX_PAYLOAD_BYTES) limit("payload size");
+  let data: unknown;
+  try { data = JSON.parse(text); }
+  catch {
+    if (encrypted) throw new BackupError("wrong-passphrase", "Wrong backup passphrase or corrupted encrypted payload");
     throw new BackupError("invalid-file", "Backup payload is not valid JSON");
   }
-  let data: any;
-  try { data = JSON.parse(text); }
-  catch { throw new BackupError("invalid-file", "Backup payload is not valid JSON"); }
-  if (!data || typeof data !== "object" || !Array.isArray(data.notes)) {
-    throw new BackupError("invalid-file", "Backup payload is missing notes data");
+  return normalizePayload(data);
+}
+
+/** Decrypt and parse (if needed) the payload, then strictly validate every restored field. */
+export async function parseBackupPayload(payloadText: string, passphrase?: string): Promise<BackupPayload> {
+  return parsePayloadText(payloadText, passphrase);
+}
+
+export interface OpenedBackup {
+  manifest: BackupManifest;
+  payload: BackupPayload;
+  decryptFile(meta: BackupAttachmentMeta): Promise<Uint8Array>;
+}
+
+/** Authenticate metadata and derive the archive key once for restore. */
+export async function openBackup(inspected: InspectedBackup, passphrase?: string): Promise<OpenedBackup> {
+  const outer = validateInspectedBackup(inspected);
+  let manifest = outer;
+  let key: string | undefined;
+  if (outer.encryptedManifest) {
+    if (!passphrase?.trim()) throw new BackupError("needs-passphrase", "This backup is encrypted — enter its passphrase");
+    key = await deriveBackupKey(passphrase.trim(), outer.attachmentSalt!);
+    const manifestText = decryptEnvelope(outer.encryptedManifest, key, "manifest", "text") as string;
+    if (byteLength(manifestText) > BACKUP_LIMITS.MAX_MANIFEST_BYTES) limit("manifest size");
+    let raw: unknown;
+    try { raw = JSON.parse(manifestText); }
+    catch { throw new BackupError("wrong-passphrase", "Wrong backup passphrase or corrupted manifest"); }
+    manifest = normalizeManifest(raw);
+    if (manifest.encryptedManifest || !manifest.encrypted || manifest.schemaVersion !== outer.schemaVersion ||
+        manifest.attachmentSalt !== outer.attachmentSalt || manifest.checksum !== outer.checksum) {
+      invalid("encrypted manifest metadata");
+    }
+    validateInspectedBackup({ ...inspected, manifest });
+  } else if (manifest.attachmentEncryption) {
+    if (!passphrase?.trim()) throw new BackupError("needs-passphrase", "This backup is encrypted — enter its passphrase");
+    key = await deriveBackupKey(passphrase.trim(), manifest.attachmentSalt!);
   }
-  const v = typeof data.version === "number" ? data.version : 1;
-  if (v > PAYLOAD_VERSION) throw new BackupError("unsupported-version", "This backup was made by a newer version of the app — please update Rama Open Notes");
+  const payload = await parsePayloadText(inspected.payloadText, passphrase, key);
+  if (payload.notes.length !== manifest.noteCount) invalid("manifest note count");
+  validatePayloadAssetReferences(payload, manifest);
   return {
-    version: v,
-    exportedAt: typeof data.exportedAt === "string" ? data.exportedAt : "",
-    notes: data.notes,
-    folders: Array.isArray(data.folders) ? data.folders : [],
-    prefs: (data.prefs && typeof data.prefs === "object" ? data.prefs : {}) as Preferences,
-    revisions: data.revisions && typeof data.revisions === "object" ? data.revisions : {},
+    manifest,
+    payload,
+    async decryptFile(meta: BackupAttachmentMeta): Promise<Uint8Array> {
+      const file = inspected.files.get(meta.entry);
+      if (!file) invalid(`missing attachment ${meta.entry}`);
+      let raw: Uint8Array;
+      try {
+        raw = file instanceof Uint8Array ? file : await file.read();
+      } catch (error) { unreadableZip(error); }
+      if (raw.length > BACKUP_LIMITS.MAX_ATTACHMENT_ENTRY_BYTES) limit("attachment size");
+      let data = raw;
+      if (meta.encrypted) {
+        if (manifest.attachmentEncryption === ATTACHMENT_ENCRYPTION) {
+          let envelope: unknown;
+          try { envelope = JSON.parse(dec.decode(raw)); }
+          catch { throw new BackupError("wrong-passphrase", "Wrong backup passphrase or corrupted attachment"); }
+          data = decryptEnvelope(normalizeCipherEnvelope(envelope, "attachment"), key!, `attachment:${meta.entry}`, "bytes") as Uint8Array;
+        } else {
+          data = await decryptLegacyAttachment(raw, passphrase!.trim(), manifest.attachmentSalt!, key);
+        }
+      }
+      if (meta.size !== undefined && data.length !== meta.size) invalid("decrypted attachment size");
+      if (meta.sha256 !== undefined && sha256Bytes(data) !== meta.sha256) {
+        throw new BackupError("checksum-mismatch", `Attachment failed its integrity check: ${meta.name}`);
+      }
+      return data;
+    },
   };
+}
+
+/** Return plaintext attachment bytes, verifying the size/hash added by new backups. */
+export async function decryptBackupFiles(inspected: InspectedBackup, passphrase?: string): Promise<Map<string, Uint8Array>> {
+  const opened = await openBackup(inspected, passphrase);
+  const out = new Map<string, Uint8Array>();
+  for (const meta of opened.manifest.attachments) out.set(meta.entry, await opened.decryptFile(meta));
+  return out;
+}
+
+export function referencedAssetKeys(payload: BackupPayload): Set<string> {
+  const keys = new Set<string>();
+  for (const note of payload.notes) {
+    for (const uri of note.images) if (uri.startsWith(ASSET_PREFIX)) keys.add(uri);
+    for (const file of note.files) if (file.path.startsWith(ASSET_PREFIX)) keys.add(file.path);
+    if (note.filePath?.startsWith(ASSET_PREFIX)) keys.add(note.filePath);
+  }
+  return keys;
+}
+
+export function validatePayloadAssetReferences(payload: BackupPayload, manifest: BackupManifest): void {
+  const declared = new Set(manifest.attachments.map((attachment) => attachment.key));
+  for (const key of referencedAssetKeys(payload)) {
+    if (!declared.has(key)) invalid(`payload references missing attachment ${key}`);
+  }
+}
+
+/** Replace portable keys in-place; unresolved keys are errors, never dangling local paths. */
+export function rewriteAssetPaths(payload: BackupPayload, keyToUri: Map<string, string>): void {
+  const mapUri = (uri: string): string => {
+    if (!uri.startsWith(ASSET_PREFIX)) return uri;
+    const local = keyToUri.get(uri);
+    if (!local) throw new BackupError("invalid-file", `Attachment data is missing for ${uri}`);
+    return local;
+  };
+  for (const note of payload.notes) {
+    note.images = note.images.map(mapUri);
+    for (const file of note.files) file.path = mapUri(file.path);
+    if (note.filePath) note.filePath = mapUri(note.filePath);
+  }
 }
 
 // ---- merge / replace planning (pure) ----
@@ -220,20 +1101,54 @@ export function planRestore(
       skipped: 0,
     };
   }
-  const ids = new Set(current.notes.map((n) => n.id));
-  const fresh = incoming.notes.filter((n) => n && typeof n.id === "string" && !ids.has(n.id));
+  const ids = new Set(current.notes.map((note) => note.id));
+  const fresh = incoming.notes.filter((note) => note && typeof note.id === "string" && !ids.has(note.id));
   const revisions = { ...current.revisions };
-  for (const n of fresh) {
-    const revs = incoming.revisions?.[n.id];
-    if (Array.isArray(revs) && revs.length && !revisions[n.id]) revisions[n.id] = revs;
+  for (const note of fresh) {
+    const revs = incoming.revisions?.[note.id];
+    if (Array.isArray(revs) && revs.length && !revisions[note.id]) revisions[note.id] = revs;
   }
   const folders = [...current.folders];
-  for (const f of incoming.folders ?? []) {
-    if (f && typeof f.name === "string" && !folders.some((x) => x.name === f.name && x.parent === (f.parent ?? null))) {
-      folders.push({ name: f.name, parent: f.parent ?? null, createdAt: f.createdAt ?? Date.now(), color: f.color ?? "", icon: f.icon ?? "" });
+  for (const folder of incoming.folders ?? []) {
+    if (folder && typeof folder.name === "string" &&
+        !folders.some((existing) => existing.name === folder.name && existing.parent === (folder.parent ?? null))) {
+      folders.push({
+        name: folder.name, parent: folder.parent ?? null,
+        createdAt: folder.createdAt ?? Date.now(), color: folder.color ?? "", icon: folder.icon ?? "",
+      });
     }
   }
   return { notes: [...current.notes, ...fresh], folders, revisions, added: fresh.length, skipped: incoming.notes.length - fresh.length };
+}
+
+function noteArtifactPaths(note: Note): string[] {
+  return [...note.images, ...note.files.map((file) => file.path), ...(note.filePath ? [note.filePath] : [])];
+}
+
+function isManagedArtifactPath(path: string, documentDirectory: string): boolean {
+  const root = documentDirectory.endsWith("/") ? documentDirectory : `${documentDirectory}/`;
+  if (!root || !path.startsWith(root)) return false;
+  let relative: string;
+  try { relative = decodeURIComponent(path.slice(root.length)); }
+  catch { return false; }
+  if (!relative || relative.includes("\\")) return false;
+  const parts = relative.split("/");
+  return parts.length >= 2 && (parts[0] === "images" || parts[0] === "files") &&
+    parts.slice(1).every((part) => !!part && part !== "." && part !== "..");
+}
+
+/** Old replace-only artifacts safe to delete after commit; shared/foreign paths are retained. */
+export function planArtifactCleanup(previous: Note[], next: Note[], documentDirectory: string): string[] {
+  const retained = new Set(next.flatMap(noteArtifactPaths));
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const path of previous.flatMap(noteArtifactPaths)) {
+    if (!retained.has(path) && !seen.has(path) && isManagedArtifactPath(path, documentDirectory)) {
+      seen.add(path);
+      out.push(path);
+    }
+  }
+  return out;
 }
 
 export function backupFileName(d: Date = new Date()): string {

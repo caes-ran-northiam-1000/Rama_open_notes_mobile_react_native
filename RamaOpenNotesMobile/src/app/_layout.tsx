@@ -1,7 +1,7 @@
 import "../../widget/QuickNoteWidget";
 import React, { useEffect } from "react";
 import { Stack, router } from "expo-router";
-import { View, useWindowDimensions, AppState } from "react-native";
+import { View, Text, Pressable, ActivityIndicator, useWindowDimensions, AppState, StyleSheet } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { StatusBar } from "expo-status-bar";
@@ -10,29 +10,43 @@ import { useStore } from "../lib/useStore";
 import { useTheme } from "../lib/hooks";
 import { SnackbarProvider } from "../components/Snackbar";
 import { LockScreen } from "../components/LockScreen";
-import { scheduleReminder, scheduleJournalPrompt, onNotificationTap, cancelReminder, setupReminderCategory, scheduleOnThisDay, scheduleStreakRisk, scheduleWeeklyReport, scheduleReview } from "../lib/notifications";
+import { scheduleReminder, scheduleJournalPrompt, onNotificationTap, consumeLastNotificationResponse, cancelReminder, setupReminderCategory, syncAmbientNotifications } from "../lib/notifications";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useAppFonts, applyFontPatch } from "../lib/fonts";
 import { JOURNAL_FOLDER, JOURNAL_CARD_BODY, journalEntryFor, promptOfDay } from "../lib/journal";
+import { requestAutoBackup, syncBackgroundBackupRegistration } from "../lib/backgroundTasks";
+import { DiagnosticsBoundary } from "../components/DiagnosticsBoundary";
+import { reviewCandidates } from "../lib/review";
+import { normalizeTextScale } from "../lib/textScale";
 
 export default function RootLayout() {
   const t = useTheme();
-  const liveStore = useStore();
+  const textScale = useStore((s) => s.prefs.textScale);
+  const passcodeHash = useStore((s) => s.prefs.passcodeHash);
+  const pinSalt = useStore((s) => s.prefs.pinSalt);
+  const persistenceError = useStore((s) => s.persistenceError);
+  const autoBackup = useStore((s) => s.prefs.autoBackup);
+  const backupDirUri = useStore((s) => s.prefs.backupDirUri);
   const { width, height } = useWindowDimensions();
-  const zoom = Math.min(1.5, Math.max(0.75, liveStore.prefs.textScale || 1));
+  const zoom = normalizeTextScale(textScale);
   const [unlocked, setUnlocked] = React.useState(false);
   const [ready, setReady] = React.useState(false);
+  const [loadError, setLoadError] = React.useState(false);
+  const [loadAttempt, setLoadAttempt] = React.useState(0);
   useAppFonts();
   useEffect(() => { applyFontPatch(); }, []);
   useEffect(() => {
-    store.load().then(async () => {
+    let active = true;
+    void store.load().then(async () => {
+      if (!active) return;
       setReady(true);
-      // re-arm any note reminders (OS keeps them, but cheap insurance after updates)
+      void syncBackgroundBackupRegistration();
+      void requestAutoBackup();
       for (const n of store.notes) {
         if (!n.deletedAt && n.remindAt && n.remindAt > Date.now()) await scheduleReminder(n);
       }
       if (store.prefs.journalPrompt) await scheduleJournalPrompt(true);
-      void setupReminderCategory(); void scheduleOnThisDay(); void scheduleStreakRisk(); void scheduleWeeklyReport(); void scheduleReview();
-      // auto-create today's journal entry once per day
+      void setupReminderCategory(); void syncAmbientNotifications(store.prefs);
       if (store.prefs.dailyNoteAuto && !journalEntryFor(store.notes)) {
         store.createNote({
           folder: JOURNAL_FOLDER,
@@ -40,18 +54,29 @@ export default function RootLayout() {
           body: `## ${promptOfDay()}\n\n${JOURNAL_CARD_BODY}`,
         });
       }
-    });
+    }).catch(() => { if (active) setLoadError(true); });
+    return () => { active = false; };
+  }, [loadAttempt]);
+  useEffect(() => {
+    if (ready) void syncBackgroundBackupRegistration();
+  }, [ready, autoBackup, backupDirUri]);
+  useEffect(() => {
     // flush pending debounced writes when the app backgrounds; auto re-lock on resume
     let bgAt = 0;
     const sub = AppState.addEventListener("change", (s) => {
-      if (s === "background" || s === "inactive") { bgAt = Date.now(); void store.flushPersist(); }
+      if (s === "background" || s === "inactive") { bgAt = Date.now(); void store.flushPersist().catch(() => {}); }
       if (s === "active") {
+        void requestAutoBackup();
         const mins = store.prefs.appLockTimeout ?? 0;
         if (mins > 0 && bgAt && Date.now() - bgAt > mins * 60_000) { setUnlocked(false); Clipboard.setStringAsync("").catch(() => {}); }
       }
     });
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
     // deep-link notification taps to the relevant note / journal entry
-    const unsubTap = onNotificationTap(async (data) => {
+    const handleTap = async (data: Record<string, any>) => {
+      await store.load();
       if (data?.actionIdentifier === "done" && data.noteId) {
         const n = store.note(data.noteId);
         if (n?.remindAt != null) { await cancelReminder(n.id); store.updateNote(n.id, { remindAt: null }); }
@@ -69,15 +94,18 @@ export default function RootLayout() {
       }
       if (data?.onThisDay) {
         const now = new Date();
-        const match = store.notes.find((n) => { const d = new Date(n.createdAt); return !n.deletedAt && d.getMonth() === now.getMonth() && d.getDate() === now.getDate() && d.getFullYear() < now.getFullYear(); });
+        const match = store.notes.find((n) => { const d = new Date(n.createdAt); return !n.deletedAt && !n.archivedAt && !n.locked && !n.incognito && d.getMonth() === now.getMonth() && d.getDate() === now.getDate() && d.getFullYear() < now.getFullYear(); });
         if (match) router.push(`/note/${match.id}`);
         return;
       }
       if (data?.streakRisk) { router.push("/"); return; }
       if (data?.weeklyReport) { router.push("/settings"); return; }
       if (data?.review) {
-        const old = store.notes.filter((n) => !n.deletedAt && !n.archivedAt && !n.incognito && Date.now() - n.updatedAt > 7 * 86400_000 && n.body.trim().length > 50);
-        if (old.length) { const pick = old[Math.floor(Math.random() * old.length)]; router.push(`/note/${pick.id}`); return; }
+        const candidates = reviewCandidates(store.notes, {
+          intervalDays: store.prefs.reviewIntervalDays,
+          minWords: store.prefs.reviewMinWords,
+        }, Date.now());
+        if (candidates.length) { const pick = candidates[Math.floor(Math.random() * candidates.length)]; router.push(`/note/${pick.id}`); return; }
         router.push("/"); return;
       }
       if (data?.noteId) { router.push(`/note/${data.noteId}`); return; }
@@ -91,30 +119,80 @@ export default function RootLayout() {
         });
         router.push(`/note/${n.id}`);
       }
-    });
-    return () => { sub.remove(); unsubTap(); };
+    };
+    const unsubTap = onNotificationTap((data) => { void handleTap(data).catch(() => {}); });
+    void store.load().then(() => {
+      const initial = consumeLastNotificationResponse();
+      if (initial) void handleTap(initial).catch(() => {});
+    }).catch(() => {});
+    return () => unsubTap();
   }, []);
-  const needsLock = ready && !!store.prefs.passcodeHash && !unlocked;
+  const needsLock = ready && !!passcodeHash && !unlocked;
   return (
+    <DiagnosticsBoundary componentCode="component.root">
+    <SafeAreaProvider>
     <GestureHandlerRootView style={{ flex: 1, alignItems: "center", justifyContent: "center", overflow: "hidden", backgroundColor: t.bg }}>
       <View style={{ width: width / zoom, height: height / zoom, transform: [{ scale: zoom }] }}>
       <SnackbarProvider>
       <StatusBar style={t.dark ? "light" : "dark"} />
-      {needsLock && <LockScreen expectedHash={store.prefs.passcodeHash} salt={store.prefs.pinSalt} onUnlock={() => setUnlocked(true)} />}
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: t.bg },
-        }}
-      >
-      <Stack.Screen name="index" />
-      <Stack.Screen name="note/[id]" options={{ presentation: "modal" }} />
-      <Stack.Screen name="new" />
-      <Stack.Screen name="trash" />
-      <Stack.Screen name="settings" />
-      </Stack>
+      {ready && !needsLock && persistenceError ? (
+        <View
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          style={{ position: "absolute", left: 16, right: 16, bottom: 16, zIndex: 100, padding: 14, borderRadius: 12, backgroundColor: t.card, borderColor: t.border, borderWidth: StyleSheet.hairlineWidth, gap: 8 }}
+        >
+          <Text style={{ color: t.text, fontWeight: "600" }}>Recent changes could not be saved to device storage.</Text>
+          <Text style={{ color: t.sub }}>Keep the app open and retry. Your latest changes are still in memory.</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Retry saving changes"
+            onPress={() => { void store.flushPersist().catch(() => {}); }}
+          >
+            <Text style={{ color: t.accent, fontWeight: "700" }}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {!ready ? (
+        <View
+          accessibilityRole={loadError ? "alert" : "progressbar"}
+          accessibilityLabel={loadError ? "Notes could not be loaded" : "Loading notes"}
+          accessibilityState={{ busy: !loadError }}
+          style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}
+        >
+          {loadError ? <>
+            <Text style={{ color: t.text }}>Could not open your notes.</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Try again"
+              accessibilityHint="Retries loading your notes"
+              onPress={() => { setLoadError(false); setLoadAttempt((v) => v + 1); }}
+            >
+              <Text style={{ color: t.accent }}>Try again</Text>
+            </Pressable>
+          </> : <ActivityIndicator accessibilityLabel="Loading notes" color={t.accent} />}
+        </View>
+      ) : needsLock ? (
+        <LockScreen expectedHash={passcodeHash} salt={pinSalt} lockScope="global"
+          onUnlock={() => setUnlocked(true)}
+          onRehash={(h, salt) => { void store.changePasscode(h, salt); }} />
+      ) : (
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: t.bg },
+          }}
+        >
+        <Stack.Screen name="index" />
+        <Stack.Screen name="note/[id]" options={{ presentation: "modal" }} />
+        <Stack.Screen name="new" />
+        <Stack.Screen name="trash" />
+        <Stack.Screen name="settings" />
+        </Stack>
+      )}
       </SnackbarProvider>
       </View>
     </GestureHandlerRootView>
+    </SafeAreaProvider>
+    </DiagnosticsBoundary>
   );
 }

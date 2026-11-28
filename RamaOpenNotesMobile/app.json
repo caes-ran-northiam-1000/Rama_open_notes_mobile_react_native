@@ -2,11 +2,13 @@
   "expo": {
     "name": "Rama Open Notes",
     "slug": "rama-open-notes",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "bundleIdentifier": "com.ramaopennotes.app",
+      "buildNumber": "2026112801",
       "supportsTablet": true,
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Rama Open Notes uses the microphone to record voice memos and journal entries.",
@@ -21,7 +23,8 @@
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ],
-      "package": "com.ramaopennotesandroid.app"
+      "package": "com.ramaopennotesandroid.app",
+      "versionCode": 2026112801
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -35,10 +38,22 @@
       [
         "expo-share-intent",
         {
+          "iosAppGroupIdentifier": "group.com.ramaopennotes.app",
+          "iosShareExtensionBundleIdentifier": "com.ramaopennotes.app.share-extension",
+          "iosActivationRules": {
+            "NSExtensionActivationSupportsText": true,
+            "NSExtensionActivationSupportsWebURLWithMaxCount": 1,
+            "NSExtensionActivationSupportsWebPageWithMaxCount": 1,
+            "NSExtensionActivationSupportsImageWithMaxCount": 1,
+            "NSExtensionActivationSupportsFileWithMaxCount": 1
+          },
           "androidIntentFilters": [
             "text/*",
             "image/*",
-            "application/pdf",
+            "*/*"
+          ],
+          "androidMultiIntentFilters": [
+            "image/*",
             "*/*"
           ]
         }
@@ -49,8 +64,8 @@
           "widgets": [
             {
               "name": "QuickNoteWidget",
-              "label": "Rama Quick Note",
-              "description": "Tap to capture a quick note",
+              "label": "Rama Quick Actions",
+              "description": "Open notes, journal, sketch, or settings",
               "minWidth": "110dp",
               "minHeight": "110dp",
               "resizeMode": "none",
@@ -60,11 +75,21 @@
           ]
         }
       ],
-      "./plugins/withAppShortcuts.js"
+      "./plugins/withAppShortcuts.js",
+      "expo-sharing",
+      "expo-asset",
+      "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow Rama Open Notes to unlock notes with Face ID."
+        }
+      ],
+      "expo-background-task"
     ],
     "scheme": "rama-notes",
     "runtimeVersion": {
-      "policy": "appVersion"
+      "policy": "fingerprint"
     },
     "updates": {
       "url": "https://u.expo.dev/3579f656-7d20-4911-8cb9-ed0c97bc1829"
@@ -76,23 +101,6 @@
         }
       },
       "eas": {
-        "build": {
-          "experimental": {
-            "ios": {
-              "appExtensions": [
-                {
-                  "targetName": "ShareExtension",
-                  "bundleIdentifier": "undefined.share-extension",
-                  "entitlements": {
-                    "com.apple.security.application-groups": [
-                      "group.undefined"
-                    ]
-                  }
-                }
-              ]
-            }
-          }
-        },
         "projectId": "3579f656-7d20-4911-8cb9-ed0c97bc1829"
       }
     }

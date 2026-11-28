@@ -8,7 +8,7 @@ const SHORTCUTS = [
   ["settings", "shortcut_settings", "Settings", "rama-notes://settings"],
 ];
 
-function shortcutsXml() {
+function shortcutsXml(pkg) {
   return `<?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
 ${SHORTCUTS.map(([id, strKey, , uri]) => `  <shortcut
@@ -19,8 +19,8 @@ ${SHORTCUTS.map(([id, strKey, , uri]) => `  <shortcut
     android:shortcutLongLabel="@string/${strKey}">
     <intent
       android:action="android.intent.action.VIEW"
-      android:targetPackage="com.anonymous.ramaopennotes"
-      android:targetClass="com.anonymous.ramaopennotes.MainActivity"
+      android:targetPackage="${pkg}"
+      android:targetClass="${pkg}.MainActivity"
       android:data="${uri}" />
   </shortcut>`).join("\n")}
 </shortcuts>
@@ -28,6 +28,7 @@ ${SHORTCUTS.map(([id, strKey, , uri]) => `  <shortcut
 }
 
 const withAppShortcuts = (config) => {
+  const pkg = config.android?.package || "com.anonymous.ramaopennotes";
   config = withAndroidManifest(config, (cfg) => {
     const app = cfg.modResults.manifest.application?.[0];
     const activity = app?.activity?.[0];
@@ -52,7 +53,7 @@ const withAppShortcuts = (config) => {
     const fs = require("fs"); const path = require("path");
     const dir = path.join(cfg.modRequest.platformProjectRoot, "app/src/main/res/xml");
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "shortcuts.xml"), shortcutsXml());
+    fs.writeFileSync(path.join(dir, "shortcuts.xml"), shortcutsXml(pkg));
     return cfg;
   }]);
   return config;

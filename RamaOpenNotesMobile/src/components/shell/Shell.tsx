@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from "react";
 import { PanResponder, View, Text, Pressable, Animated, StyleSheet, useWindowDimensions, ScrollView, BackHandler } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useTheme } from "../../lib/hooks";
-import { PressableScale } from "../Animated";
+import { useTheme, useHeaderInset } from "../../lib/hooks";
+import { PressableScale, useReduceMotion } from "../Animated";
 import { EdgeFadeOverlay } from "../EdgeFade";
 
-const TITLEBAR_H = 96; // status-bar inset (50) + buttons (~36) + bottom padding (10)
+const TITLEBAR_EXTRA = 46; // buttons (~36) + bottom padding (10) below the status-bar inset
 
 /** Rama-shell chrome for mobile: floating title-bar icons, full-screen drawer page, content. */
 export function Shell({
@@ -19,16 +19,30 @@ export function Shell({
   closeSignal?: number;
 }) {
   const t = useTheme();
+  const topInset = useHeaderInset();
+  const titlebarH = topInset + TITLEBAR_EXTRA;
   const { width } = useWindowDimensions();
   const [open, setOpen] = React.useState(false);
   const [slide] = useState(() => new Animated.Value(0));
   const drawerPage = !!drawer;
   const [drag] = useState(() => new Animated.ValueXY({ x: 0, y: 0 }));
+  const reduceMotion = useReduceMotion();
 
   const toggle = (v: boolean) => {
     setOpen(v);
+    slide.stopAnimation();
+    if (reduceMotion) {
+      slide.setValue(v ? 1 : 0);
+      return;
+    }
     Animated.timing(slide, { toValue: v ? 1 : 0, duration: 143, useNativeDriver: true }).start();
   };
+
+  useEffect(() => {
+    if (!reduceMotion) return;
+    slide.stopAnimation();
+    slide.setValue(open ? 1 : 0);
+  }, [open, reduceMotion, slide]);
 
   // parent can request drawer close (e.g. after picking a folder)
   useEffect(() => {
@@ -45,7 +59,7 @@ export function Shell({
     const sub = BackHandler.addEventListener("hardwareBackPress", () => { toggle(false); return true; });
     return () => sub.remove();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, reduceMotion]);
 
   // edge-swipe opens the drawer page; swipe left on the page closes it
   const pan = React.useMemo(
@@ -64,13 +78,13 @@ export function Shell({
         },
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [open, drag, width]
+    [open, drag, width, reduceMotion]
   );
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
       {/* content — inset below the floating title bar */}
-      <View style={{ flex: 1, paddingTop: TITLEBAR_H }}>
+      <View style={{ flex: 1, paddingTop: titlebarH }}>
         {!(open && drawerPage) && (
           <>
             <View style={{ flex: 1 }}>{children}</View>
@@ -83,11 +97,18 @@ export function Shell({
 
       {/* floating title bar — transparent, icons overlay the page; hidden while drawer page is open */}
       {!open && (
-      <View style={styles.titlebar} pointerEvents="box-none">
-        <Pressable onPress={() => toggle(true)} hitSlop={8} style={styles.tbBtn}>
+      <View style={[styles.titlebar, { paddingTop: topInset }]} pointerEvents="box-none">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open menu"
+          accessibilityState={{ expanded: open }}
+          onPress={() => toggle(true)}
+          hitSlop={8}
+          style={styles.tbBtn}
+        >
           <Ionicons name="menu" size={20} color={t.text} />
         </Pressable>
-        <Text style={[styles.tbTitle, { color: t.text }]} numberOfLines={1}>{title}</Text>
+        <Text accessibilityRole="header" style={[styles.tbTitle, { color: t.text }]} numberOfLines={1}>{title}</Text>
         {right}
       </View>
       )}
@@ -96,6 +117,7 @@ export function Shell({
       {open && drawerPage && (
         <Animated.View
           {...pan.panHandlers}
+          accessibilityViewIsModal
           style={[
             styles.drawerPage,
             {
@@ -108,8 +130,18 @@ export function Shell({
             },
           ]}
         >
-          <View style={{ paddingTop: 54, paddingHorizontal: 16, paddingBottom: 8 }}>
-            <Text style={{ fontSize: 16, fontWeight: "700", color: t.text }}>Menu</Text>
+          <View style={{ paddingTop: topInset + 6, paddingHorizontal: 16, paddingBottom: 8, flexDirection: "row", alignItems: "center" }}>
+            <Text accessibilityRole="header" style={{ fontSize: 16, fontWeight: "700", color: t.text, flex: 1 }}>Menu</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close menu"
+              accessibilityHint="Closes the navigation menu"
+              onPress={() => toggle(false)}
+              hitSlop={8}
+              style={styles.tbBtn}
+            >
+              <Ionicons name="close" size={20} color={t.text} />
+            </Pressable>
           </View>
           <View style={{ flex: 1 }}>
             <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
@@ -128,7 +160,7 @@ export function DrawerSection({ title, children }: { title: string; children: Re
   const t = useTheme();
   return (
     <View style={{ marginBottom: 12 }}>
-      <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, paddingHorizontal: 16, marginBottom: 4 }}>
+      <Text accessibilityRole={title ? "header" : undefined} style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, paddingHorizontal: 16, marginBottom: 4 }}>
         {title}
       </Text>
       {children}
@@ -136,19 +168,41 @@ export function DrawerSection({ title, children }: { title: string; children: Re
   );
 }
 
-export function DrawerItem({ icon, label, active, onPress, danger, onLongPress, iconColor }: {
-  icon: string; label: string; active?: boolean; onPress: () => void; danger?: boolean; onLongPress?: () => void; iconColor?: string;
+export function DrawerItem({ icon, label, active, onPress, danger, onLongPress, longPressLabel, iconColor }: {
+  icon: string; label: string; active?: boolean; onPress: () => void; danger?: boolean; onLongPress?: () => void; longPressLabel?: string; iconColor?: string;
 }) {
   const t = useTheme();
   return (
-    <PressableScale onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={styles.drawerItem}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flex: 1 }}>
-        <Ionicons name={icon as any} size={18} color={danger ? t.danger : iconColor ?? t.sub} />
-        <Text style={{ color: danger ? t.danger : t.text, fontSize: 15, flex: 1 }} numberOfLines={1}>
-          {label}
-        </Text>
-      </View>
-    </PressableScale>
+    <View style={styles.drawerItem}>
+      <PressableScale
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ selected: !!active }}
+        onPress={onPress}
+        onLongPress={onLongPress}
+        delayLongPress={350}
+        style={styles.drawerItemMain}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flex: 1 }}>
+          <Ionicons name={icon as any} size={18} color={danger ? t.danger : iconColor ?? t.sub} />
+          <Text style={{ color: danger ? t.danger : t.text, fontSize: 15, flex: 1 }} numberOfLines={1}>
+            {label}
+          </Text>
+        </View>
+      </PressableScale>
+      {onLongPress && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={longPressLabel ?? `Options for ${label}`}
+          accessibilityHint="Shows additional actions"
+          onPress={onLongPress}
+          hitSlop={8}
+          style={styles.drawerMore}
+        >
+          <Ionicons name="ellipsis-horizontal" size={18} color={t.sub} />
+        </Pressable>
+      )}
+    </View>
   );
 }
 
@@ -157,10 +211,12 @@ const styles = StyleSheet.create({
   titlebar: {
     position: "absolute", top: 0, left: 0, right: 0,
     flexDirection: "row", alignItems: "center", paddingHorizontal: 8,
-    paddingTop: 50, paddingBottom: 10, zIndex: 10,
+    paddingTop: 0, paddingBottom: 10, zIndex: 10,
   },
   tbBtn: { padding: 8 },
   tbTitle: { flex: 1, fontSize: 16, fontWeight: "600", marginLeft: 6 },
   drawerPage: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 20 },
-  drawerItem: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10, paddingHorizontal: 16, borderRadius: 8, marginHorizontal: 8 },
+  drawerItem: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, paddingHorizontal: 8, borderRadius: 8, marginHorizontal: 8 },
+  drawerItemMain: { flex: 1, flexDirection: "row", alignItems: "center", paddingVertical: 6, paddingHorizontal: 8, borderRadius: 8 },
+  drawerMore: { padding: 8, borderRadius: 8 },
 });

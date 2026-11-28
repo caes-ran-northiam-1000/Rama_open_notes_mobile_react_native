@@ -1,3 +1,5 @@
+import { isSafeLinkUrl } from "./safeUrl.ts";
+
 /** Naive HTML → markdown-lite for clipboard paste. Handles common tags; strips the rest. */
 export function htmlToMarkdown(html: string): string {
   let s = html;
@@ -33,7 +35,7 @@ function inlineMd(s: string): string {
     .replace(/<i[^>]*>([\s\S]*?)<\/i>/gi, "*$1*")
     .replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, "`$1`")
     .replace(/<del[^>]*>([\s\S]*?)<\/del>/gi, "~~$1~~")
-    .replace(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, "[$2]($1)");
+    .replace(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, (_, href: string, label: string) => isSafeLinkUrl(href) ? `[${label}](${href})` : label);
 }
 
 function decodeEntities(s: string): string {

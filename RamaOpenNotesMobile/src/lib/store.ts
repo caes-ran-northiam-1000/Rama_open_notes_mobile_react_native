@@ -1,24 +1,42 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { saveImageToDisk, deleteNoteArtifacts } from "./fileNotes";
+import { Platform } from "react-native";
+import { saveImageToDisk, deleteFileIfLocal, deleteNoteArtifacts, noteArtifactPaths } from "./fileNotes";
 import { scheduleReminder, cancelReminder } from "./notifications";
 import { Note, Folder, NoteRevision, Preferences, SortOption } from "./types";
 import { uid } from "./id";
 import CryptoJS from "crypto-js";
-import { encryptField, decryptField, newPinSalt } from "./cryptoNotes";
+import { encryptField, decryptField, newPinSalt } from "./cryptoNotes.ts";
+import { BackupError, parseBackupPayload, sanitizePrefs, type BackupPayload } from "./backup.ts";
+import { BACKUP_CIPHER, decryptBackupValue, deriveBackupKey, encryptBackupValue } from "./backupCrypto.ts";
+import { getDeviceBackupKey, legacyBackupKeys, rememberLegacyBackupKey } from "./backupKeys.ts";
+import { recordDiagnostic } from "./diagnostics.ts";
+import { PersistenceQueue, settleAll } from "./persistenceQueue.ts";
+import { searchNotes } from "./search.ts";
+import { normalizeReviewSettings } from "./review.ts";
+import { normalizeTextScale } from "./textScale.ts";
+import { canonicalizeTag, normalizeTags } from "./tags.ts";
+import {
+  createSQLitePersistence,
+  NOTE_STORE_KEYS,
+  type NoteStoreSnapshot,
+  type SQLitePersistence,
+} from "./sqlitePersistence.ts";
 
 const NOTES_KEY = "@rama/notes/v1";
 const NOTES_BACKUP_KEY = "@rama/notes/backup";
 const FOLDERS_KEY = "@rama/folders/v1";
 const PREFS_KEY = "@rama/prefs/v1";
 const REVISIONS_KEY = "@rama/revisions/v1";
-const BACKUP_FORMAT_VERSION = 2;
+const BACKUP_FORMAT_VERSION = 3;
 
 const defaultPrefs: Preferences = {
   themeId: "daylight", filterId: "none", sortBy: "updated",
-  sortAsc: false, pinnedFirst: true, viewMode: "grid", textScale: 1.0, passcodeHash: "", defaultFolder: "", haptics: true, lastExportAt: 0, customTemplates: [], customThemes: [], translucency: 0, wordGoal: 0, fontFamily: "",
+  sortAsc: false, pinnedFirst: true, viewMode: "grid", textScale: 1.0, passcodeHash: "", defaultFolder: "", haptics: true, lastExportAt: 0, customTemplates: [], customThemes: [], savedSearches: [], translucency: 0, highContrast: false, wordGoal: 0, fontFamily: "",
   autoCorrect: true, shareToJournal: false, journalPrompt: false,
   pinSalt: "", appLockTimeout: 0, dailyNoteAuto: false, streakFreeze: false, autoBackup: false, backupDirUri: "", lastBackupAt: 0,
   lastManualBackupAt: 0, lastManualRestoreAt: 0,
+  notifyOnThisDay: true, notifyStreakRisk: true, notifyWeeklyReport: true, notifyReview: true,
+  reviewIntervalDays: 7, reviewMinWords: 50,
 };
 
 function parseJSON<T>(raw: string | null, fallback: T): T {
@@ -35,37 +53,115 @@ export class NoteStore {
   /** bumped on every emit — use as a useMemo dep instead of store.notes identity */
   rev = 0;
   private listeners = new Set<() => void>();
-  private dirty = new Set<string>();
+  loaded = false;
+  persistenceError: string | null = null;
+  private loadPromise: Promise<void> | null = null;
+  private dirty = new Map<string, number>();
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private persistenceQueue = new PersistenceQueue();
+  private sqlite: SQLitePersistence | null = null;
 
   subscribe(fn: () => void) { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; }
-  private emit() { this.rev++; this.listeners.forEach((f) => f()); }
+  private viewCache: { active: Note[]; archived: Note[]; trashed: Note[] } | null = null;
+  private familyCache = new Map<string, Set<string>>();
+  private emit() {
+    this.rev++;
+    this.viewCache = null;
+    this.familyCache.clear();
+    this.listeners.forEach((f) => f());
+  }
 
-  async load() {
-    try {
-      const [nRaw, fRaw, pRaw, rRaw] = await Promise.all([
-        AsyncStorage.getItem(NOTES_KEY),
-        AsyncStorage.getItem(FOLDERS_KEY),
-        AsyncStorage.getItem(PREFS_KEY),
-        AsyncStorage.getItem(REVISIONS_KEY),
-      ]);
+  load(): Promise<void> {
+    if (this.loadPromise) return this.loadPromise;
+    this.loadPromise = this.loadInternal().then(() => {
+      this.loaded = true;
+      this.emit();
+    }).catch((error) => {
+      recordDiagnostic({ severity: "error", operation: "store.load", category: "storage", message: "storage.read_failed" });
+      this.loadPromise = null;
+      throw error;
+    });
+    return this.loadPromise;
+  }
+
+  private markDirty(key: string) {
+    this.dirty.set(key, (this.dirty.get(key) ?? 0) + 1);
+  }
+
+  private getSQLite(): SQLitePersistence {
+    if (!this.sqlite) this.sqlite = createSQLitePersistence({ legacyStorage: AsyncStorage });
+    return this.sqlite;
+  }
+
+  private async readSnapshot(): Promise<Partial<NoteStoreSnapshot>> {
+    if (Platform.OS !== "web") return this.getSQLite().readSnapshot();
+    const entries = await AsyncStorage.multiGet([...NOTE_STORE_KEYS]);
+    return Object.fromEntries(entries.filter((entry): entry is [string, string] => entry[1] !== null)) as Partial<NoteStoreSnapshot>;
+  }
+
+  private serializeSnapshot(): NoteStoreSnapshot {
+    const notes = JSON.stringify(this.notes.map((n) => n.locked && n.pinHash
+      ? { ...n, title: encryptField(n.title, n.pinHash), body: encryptField(n.body, n.pinHash) }
+      : n));
+    const byId = new Map(this.notes.map((n) => [n.id, n]));
+    const revisions: Record<string, NoteRevision[]> = {};
+    for (const [nid, revs] of Object.entries(this.revisionsMap)) {
+      const n = byId.get(nid);
+      revisions[nid] = n?.locked && n.pinHash
+        ? revs.map((r) => ({ ...r, title: encryptField(r.title, n.pinHash), body: encryptField(r.body, n.pinHash) }))
+        : revs;
+    }
+    return {
+      [NOTES_KEY]: notes,
+      [NOTES_BACKUP_KEY]: notes,
+      [FOLDERS_KEY]: JSON.stringify(this.folders),
+      [PREFS_KEY]: JSON.stringify(this.prefs),
+      [REVISIONS_KEY]: JSON.stringify(revisions),
+    };
+  }
+
+  private async loadInternal() {
+      const snapshot = await this.readSnapshot();
+      const nRaw = snapshot[NOTES_KEY] ?? null;
+      const fRaw = snapshot[FOLDERS_KEY] ?? null;
+      const pRaw = snapshot[PREFS_KEY] ?? null;
+      const rRaw = snapshot[REVISIONS_KEY] ?? null;
       // notes: fall back to last-good backup if the primary blob is corrupt
       let notesParsed: Note[] | null = null;
       try { notesParsed = nRaw ? JSON.parse(nRaw) : null; } catch { notesParsed = null; }
       if (!Array.isArray(notesParsed)) {
-        const backup = parseJSON<Note[] | null>(await AsyncStorage.getItem(NOTES_BACKUP_KEY), null);
+        const backup = parseJSON<Note[] | null>(snapshot[NOTES_BACKUP_KEY] ?? null, null);
         if (Array.isArray(backup)) notesParsed = backup;
       }
-      if (Array.isArray(notesParsed)) this.notes = notesParsed;
+      let notesMigrated = false;
+      if (Array.isArray(notesParsed)) this.notes = notesParsed.map((note) => {
+        const tags = normalizeTags(note.tags ?? []);
+        if (tags.join("\u0000") !== (note.tags ?? []).join("\u0000")) notesMigrated = true;
+        return { ...note, tags };
+      });
       const folders = parseJSON<Folder[] | null>(fRaw, null);
-      if (Array.isArray(folders)) this.folders = folders.map((f) => ({ ...f, icon: f.icon ?? "" }));
+      let foldersMigrated = false;
+      if (Array.isArray(folders)) this.folders = folders.map((f) => {
+        if (f.icon === undefined) foldersMigrated = true;
+        return { ...f, icon: f.icon ?? "" };
+      });
       const prefs = parseJSON<Preferences | null>(pRaw, null);
-      if (prefs && typeof prefs === "object") this.prefs = { ...defaultPrefs, ...prefs };
+      let prefsMigrated = false;
+      if (prefs && typeof prefs === "object") {
+        this.prefs = { ...defaultPrefs, ...prefs };
+        const review = normalizeReviewSettings({ intervalDays: this.prefs.reviewIntervalDays, minWords: this.prefs.reviewMinWords });
+        const textScale = normalizeTextScale(this.prefs.textScale);
+        if (review.intervalDays !== this.prefs.reviewIntervalDays || review.minWords !== this.prefs.reviewMinWords
+          || textScale !== this.prefs.textScale) prefsMigrated = true;
+        this.prefs = { ...this.prefs, reviewIntervalDays: review.intervalDays, reviewMinWords: review.minWords, textScale };
+      }
       // ensure a PIN salt exists once a passcode is set
       if (this.prefs.passcodeHash && !this.prefs.pinSalt) {
         this.prefs.pinSalt = newPinSalt();
-        this.dirty.add(PREFS_KEY); this.schedulePersist();
+        this.markDirty(PREFS_KEY); this.schedulePersist();
       }
+      const revs = parseJSON<Record<string, NoteRevision[]> | null>(rRaw, null);
+      if (revs && typeof revs === "object") this.revisionsMap = revs;
       // decrypt locked-note bodies/titles + their revisions (AES at rest)
       for (const n of this.notes) {
         if (n.locked && n.pinHash) {
@@ -79,15 +175,24 @@ export class NoteStore {
           this.revisionsMap[nid] = revs.map((r) => ({ ...r, title: decryptField(r.title, n.pinHash), body: decryptField(r.body, n.pinHash) }));
         }
       }
-      const revs = parseJSON<Record<string, NoteRevision[]> | null>(rRaw, null);
-      if (revs && typeof revs === "object") this.revisionsMap = revs;
-      if ([40, 24, 19, 25].includes(this.prefs.translucency)) this.prefs.translucency = 0; // normalize to opaque default
+      if ([40, 24, 19, 25].includes(this.prefs.translucency)) {
+        this.prefs.translucency = 0;
+        prefsMigrated = true;
+      }
       // auto-purge trash older than 30 days
       const cutoff = Date.now() - 30 * 86400_000;
       const expired = this.notes.filter((n) => n.deletedAt !== null && n.deletedAt < cutoff);
       expired.forEach((n) => cancelReminder(n.id));
-      expired.forEach((n) => deleteNoteArtifacts(n));
-      if (expired.length) this.notes = this.notes.filter((n) => !(n.deletedAt !== null && n.deletedAt < cutoff));
+      if (expired.length) {
+        this.notes = this.notes.filter((n) => !(n.deletedAt !== null && n.deletedAt < cutoff));
+        const retained = new Set(this.notes.flatMap(noteArtifactPaths));
+        for (const n of expired) {
+          await deleteNoteArtifacts(n, retained);
+          delete this.revisionsMap[n.id];
+        }
+        this.markDirty(NOTES_KEY);
+        this.markDirty(REVISIONS_KEY);
+      }
       // migrate v1 notes: embedded revisions → revisionsMap; strip the field
       let migratedRevs = false;
       for (const n of this.notes as any[]) {
@@ -116,52 +221,62 @@ export class NoteStore {
         n.images = nextImgs;
         if (++sinceYield >= 10) { sinceYield = 0; await new Promise((r) => setTimeout(r, 0)); }
       }
-      if (migrated) await this.flushPersist().catch(() => {});
-    } catch { /* first run */ }
-    this.emit();
+      if (migrated) this.markDirty(NOTES_KEY);
+      if (migratedRevs) this.markDirty(REVISIONS_KEY);
+      if (foldersMigrated) this.markDirty(FOLDERS_KEY);
+      if (prefsMigrated) this.markDirty(PREFS_KEY);
+      if (notesMigrated) this.markDirty(NOTES_KEY);
+      if (migrated || migratedRevs || foldersMigrated || prefsMigrated || notesMigrated || expired.length) await this.flushPersist();
   }
 
   /** Debounced persist — coalesces rapid edits into one write per key. */
   private persist() {
-    this.dirty.add(NOTES_KEY); this.dirty.add(FOLDERS_KEY); this.dirty.add(PREFS_KEY);
+    this.markDirty(NOTES_KEY); this.markDirty(FOLDERS_KEY); this.markDirty(PREFS_KEY);
     this.schedulePersist();
   }
   private schedulePersist() {
     if (this.persistTimer) clearTimeout(this.persistTimer);
-    this.persistTimer = setTimeout(() => { void this.flushPersist(); }, 250);
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      void this.flushPersist().catch(() => { this.schedulePersist(); });
+    }, 250);
   }
   /** Immediate durable write of dirty keys (also used before app backgrounding). */
-  async flushPersist() {
+  flushPersist(): Promise<void> {
     if (this.persistTimer) { clearTimeout(this.persistTimer); this.persistTimer = null; }
-    const jobs: Promise<unknown>[] = [];
-    if (this.dirty.has(NOTES_KEY)) {
-      // serialize with locked-note bodies/titles AES-encrypted at rest
-      const serial = this.notes.map((n) => n.locked && n.pinHash
-        ? { ...n, title: encryptField(n.title, n.pinHash), body: encryptField(n.body, n.pinHash) }
-        : n);
-      const json = JSON.stringify(serial);
-      jobs.push(AsyncStorage.setItem(NOTES_KEY, json));
-      jobs.push(AsyncStorage.setItem(NOTES_BACKUP_KEY, json)); // last-good copy
-    }
-    if (this.dirty.has(FOLDERS_KEY)) jobs.push(AsyncStorage.setItem(FOLDERS_KEY, JSON.stringify(this.folders)));
-    if (this.dirty.has(PREFS_KEY)) jobs.push(AsyncStorage.setItem(PREFS_KEY, JSON.stringify(this.prefs)));
-    if (this.dirty.has(REVISIONS_KEY)) {
-      const byId = new Map(this.notes.map((n) => [n.id, n]));
-      const serialRevs: Record<string, NoteRevision[]> = {};
-      for (const [nid, revs] of Object.entries(this.revisionsMap)) {
-        const n = byId.get(nid);
-        serialRevs[nid] = n?.locked && n.pinHash
-          ? revs.map((r) => ({ ...r, title: encryptField(r.title, n.pinHash), body: encryptField(r.body, n.pinHash) }))
-          : revs;
+    const run = this.persistenceQueue.enqueue(async () => {
+      const versions = new Map(this.dirty);
+      if (!versions.size) return;
+      const snapshot = this.serializeSnapshot();
+      if (Platform.OS !== "web") {
+        await this.getSQLite().writeSnapshot(snapshot);
+      } else {
+        const jobs: Promise<unknown>[] = [];
+        for (const key of NOTE_STORE_KEYS) {
+          if (versions.has(key) || (key === NOTES_BACKUP_KEY && versions.has(NOTES_KEY))) {
+            jobs.push(AsyncStorage.setItem(key, snapshot[key]));
+          }
+        }
+        await settleAll(jobs);
       }
-      jobs.push(AsyncStorage.setItem(REVISIONS_KEY, JSON.stringify(serialRevs)));
-    }
-    this.dirty.clear();
-    await Promise.all(jobs);
+      for (const [key, version] of versions) {
+        if (this.dirty.get(key) === version) this.dirty.delete(key);
+      }
+      if (this.persistenceError) {
+        this.persistenceError = null;
+        this.emit();
+      }
+    }).catch((error) => {
+      recordDiagnostic({ severity: "error", operation: "store.save", category: "storage", message: "storage.write_failed" });
+      this.persistenceError = error instanceof Error ? error.message.slice(0, 300) : "Device storage write failed";
+      this.emit();
+      throw error;
+    });
+    return run;
   }
   /** Mark revisions dirty then persist (called by revision writers). */
   private persistRevisions() {
-    this.dirty.add(REVISIONS_KEY);
+    this.markDirty(REVISIONS_KEY);
     this.schedulePersist();
   }
 
@@ -170,44 +285,63 @@ export class NoteStore {
     this.persist(); this.emit();
   }
 
+  async changePasscode(passcodeHash: string, pinSalt: string) {
+    const previousHash = this.prefs.passcodeHash;
+    const previousSalt = this.prefs.pinSalt;
+    if (previousHash && previousHash !== passcodeHash) await rememberLegacyBackupKey(previousHash);
+    this.notes = this.notes.map((n) => n.locked && n.pinHash && !n.pinSalt
+      ? { ...n, pinSalt: previousSalt }
+      : n);
+    this.prefs = { ...this.prefs, passcodeHash, pinSalt };
+    this.persist(); this.emit();
+  }
+
   async resetAll() {
-    for (const n of this.notes) { cancelReminder(n.id); deleteNoteArtifacts(n); }
+    await this.persistenceQueue.whenIdle();
+    if (this.persistTimer) { clearTimeout(this.persistTimer); this.persistTimer = null; }
+    for (const n of this.notes) { cancelReminder(n.id); void deleteNoteArtifacts(n); }
     this.notes = []; this.folders = []; this.prefs = defaultPrefs; this.revisionsMap = {};
     this.dirty.clear();
-    await Promise.all([
-      AsyncStorage.removeItem(NOTES_KEY),
-      AsyncStorage.removeItem(NOTES_BACKUP_KEY),
-      AsyncStorage.removeItem(FOLDERS_KEY),
-      AsyncStorage.removeItem(PREFS_KEY),
-      AsyncStorage.removeItem(REVISIONS_KEY),
-    ]);
+    if (Platform.OS !== "web") await this.getSQLite().clear();
+    await settleAll(NOTE_STORE_KEYS.map((key) => AsyncStorage.removeItem(key)));
     this.emit();
   }
 
   // MARK: notes
-  activeNotes() { return this.notes.filter((n) => n.deletedAt === null && !n.archivedAt); }
-  archivedNotes() { return this.notes.filter((n) => n.deletedAt === null && !!n.archivedAt); }
-  trashedNotes() { return this.notes.filter((n) => n.deletedAt !== null); }
+  private views() {
+    if (!this.viewCache) {
+      this.viewCache = {
+        active: this.notes.filter((n) => n.deletedAt === null && !n.archivedAt),
+        archived: this.notes.filter((n) => n.deletedAt === null && !!n.archivedAt),
+        trashed: this.notes.filter((n) => n.deletedAt !== null),
+      };
+    }
+    return this.viewCache;
+  }
+  activeNotes() { return this.views().active; }
+  archivedNotes() { return this.views().archived; }
+  trashedNotes() { return this.views().trashed; }
   note(id: string) { return this.notes.find((n) => n.id === id); }
 
-  /** Write a JSON backup into a user-picked SAF directory (Android) or document dir. */
-  async backupNow(dirUri?: string): Promise<string | null> {
+  /** Write an encrypted JSON backup into a chosen SAF or local directory. */
+  async backupNow(dirUri?: string, manual = true): Promise<string | null> {
     const dir = dirUri ?? this.prefs.backupDirUri;
     if (!dir) return null;
-    const inner = JSON.stringify({
-      app: "rama-notes", version: 2, exportedAt: Date.now(),
-      notes: this.notes, folders: this.folders,
-      prefs: { ...this.prefs, passcodeHash: "" },
-    });
-    // encrypt with passcode hash when set; manifest = sha256 of inner payload
-    const enc = !!this.prefs.passcodeHash;
-    const payload = enc
-      ? JSON.stringify({ app: "rama-notes", version: 2, enc: true, data: CryptoJS.AES.encrypt(inner, this.prefs.passcodeHash).toString() })
-      : inner;
-    const checksum = CryptoJS.SHA256(payload).toString();
     try {
+      const inner = JSON.stringify({
+        app: "rama-notes", version: 2, exportedAt: new Date().toISOString(),
+        notes: this.notes, folders: this.folders, revisions: this.revisionsMap,
+        prefs: sanitizePrefs(this.prefs),
+      });
+      const key = await getDeviceBackupKey();
+      const payload = JSON.stringify({
+        app: "rama-notes", version: BACKUP_FORMAT_VERSION, enc: 3, kdf: "device-key",
+        cipher: BACKUP_CIPHER, ...encryptBackupValue(inner, key, "json-backup"),
+      });
+      const checksum = CryptoJS.SHA256(payload).toString();
       const FileSystem = await import("expo-file-system/legacy");
-      const name = `rama-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const name = `rama-backup-${stamp}.json`;
       const writePair = async (base: (n: string) => Promise<string> | string) => {
         const fileUri = await base(name);
         await FileSystem.writeAsStringAsync(fileUri, payload);
@@ -215,14 +349,24 @@ export class NoteStore {
         await FileSystem.writeAsStringAsync(manUri, checksum);
         return fileUri;
       };
-      if (dir.startsWith("content://")) {
-        const SAF = (FileSystem as any).StorageAccessFramework;
-        return writePair(async (n) => SAF.createFileAsync(dir, n, n.endsWith(".sha256") ? "text/plain" : "application/json"));
-      }
-      await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
-      return writePair(async (n) => `${dir}/${n}`);
-    } catch { return null; }
+      const uri = dir.startsWith("content://")
+        ? await writePair(async (n) => (FileSystem as any).StorageAccessFramework.createFileAsync(dir, n, n.endsWith(".sha256") ? "text/plain" : "application/json"))
+        : await (async () => {
+          await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+          return writePair(async (n) => `${dir.replace(/\/$/, "")}/${n}`);
+        })();
+      const now = Date.now();
+      this.prefs = { ...this.prefs, lastBackupAt: now, lastBackupError: undefined, ...(manual ? { lastManualBackupAt: now } : {}) };
+      this.persist(); this.emit();
+      return uri;
+    } catch {
+      recordDiagnostic({ severity: "error", operation: "backup.create", category: "backup", message: "backup.failed" });
+      this.prefs = { ...this.prefs, lastBackupError: "Backup failed. Check the selected folder and try again." };
+      this.persist(); this.emit();
+      return null;
+    }
   }
+
   revisionsFor(id: string): NoteRevision[] { return this.revisionsMap[id] ?? []; }
   archiveNote(id: string, on = true) {
     const i = this.notes.findIndex((n) => n.id === id); if (i < 0) return;
@@ -230,7 +374,7 @@ export class NoteStore {
     this.persist(); this.emit();
   }
   renameTag(oldTag: string, newTag: string) {
-    const nt = newTag.trim().toLowerCase().replace(/\s+/g, "-");
+    const nt = canonicalizeTag(newTag);
     if (!nt || nt === oldTag) return;
     let changed = false;
     this.notes = this.notes.map((n) => {
@@ -257,9 +401,9 @@ export class NoteStore {
   createNote(partial: Partial<Note> = {}): Note {
     const now = Date.now();
     const note: Note = {
-      id: uid(), title: "", body: "", folder: partial.folder ?? this.prefs.defaultFolder, tags: [],
-      color: "", images: [], files: [], remindAt: null, locked: false, pinHash: "", pinned: false, createdAt: now, updatedAt: now,
-      deletedAt: null, archivedAt: null, ...partial,
+      id: uid(), title: "", body: "", folder: partial.folder ?? this.prefs.defaultFolder,
+      color: "", images: [], files: [], remindAt: null, locked: false, pinHash: "", pinSalt: "", pinned: false, createdAt: now, updatedAt: now,
+      deletedAt: null, archivedAt: null, ...partial, tags: normalizeTags(partial.tags ?? []),
     };
     this.notes.unshift(note);
     this.persist(); this.emit();
@@ -291,12 +435,76 @@ export class NoteStore {
         this.persistRevisions();
       }
     }
-    this.notes[i] = { ...prev, ...patch, updatedAt: opts.touch === false ? prev.updatedAt : Date.now() };
+    const normalizedPatch = patch.tags === undefined ? patch : { ...patch, tags: normalizeTags(patch.tags) };
+    this.notes[i] = { ...prev, ...normalizedPatch, updatedAt: opts.touch === false ? prev.updatedAt : Date.now() };
     const n = this.notes[i];
-    if (patch.remindAt !== undefined) {
-      if (n.remindAt) scheduleReminder(n); else cancelReminder(id);
+    if (patch.remindAt !== undefined || (n.remindAt && (patch.locked !== undefined || patch.incognito !== undefined))) {
+      if (n.remindAt) void scheduleReminder(n).catch(() => {}); else void cancelReminder(id).catch(() => {});
     }
     this.persist(); this.emit();
+  }
+
+  bulkUpdateNotes(ids: readonly string[], patch: Partial<Note>, opts: { touch?: boolean } = {}): number {
+    const selected = new Set(ids);
+    if (!selected.size) return 0;
+    const now = Date.now();
+    const normalizedPatch = patch.tags === undefined ? patch : { ...patch, tags: normalizeTags(patch.tags) };
+    let changed = 0;
+    let revisionsChanged = false;
+    this.notes = this.notes.map((note) => {
+      if (!selected.has(note.id)) return note;
+      const contentChanged = (normalizedPatch.title !== undefined && normalizedPatch.title !== note.title) ||
+        (normalizedPatch.body !== undefined && normalizedPatch.body !== note.body);
+      if (contentChanged) {
+        const list = this.revisionsMap[note.id] ?? [];
+        const latest = list[0];
+        if (!latest || latest.title !== note.title || latest.body !== note.body) {
+          const merged = [{ ts: now, title: note.title, body: note.body }, ...list].sort((a, b) => b.ts - a.ts);
+          const pinned = merged.filter((revision) => revision.pinned);
+          this.revisionsMap[note.id] = [...pinned, ...merged.filter((revision) => !revision.pinned).slice(0, Math.max(0, 10 - pinned.length))];
+          revisionsChanged = true;
+        }
+      }
+      const next = { ...note, ...normalizedPatch, updatedAt: opts.touch === false ? note.updatedAt : now };
+      if (next.deletedAt !== null && next.deletedAt !== note.deletedAt) void cancelReminder(note.id).catch(() => {});
+      if (next.remindAt !== note.remindAt || (next.remindAt && (next.locked !== note.locked || next.incognito !== note.incognito))) {
+        if (next.remindAt) void scheduleReminder(next).catch(() => {}); else void cancelReminder(note.id).catch(() => {});
+      }
+      changed++;
+      return next;
+    });
+    if (!changed) return 0;
+    if (revisionsChanged) this.markDirty(REVISIONS_KEY);
+    this.persist();
+    this.emit();
+    return changed;
+  }
+
+  bulkAddTag(ids: readonly string[], tag: string): number {
+    const clean = canonicalizeTag(tag);
+    const selected = new Set(ids);
+    if (!clean || !selected.size) return 0;
+    let changed = 0;
+    this.notes = this.notes.map((note) => {
+      if (!selected.has(note.id) || note.tags.includes(clean)) return note;
+      changed++;
+      return { ...note, tags: normalizeTags([...note.tags, clean]), updatedAt: Date.now() };
+    });
+    if (changed) { this.persist(); this.emit(); }
+    return changed;
+  }
+
+  bulkRemoveTag(ids: readonly string[], tag: string): number {
+    const selected = new Set(ids);
+    if (!selected.size) return 0;
+    let changed = 0;
+    this.notes = this.notes.map((note) => {
+      if (!selected.has(note.id) || !note.tags.includes(tag)) return note;
+      changed++;
+      return { ...note, tags: note.tags.filter((value) => value !== tag), updatedAt: Date.now() };
+    });
+    if (changed) { this.persist(); this.emit(); }
+    return changed;
   }
 
   trashNote(id: string) {
@@ -311,17 +519,20 @@ export class NoteStore {
   }
   deleteNoteForever(id: string) {
     const n = this.note(id);
-    if (n) deleteNoteArtifacts(n);
-    cancelReminder(id);
+    const retained = new Set(this.notes.filter((x) => x.id !== id).flatMap(noteArtifactPaths));
+    if (n) void deleteNoteArtifacts(n, retained);
+    void cancelReminder(id).catch(() => {});
     delete this.revisionsMap[id];
     this.persistRevisions();
-    this.notes = this.notes.filter((n) => n.id !== id);
+    this.notes = this.notes.filter((x) => x.id !== id);
     this.persist(); this.emit();
   }
   emptyTrash() {
-    this.notes.filter((n) => n.deletedAt !== null).forEach((n) => {
-      cancelReminder(n.id);
-      deleteNoteArtifacts(n);
+    const expired = this.notes.filter((n) => n.deletedAt !== null);
+    const retained = new Set(this.notes.filter((n) => n.deletedAt === null).flatMap(noteArtifactPaths));
+    expired.forEach((n) => {
+      void cancelReminder(n.id).catch(() => {});
+      void deleteNoteArtifacts(n, retained);
       delete this.revisionsMap[n.id];
     });
     this.notes = this.notes.filter((n) => n.deletedAt === null);
@@ -356,8 +567,10 @@ export class NoteStore {
       }));
     return build(null);
   }
-  /** All descendant folder names of `name` (inclusive). */
+  /** All descendant folder names of `name` (inclusive). Cached per emit. */
   folderFamily(name: string): Set<string> {
+    const hit = this.familyCache.get(name);
+    if (hit) return hit;
     const out = new Set<string>([name]);
     let grew = true;
     while (grew) {
@@ -366,6 +579,7 @@ export class NoteStore {
         if (f.parent && out.has(f.parent) && !out.has(f.name)) { out.add(f.name); grew = true; }
       }
     }
+    this.familyCache.set(name, out);
     return out;
   }
   folderNames(): string[] {
@@ -423,8 +637,8 @@ export class NoteStore {
   }
 
   // MARK: query
-  query(filter: { folder?: string | null; search?: string; trashed?: boolean; tag?: string } = {}): Note[] {
-    let list = filter.trashed ? this.trashedNotes() : this.activeNotes();
+  query(filter: { folder?: string | null; search?: string; trashed?: boolean; archived?: boolean; tag?: string } = {}): Note[] {
+    let list = filter.trashed ? this.trashedNotes() : filter.archived ? this.archivedNotes() : this.activeNotes();
     // advanced search tokens: "in:folder" "tag:name" "has:image" "has:file" "is:locked" "is:pinned" "before:YYYY-MM-DD" "after:YYYY-MM-DD"
     let folderFilter = filter.folder ?? null;
     let tagFilter = filter.tag;
@@ -458,19 +672,21 @@ export class NoteStore {
     if (isPinned !== undefined) list = list.filter((n) => n.pinned === isPinned);
     if (beforeTs !== undefined) list = list.filter((n) => n.updatedAt < beforeTs!);
     if (afterTs !== undefined) list = list.filter((n) => n.updatedAt > afterTs!);
-    if (q) {
-      list = list.filter((n) => {
-        // locked notes: title-only matching so bodies/tags don't leak via search
-        if (n.incognito) return false;
-        if (n.incognito) return false;
-        if (n.locked) return n.title.toLowerCase().includes(q);
-        return n.title.toLowerCase().includes(q) ||
-          n.body.toLowerCase().includes(q) ||
-          n.tags.some((t) => t.toLowerCase().includes(q)) ||
-          n.folder.toLowerCase().includes(q);
-      });
-    }
     const { sortBy, sortAsc, pinnedFirst } = this.prefs;
+    if (q && !filter.trashed) {
+      return searchNotes(list, q, {
+        includeArchived: !!filter.archived,
+        sortBy: "relevance",
+        pinnedFirst,
+      }).map((result) => result.note);
+    }
+    if (q) {
+      list = list.filter((n) => !n.incognito && (n.locked
+        ? n.title.toLowerCase().includes(q)
+        : n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q)
+          || n.tags.some((t) => t.toLowerCase().includes(q))
+          || n.folder.toLowerCase().includes(q)));
+    }
     if (sortBy === "manual") {
       const rank = new Map(this.notes.map((n, i) => [n.id, i]));
       return [...list].sort((a, b) => {
@@ -495,25 +711,72 @@ export class NoteStore {
     return list;
   }
 
-  exportJSON(): string {
-    const prefs = { ...this.prefs, passcodeHash: "" }; // never export the lock hash
+  async exportJSON(passphrase?: string): Promise<string> {
+    const exportedAt = new Date().toISOString();
+    const normalized = await parseBackupPayload(JSON.stringify({
+      version: 2, exportedAt,
+      notes: this.notes, folders: this.folders, prefs: sanitizePrefs(this.prefs), revisions: this.revisionsMap,
+    }));
+    const secret = passphrase?.trim();
+    const hasLocks = normalized.notes.some((note) => note.locked || !!note.pinHash);
+    if (hasLocks && !secret) {
+      throw new BackupError("needs-passphrase", "Locked notes require an export passphrase; their PINs are not exported");
+    }
+    normalized.notes = normalized.notes.map((note) => ({ ...note, locked: false, pinHash: "", pinSalt: undefined }));
+    const inner = JSON.stringify(normalized, null, 2);
+    if (!secret) return inner;
+    const salt = CryptoJS.lib.WordArray.random(8).toString();
+    const key = await deriveBackupKey(secret, salt);
     return JSON.stringify({
-      version: BACKUP_FORMAT_VERSION,
-      exportedAt: new Date().toISOString(),
-      notes: this.notes, folders: this.folders, prefs, revisions: this.revisionsMap,
+      version: BACKUP_FORMAT_VERSION, exportedAt, enc: 3, kdf: "passphrase", cipher: BACKUP_CIPHER,
+      salt, iter: 100000, ...encryptBackupValue(inner, key, "json-backup"),
     }, null, 2);
   }
 
-  decryptBackup(text: string): string | null {
-    try {
-      const obj = JSON.parse(text);
-      if (obj?.enc && obj.data) {
-        if (!this.prefs.passcodeHash) return null;
-        const inner = CryptoJS.AES.decrypt(obj.data, this.prefs.passcodeHash).toString(CryptoJS.enc.Utf8);
-        return inner || null;
+  async decryptBackup(text: string, passphrase?: string): Promise<string> {
+    let obj: any;
+    try { obj = JSON.parse(text); }
+    catch { return text; }
+    if (!obj?.enc || !obj.data) return text;
+    if (obj.enc === 3) {
+      if (obj.kdf === "device-key") {
+        const key = await getDeviceBackupKey();
+        try { return decryptBackupValue(obj, key, "json-backup", "text") as string; }
+        catch { throw new BackupError("wrong-passphrase", "This device backup cannot be decrypted"); }
       }
-      return text;
-    } catch { return null; }
+      if (obj.kdf === "passphrase") {
+        const secret = passphrase?.trim();
+        if (!secret) throw new BackupError("needs-passphrase", "This backup is encrypted — enter its passphrase");
+        try {
+          if (typeof obj.salt !== "string" || !/^[0-9a-f]{16}$/.test(obj.salt)) throw new Error("invalid salt");
+          const key = await deriveBackupKey(secret, obj.salt, obj.iter ?? 100000);
+          return decryptBackupValue(obj, key, "json-backup", "text") as string;
+        } catch {
+          throw new BackupError("wrong-passphrase", "Wrong backup passphrase or corrupted encrypted backup");
+        }
+      }
+      throw new BackupError("unsupported-version", "Unsupported backup encryption format");
+    }
+    const candidates = [this.prefs.passcodeHash, ...await legacyBackupKeys()].filter((key, index, all) => !!key && all.indexOf(key) === index);
+    for (const candidate of candidates) {
+      try {
+        const key = obj.enc === 2 && obj.kdf === "pbkdf2"
+          ? CryptoJS.PBKDF2(candidate, obj.salt, { keySize: 8, iterations: obj.iter ?? 100000, hasher: CryptoJS.algo.SHA256 })
+          : candidate;
+        const options = obj.enc === 2 && obj.kdf === "pbkdf2" ? { iv: CryptoJS.enc.Hex.parse(obj.iv) } : undefined;
+        const inner = options ? CryptoJS.AES.decrypt(obj.data, key, options).toString(CryptoJS.enc.Utf8) : CryptoJS.AES.decrypt(obj.data, key).toString(CryptoJS.enc.Utf8);
+        JSON.parse(inner);
+        return inner;
+      } catch { /* try the next retained credential */ }
+    }
+    throw new BackupError("wrong-passphrase", "This legacy backup cannot be decrypted on this device");
+  }
+
+  async releaseArtifacts(paths: Iterable<string>): Promise<void> {
+    const referenced = new Set(this.notes.flatMap(noteArtifactPaths));
+    for (const path of new Set(paths)) {
+      if (!referenced.has(path)) await deleteFileIfLocal(path);
+    }
   }
 
   /** Orphan scan: files on disk not referenced by any note. */
@@ -526,7 +789,7 @@ export class NoteStore {
       (n.files ?? []).forEach((f) => referenced.add(f.path));
     }
     const orphans: string[] = [];
-    for (const sub of ["images", "files"]) {
+    for (const sub of ["images", "files", "attachments", "dup"]) {
       const dir = `${FileSystem.documentDirectory}${sub}/`;
       try {
         for (const f of await FileSystem.readDirectoryAsync(dir)) {
@@ -561,7 +824,7 @@ export class NoteStore {
     for (const n of this.notes) {
       if (!n.deletedAt && n.remindAt && n.remindAt > Date.now()) void scheduleReminder(n);
     }
-    this.dirty.add(NOTES_KEY); this.dirty.add(FOLDERS_KEY); this.dirty.add(PREFS_KEY); this.dirty.add(REVISIONS_KEY);
+    this.markDirty(NOTES_KEY); this.markDirty(FOLDERS_KEY); this.markDirty(PREFS_KEY); this.markDirty(REVISIONS_KEY);
     await this.flushPersist();
     this.emit();
   }
@@ -578,72 +841,68 @@ export class NoteStore {
     for (const n of touched) {
       if (!n.deletedAt && n.remindAt && n.remindAt > Date.now()) void scheduleReminder(n);
     }
-    this.dirty.add(NOTES_KEY); this.dirty.add(FOLDERS_KEY); this.dirty.add(REVISIONS_KEY);
-    if (prefs) this.dirty.add(PREFS_KEY);
+    this.markDirty(NOTES_KEY); this.markDirty(FOLDERS_KEY); this.markDirty(REVISIONS_KEY);
+    if (prefs) this.markDirty(PREFS_KEY);
     await this.flushPersist();
     this.emit();
     return plan.added;
   }
 
-  async importJSON(json: string): Promise<number> {
-    const text = this.decryptBackup(json) ?? json;
+  async importJSON(json: string, passphrase?: string): Promise<number> {
+    const text = await this.decryptBackup(json, passphrase);
     let data: any;
-    try { data = JSON.parse(text); } catch { throw new Error("Invalid JSON file"); }
-    if (!data || typeof data !== "object") throw new Error("Invalid backup format");
-    const v = typeof data.version === "number" ? data.version : 1;
-    if (v > BACKUP_FORMAT_VERSION) throw new Error("Backup was made by a newer version of the app");
-    const incoming: any[] = Array.isArray(data.notes) ? data.notes : [];
-    const ids = new Set(this.notes.map((n) => n.id));
+    try { data = JSON.parse(text); } catch { throw new BackupError("invalid-file", "Invalid JSON file"); }
+    if (!data || typeof data !== "object") throw new BackupError("invalid-file", "Invalid backup format");
+    const version = typeof data.version === "number" ? data.version : 1;
+    if (version > BACKUP_FORMAT_VERSION) throw new BackupError("unsupported-version", "Backup was made by a newer version of the app");
+    if (version > 2) throw new BackupError("unsupported-version", "Unsupported backup payload version");
+    if (typeof data.exportedAt === "number") data.exportedAt = new Date(data.exportedAt).toISOString();
+    if (typeof data.exportedAt !== "string") data.exportedAt = new Date().toISOString();
+    if (Array.isArray(data.notes) && (!data.revisions || typeof data.revisions !== "object")) {
+      data.revisions = {};
+      for (const raw of data.notes) {
+        if (raw && typeof raw.id === "string" && Array.isArray(raw.revisions)) data.revisions[raw.id] = raw.revisions;
+      }
+    }
+    const payload: BackupPayload = await parseBackupPayload(JSON.stringify(data));
+    payload.notes = payload.notes.map((note) => ({ ...note, locked: false, pinHash: "", pinSalt: undefined }));
+    const ids = new Set(this.notes.map((note) => note.id));
     let added = 0;
     const imported: Note[] = [];
-    for (const raw of incoming) {
-      if (raw && typeof raw.id === "string" && !ids.has(raw.id)) {
-        const { revisions: embeddedRevs, ...rest } = raw;
-        const n: Note = {
-          ...rest,
-          deletedAt: raw.deletedAt ?? null, archivedAt: (raw as any).archivedAt ?? null, images: raw.images ?? [], files: raw.files ?? [],
-          remindAt: raw.remindAt ?? null, locked: raw.locked ?? false, pinHash: raw.pinHash ?? "",
-          tags: raw.tags ?? [], folder: raw.folder ?? "",
-        };
-        if (Array.isArray(embeddedRevs) && embeddedRevs.length && !this.revisionsMap[n.id]) {
-          this.revisionsMap[n.id] = embeddedRevs;
-        }
-        // v2 backups carry a top-level revisions map too
-        this.notes.push(n);
-        imported.push(n);
-        ids.add(n.id); added++;
+    for (const note of payload.notes) {
+      if (ids.has(note.id)) continue;
+      this.notes.push(note);
+      imported.push(note);
+      ids.add(note.id);
+      added++;
+      const revisions = payload.revisions[note.id];
+      if (revisions?.length && !this.revisionsMap[note.id]) this.revisionsMap[note.id] = revisions;
+    }
+    for (const [id, revisions] of Object.entries(payload.revisions)) {
+      if (revisions.length && !this.revisionsMap[id]) this.revisionsMap[id] = revisions;
+    }
+    for (const folder of payload.folders) {
+      if (!this.folders.some((existing) => existing.name === folder.name && existing.parent === folder.parent)) {
+        this.folders.push(folder);
       }
     }
-    if (v >= 2 && data.revisions && typeof data.revisions === "object") {
-      for (const [k, val] of Object.entries(data.revisions)) {
-        if (Array.isArray(val) && !this.revisionsMap[k]) this.revisionsMap[k] = val as NoteRevision[];
-      }
-    }
-    // merge folders (union by name+parent) instead of replacing
-    if (Array.isArray(data.folders)) {
-      for (const f of data.folders) {
-        if (f && typeof f.name === "string" && !this.folders.some((x) => x.name === f.name && x.parent === (f.parent ?? null))) {
-          this.folders.push({ name: f.name, parent: f.parent ?? null, createdAt: f.createdAt ?? Date.now(), color: f.color ?? "", icon: f.icon ?? "" });
-        }
-      }
-    }
-    // run the same fixups load() performs: base64 image migration + reminder re-arm
-    for (const n of imported) {
-      if (n.images?.length) {
-        const nextImgs: string[] = [];
-        for (const uri of n.images) {
-          if (typeof uri === "string" && uri.startsWith("data:image")) {
+    for (const note of imported) {
+      if (note.images?.length) {
+        const nextImages: string[] = [];
+        for (const uri of note.images) {
+          if (uri.startsWith("data:image")) {
             try {
-              const b64 = uri.split(",")[1] ?? "";
+              const base64 = uri.split(",")[1] ?? "";
               const ext = uri.includes("png") ? "png" : uri.includes("webp") ? "webp" : uri.includes("gif") ? "gif" : "jpg";
-              nextImgs.push(await saveImageToDisk(b64, ext));
-            } catch { nextImgs.push(uri); }
-          } else nextImgs.push(uri);
+              nextImages.push(await saveImageToDisk(base64, ext));
+            } catch { nextImages.push(uri); }
+          } else nextImages.push(uri);
         }
-        n.images = nextImgs;
+        note.images = nextImages;
       }
-      if (!n.deletedAt && n.remindAt && n.remindAt > Date.now()) await scheduleReminder(n);
+      if (!note.deletedAt && note.remindAt && note.remindAt > Date.now()) await scheduleReminder(note);
     }
+    this.prefs = { ...this.prefs, lastManualRestoreAt: Date.now(), lastBackupError: undefined };
     this.persistRevisions();
     await this.flushPersist();
     this.emit();

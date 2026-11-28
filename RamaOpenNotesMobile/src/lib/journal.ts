@@ -102,14 +102,14 @@ export function writingStreak(notes: Note[], freeze = false): { current: number;
 export function onThisDay(notes: Note[], d = new Date()): Note[] {
   const md = `${d.getMonth() + 1}-${d.getDate()}`;
   return notes.filter((n) => {
-    if (n.deletedAt) return false;
+    if (n.deletedAt || n.archivedAt || n.locked || n.incognito) return false;
     const c = new Date(n.createdAt);
     return c.getFullYear() < d.getFullYear() && `${c.getMonth() + 1}-${c.getDate()}` === md;
   });
 }
 
 export function digestNoteBody(notes: Note[]): string {
-  const act = notes.filter((n) => !n.deletedAt);
+  const act = notes.filter((n) => !n.deletedAt && !n.incognito);
   const words = act.reduce((a, n) => a + (n.body.trim() ? n.body.trim().split(/\s+/).length : 0), 0);
   const streak = writingStreak(act, true);
   const moods = new Map<string, number>();

@@ -1,6 +1,7 @@
 import { StyleSheet } from "react-native";
 import { useFonts } from "expo-font";
 import { store } from "./store";
+import { useStore } from "./useStore";
 import { Inter_400Regular, Inter_700Bold } from "@expo-google-fonts/inter";
 import { Roboto_400Regular, Roboto_700Bold } from "@expo-google-fonts/roboto";
 import { Merriweather_400Regular, Merriweather_700Bold } from "@expo-google-fonts/merriweather";
@@ -35,13 +36,24 @@ const FONT_ASSETS = {
   "montserrat-light": { "montserrat-light": Montserrat_300Light, "montserrat-light-Bold": Montserrat_400Regular },
 };
 
+const ALL_FONT_ASSETS = Object.values(FONT_ASSETS).reduce((acc, f) => ({ ...acc, ...f }), {});
+
+/** Loads only the fonts the app actually renders: Inter default + the
+    user-selected family. ~18 font faces are no longer fetched eagerly. */
 export function useAppFonts() {
+  const sel = useStore((s) => s.prefs.fontFamily);
+  const extra = sel ? (FONT_ASSETS as Record<string, Record<string, number>>)[sel] ?? {} : {};
   return useFonts({
-    ...Object.values(FONT_ASSETS).reduce((acc, f) => ({ ...acc, ...f }), {}),
-    // "RamaDefault" is referenced by note/card styles — alias it to Inter
     RamaDefault: Inter_400Regular,
     "RamaDefault-Bold": Inter_700Bold,
+    ...extra,
   });
+}
+
+/** Loads every bundled face — used by the font picker in Settings so all
+    previews render correctly. */
+export function useAllFonts() {
+  return useFonts({ ...ALL_FONT_ASSETS });
 }
 
 function currentFontFamily(bold: boolean): string | null {
@@ -56,6 +68,7 @@ export function applyFontPatch() {
   patched = true;
   try {
      
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- Mutate React Native's live export object for the global font patch.
     const RN = require("react-native");
     for (const key of ["Text", "TextInput"] as const) {
       const Orig = RN[key];

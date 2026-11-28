@@ -65,7 +65,7 @@ export async function saveImageUriToDisk(uri: string): Promise<string> {
 }
 
 export async function saveImageToDisk(base64: string, ext = "jpg"): Promise<string> {
-  const hash = CryptoJS.SHA256(base64.slice(0, 1 << 16) + base64.length).toString();
+  const hash = CryptoJS.SHA256(base64).toString();
   const idx = await imgIndex();
   if (idx[hash]) {
     const info = await FileSystem.getInfoAsync(idx[hash]).catch(() => null);
@@ -75,20 +75,30 @@ export async function saveImageToDisk(base64: string, ext = "jpg"): Promise<stri
   await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
   const dest = `${dir}${uid()}_${Date.now()}.${ext}`;
   await FileSystem.writeAsStringAsync(dest, base64, { encoding: FileSystem.EncodingType.Base64 });
+  idx[hash] = dest;
+  const keys = Object.keys(idx);
+  if (keys.length > 500) for (const k of keys.slice(0, keys.length - 500)) delete idx[k];
+  AsyncStorage.setItem(IMG_INDEX_KEY, JSON.stringify(idx)).catch(() => {});
   return dest;
+}
+
+export function noteArtifactPaths(note: { images?: string[]; files?: { path: string }[]; filePath?: string }): string[] {
+  return [...(note.images ?? []), ...(note.files ?? []).map((f) => f.path), ...(note.filePath ? [note.filePath] : [])];
 }
 
 /** Delete a file from disk only if it lives inside the app's documentDirectory. */
 export async function deleteFileIfLocal(path?: string | null): Promise<void> {
-  if (!path || !path.startsWith(FileSystem.documentDirectory ?? "")) return;
+  const root = FileSystem.documentDirectory ?? "";
+  if (!path || !root || !path.startsWith(root) || path === root || path.slice(root.length).split("/").includes("..")) return;
   await FileSystem.deleteAsync(path, { idempotent: true }).catch(() => {});
 }
 
-/** Remove every disk artifact referenced by a note (attachments + images). */
-export async function deleteNoteArtifacts(note: { images?: string[]; files?: { path: string }[]; filePath?: string }): Promise<void> {
-  for (const p of note.images ?? []) await deleteFileIfLocal(p);
-  for (const f of note.files ?? []) await deleteFileIfLocal(f.path);
-  await deleteFileIfLocal(note.filePath);
+/** Remove a note's artifacts unless another retained note still references them. */
+export async function deleteNoteArtifacts(note: { images?: string[]; files?: { path: string }[]; filePath?: string }, retainedPaths: Iterable<string> = []): Promise<void> {
+  const retained = new Set(retainedPaths);
+  for (const p of new Set(noteArtifactPaths(note))) {
+    if (!retained.has(p)) await deleteFileIfLocal(p);
+  }
 }
 
 export const VIDEO_KINDS = ["mp4","mov","m4v","webm","mkv","avi","3gp"];

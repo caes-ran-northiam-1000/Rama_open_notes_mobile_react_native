@@ -12,6 +12,7 @@ export interface Note {
   remindRepeat?: "daily" | "weekly" | null;
   locked: boolean;      // note requires PIN to open
   pinHash: string;
+  pinSalt?: string;     // independent salt for notes locked after salt isolation
   pinned: boolean;
   fileName?: string;  // attached primary file (file-note)
   filePath?: string;  // absolute URI in documentDirectory/files/
@@ -43,6 +44,15 @@ export interface Folder {
 
 export type SortOption = "updated" | "created" | "title" | "folder" | "manual";
 
+export interface SavedSearch {
+  id: string;
+  name: string;
+  query: string;
+  folder: string | null;
+  tag: string | null;
+  archived: boolean;
+}
+
 export interface Preferences {
   themeId: string;          // rama-shell theme id
   filterId: string;         // colour filter preset id
@@ -50,7 +60,7 @@ export interface Preferences {
   sortAsc: boolean;
   pinnedFirst: boolean;
   viewMode: "grid" | "list";
-  textScale: number; // 0.85 - 1.4
+  textScale: number; // 0.75 - 1.5
   passcodeHash: string;  // "" = lock disabled
   pinSalt: string;       // salt for passcode hashing
   appLockTimeout: number; // minutes before auto re-lock on resume (0 = never)
@@ -59,7 +69,9 @@ export interface Preferences {
   lastExportAt: number; // epoch ms of last JSON export
   customTemplates: { name: string; body: string }[];
   customThemes: { id: string; name: string; mode: string; colors: Record<string, string> }[];
+  savedSearches: SavedSearch[];
   translucency: number; // 0-100
+  highContrast: boolean;
   wordGoal: number; // daily word target (0 = off)
   fontFamily: string; // app font id ("" = system)
   autoCorrect: boolean; // spellcheck + autocorrect in editors
@@ -70,6 +82,13 @@ export interface Preferences {
   autoBackup: boolean;   // weekly auto-backup to chosen folder
   backupDirUri: string;  // SAF directory uri (Android)
   lastBackupAt: number;
+  lastBackupError?: string;
   lastManualBackupAt: number;  // epoch ms of last manual cloud backup export
   lastManualRestoreAt: number; // epoch ms of last manual backup restore
+  notifyOnThisDay: boolean;   // weekly "on this day" memory notification
+  notifyStreakRisk: boolean;  // daily 21:00 streak-at-risk nudge
+  notifyWeeklyReport: boolean;// Sunday 19:00 writing report
+  notifyReview: boolean;      // daily 12:00 resurfaced-note notification
+  reviewIntervalDays: number;
+  reviewMinWords: number;
 }

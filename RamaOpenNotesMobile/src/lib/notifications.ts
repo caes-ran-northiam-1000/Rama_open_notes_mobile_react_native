@@ -1,6 +1,6 @@
 import * as Notifications from "expo-notifications";
 import { AndroidImportance } from "expo-notifications";
-import { Note } from "./types";
+import type { Note } from "./types";
 import { Platform } from "react-native";
 
 const CHANNEL_ID = "rama-reminders";
@@ -15,9 +15,8 @@ Notifications.setNotificationHandler({
 
 async function ensureChannel(): Promise<void> {
   if (Platform.OS !== "android") return;
-  await Notifications.setNotificationChannelAsync(SILENT_CHANNEL_ID, {
-    name: "Silent reminders", importance: AndroidImportance.LOW, enableVibrate: false, showBadge: false, sound: null,
-  }).catch(() => {});
+  // Android 13+ only shows the permission prompt after a channel exists.
+  // Create the audible channel first, and do not schedule if setup fails.
   await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
     name: "Reminders",
     importance: AndroidImportance.HIGH,
@@ -25,14 +24,22 @@ async function ensureChannel(): Promise<void> {
     sound: "default",
     enableVibrate: true,
     showBadge: true,
-  }).catch(() => {});
+  });
+  await Notifications.setNotificationChannelAsync(SILENT_CHANNEL_ID, {
+    name: "Silent reminders", importance: AndroidImportance.LOW, enableVibrate: false, showBadge: false, sound: null,
+  });
 }
 
 export async function ensurePermission(): Promise<boolean> {
-  const { status } = await Notifications.getPermissionsAsync();
-  if (status === "granted") return true;
-  const req = await Notifications.requestPermissionsAsync();
-  return req.status === "granted";
+  try {
+    await ensureChannel();
+    const { status } = await Notifications.getPermissionsAsync();
+    if (status === "granted") return true;
+    const req = await Notifications.requestPermissionsAsync();
+    return req.status === "granted";
+  } catch {
+    return false;
+  }
 }
 
 export const REMINDER_CATEGORY = "note-reminder";
@@ -45,16 +52,21 @@ export async function setupReminderCategory(): Promise<void> {
 }
 
 export async function scheduleReminder(note: Note): Promise<void> {
-  if (!note.remindAt) return;
-  await ensureChannel();
   const id = `note-${note.id}`;
   await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
-  if (note.remindAt <= Date.now()) return;
+  if (!note.remindAt || note.remindAt <= Date.now()) return;
+  if (!(await ensurePermission())) return;
   const d = new Date(note.remindAt);
   const repeat = note.remindRepeat ?? null;
+  const isPrivate = note.locked || note.incognito === true;
   await Notifications.scheduleNotificationAsync({
     identifier: id,
-    content: { title: note.title || "Untitled", body: "Reminder", data: { noteId: note.id }, categoryIdentifier: REMINDER_CATEGORY },
+    content: {
+      title: isPrivate ? "Note reminder" : note.title || "Untitled",
+      body: isPrivate ? "Open Rama to view your note" : "Reminder",
+      data: { noteId: note.id },
+      categoryIdentifier: REMINDER_CATEGORY,
+    },
     trigger: repeat
       ? { type: Notifications.SchedulableTriggerInputTypes.CALENDAR, repeats: true, hour: d.getHours(), minute: d.getMinutes(), ...(repeat === "weekly" ? { weekday: d.getDay() + 1 } : {}), channelId: note.remindSilent ? SILENT_CHANNEL_ID : CHANNEL_ID }
       : { type: Notifications.SchedulableTriggerInputTypes.DATE, date: d, channelId: note.remindSilent ? SILENT_CHANNEL_ID : CHANNEL_ID },
@@ -64,6 +76,7 @@ export async function scheduleReminder(note: Note): Promise<void> {
 /** Weekly "on this day" memories — Sunday 18:00 local. */
 export async function scheduleOnThisDay(): Promise<void> {
   await Notifications.cancelScheduledNotificationAsync("on-this-day").catch(() => {});
+  if (!(await ensurePermission())) return;
   await Notifications.scheduleNotificationAsync({
     identifier: "on-this-day",
     content: { title: "On this day", body: "You wrote notes on this date in past years — tap to revisit", data: { onThisDay: true } },
@@ -74,6 +87,7 @@ export async function scheduleOnThisDay(): Promise<void> {
 /** Daily 21:00 streak-at-risk nudge. */
 export async function scheduleStreakRisk(): Promise<void> {
   await Notifications.cancelScheduledNotificationAsync("streak-risk").catch(() => {});
+  if (!(await ensurePermission())) return;
   await Notifications.scheduleNotificationAsync({
     identifier: "streak-risk",
     content: { title: "Don't break your streak", body: "No note written yet today — a quick line keeps it alive", data: { streakRisk: true } },
@@ -90,7 +104,6 @@ export async function scheduleJournalPrompt(enabled: boolean): Promise<void> {
   if (!enabled) return;
   const granted = await ensurePermission();
   if (!granted) return;
-  await ensureChannel();
   const now = new Date();
   const next = new Date(now); next.setHours(9, 0, 0, 0);
   if (next <= now) next.setDate(next.getDate() + 1);
@@ -106,6 +119,7 @@ export async function scheduleJournalPrompt(enabled: boolean): Promise<void> {
 /** Sunday 19:00 weekly writing report (tap → settings stats). */
 export async function scheduleWeeklyReport(): Promise<void> {
   await Notifications.cancelScheduledNotificationAsync("weekly-report").catch(() => {});
+  if (!(await ensurePermission())) return;
   await Notifications.scheduleNotificationAsync({
     identifier: "weekly-report",
     content: { title: "Weekly writing report", body: "See your words, streak and top folder in Settings", data: { weeklyReport: true } },
@@ -116,6 +130,7 @@ export async function scheduleWeeklyReport(): Promise<void> {
 /** Daily 12:00 "surprise me" — resurfaces an older note. */
 export async function scheduleReview(): Promise<void> {
   await Notifications.cancelScheduledNotificationAsync("daily-review").catch(() => {});
+  if (!(await ensurePermission())) return;
   await Notifications.scheduleNotificationAsync({
     identifier: "daily-review",
     content: { title: "Worth revisiting?", body: "A note from your archive is waiting", data: { review: true } },
@@ -123,11 +138,41 @@ export async function scheduleReview(): Promise<void> {
   }).catch(() => {});
 }
 
+/** Schedule or cancel each ambient notification based on prefs. */
+export async function syncAmbientNotifications(p: {
+  notifyOnThisDay?: boolean; notifyStreakRisk?: boolean;
+  notifyWeeklyReport?: boolean; notifyReview?: boolean;
+}): Promise<void> {
+  const C = Notifications.cancelScheduledNotificationAsync;
+  if (p.notifyOnThisDay) await scheduleOnThisDay(); else await C("on-this-day").catch(() => {});
+  if (p.notifyStreakRisk) await scheduleStreakRisk(); else await C("streak-risk").catch(() => {});
+  if (p.notifyWeeklyReport) await scheduleWeeklyReport(); else await C("weekly-report").catch(() => {});
+  if (p.notifyReview) await scheduleReview(); else await C("daily-review").catch(() => {});
+}
+
+function responseData(res: Notifications.NotificationResponse): Record<string, any> {
+  const data = res.notification.request.content.data;
+  return {
+    ...(data && typeof data === "object" && !Array.isArray(data) ? data as Record<string, any> : {}),
+    actionIdentifier: res.actionIdentifier,
+  };
+}
+
+/** Consume the response that launched the app so it is not handled twice. */
+export function consumeLastNotificationResponse(): Record<string, any> | null {
+  try {
+    const response = Notifications.getLastNotificationResponse();
+    if (!response) return null;
+    const data = responseData(response);
+    Notifications.clearLastNotificationResponse();
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 /** Subscribe to notification taps; returns an unsubscribe function. */
 export function onNotificationTap(cb: (data: Record<string, any>) => void): () => void {
-  const sub = Notifications.addNotificationResponseReceivedListener((res) => {
-    const data = (res.notification.request.content.data ?? {}) as Record<string, any>;
-    cb({ ...data, actionIdentifier: res.actionIdentifier });
-  });
+  const sub = Notifications.addNotificationResponseReceivedListener((res) => cb(responseData(res)));
   return () => sub.remove();
 }

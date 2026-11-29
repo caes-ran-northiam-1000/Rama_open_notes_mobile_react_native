@@ -1,11 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, TextInput, FlatList, Pressable, StyleSheet, Alert, Modal, Animated, Image, ActivityIndicator, Share, ScrollView, PanResponder } from "react-native";
-import { router } from "expo-router";
-import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeable";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { View, Text, TextInput, FlatList, Pressable, StyleSheet, Alert, Modal, Animated, Image, ActivityIndicator, Share, ScrollView, PanResponder, BackHandler, Platform } from "react-native";
+import { router, useLocalSearchParams, useFocusEffect } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
+import { nowPlaying } from "../lib/nowPlaying";
 import { useStore } from "../lib/useStore";
 import { store as appStore } from "../lib/store";
 import { useTheme } from "../lib/hooks";
@@ -57,6 +57,13 @@ function needsLightText(hex: string): boolean {
   return (0.299 * r + 0.587 * g + 0.114 * b) < 140;
 }
 
+const COLLECTION_PREDS: Record<string, (n: Note) => boolean> = {
+  pinned: (n) => !!n?.pinned, locked: (n) => !!n?.locked,
+  week: (n) => !!n && Date.now() - n.updatedAt < 7 * 86400_000,
+  stale: (n) => !!n && Date.now() - n.updatedAt > 30 * 86400_000,
+  fav: (n) => !!n?.favorite,
+};
+
 export default function HomeScreen() {
   const store = useStore();
   const t = useTheme();
@@ -87,6 +94,24 @@ export default function HomeScreen() {
     Animated.spring(squash, { toValue: 1, speed: 12, bounciness: 10, useNativeDriver: true }).start();
   };
   const [folder, setFolder] = useState<string | null>(null);
+  const params = useLocalSearchParams<{ folder?: string; collection?: string }>();
+  // Android: back on home backgrounds the app instead of finishing the activity
+  useFocusEffect(React.useCallback(() => {
+    if (Platform.OS !== "android") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { requireNativeModule } = require("expo-modules-core");
+        requireNativeModule("ExpoIntentLauncher"); // throws if the dev build predates the package
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const IntentLauncher = require("expo-intent-launcher");
+        IntentLauncher.startActivityAsync("android.intent.action.MAIN", { category: "android.intent.category.HOME" })
+          .catch(() => BackHandler.exitApp());
+      } catch { BackHandler.exitApp(); }
+      return true;
+    });
+    return () => sub.remove();
+  }, []));
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [fileMode, setFileMode] = useState(false);
   const [archivedMode, setArchivedMode] = useState(false);
@@ -135,7 +160,6 @@ export default function HomeScreen() {
   const [folderModal, setFolderModal] = useState(false);
   const [folderName, setFolderName] = useState("");
   const [folderParent, setFolderParent] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [templateModal, setTemplateModal] = useState(false);
@@ -195,10 +219,8 @@ export default function HomeScreen() {
     }
     return rows;
   }, [notes]);
-  const folderTree = store.folderTree();
   const allTags = [...new Set(store.activeNotes().flatMap((n) => n.tags))].sort();
   const trashCount = store.notes.filter((n) => n.deletedAt !== null).length;
-  const folderColorOf = (name: string) => store.folders.find((f) => f.name === name)?.color ?? "";
 
   const countFor = (f: string | null) => {
     if (f === null) return store.activeNotes().length;
@@ -271,32 +293,42 @@ export default function HomeScreen() {
     } finally { setImporting(false); }
   };
 
+  useEffect(() => {
+    if (!params.folder) return;
+    const id = setTimeout(() => { setFolder(params.folder!); setFileMode(false); setSmart(null); setTagFilter(null); setArchivedMode(false); }, 0);
+    return () => clearTimeout(id);
+  }, [params.folder]);
+  useEffect(() => {
+    const c = params.collection;
+    if (!c) return;
+    const pred = COLLECTION_PREDS[c];
+    if (!pred) return;
+    (pred as any).colKey = c;
+    const id = setTimeout(() => { setSmart(pred); setFolder(null); setFileMode(false); setTagFilter(null); setArchivedMode(false); }, 0);
+    return () => clearTimeout(id);
+  }, [params.collection]);
+
   const drawer = (
     <>
+      <DrawerSection title="VIEWS">
+        <DrawerItem icon="albums-outline" label={`All Notes (${countFor(null)})`} active={folder === null && !smart} onPress={() => { setFolder(null); setSmart(null); setFileMode(false); closeDrawer(); }} />
+        <DrawerItem icon="archive-outline" label={`Archived (${store.archivedNotes().length})`} active={archivedMode}
+          onPress={() => { setArchivedMode((v) => !v); setFolder(null); setTagFilter(null); setFileMode(false); setSmart(null); closeDrawer(); }} />
+      </DrawerSection>
       <DrawerSection title="FOLDERS">
-        <DrawerItem icon="albums-outline" label={`All Notes (${countFor(null)})`} active={folder === null} onPress={() => { setFolder(null); setFileMode(false); closeDrawer(); }} />
-        {folderTree.map((f) => (
-          <FolderDrawerNode key={f.name} node={f as any} depth={0} folder={folder} collapsed={collapsed} setCollapsed={setCollapsed}
-            countFor={countFor} folderColorOf={folderColorOf} folderActions={folderActions}
-            onSelect={(name: string) => { setFolder(name); setFileMode(false); closeDrawer(); }} t={t} />
-        ))}
-        <DrawerItem icon="add-circle-outline" label={STRINGS.newFolder} onPress={() => { setFolderModal(true); closeDrawer(); }} />
+        <DrawerItem icon="folder-open-outline" label="All Folders" onPress={() => { closeDrawer(); router.push("/folders"); }} />
       </DrawerSection>
-      <DrawerSection title="SMART">
-        {([["pin", "Pinned", (n: Note) => n.pinned], ["musical-notes", "With audio", (n: Note) => n.files.some((f) => /\.(m4a|mp3|wav|aac|ogg)$/i.test(f.path))], ["image", "With photos", (n: Note) => n.images.length > 0], ["time", "Stale 30d", (n: Note) => Date.now() - n.updatedAt > 30 * 86400_000]] as const).map(([icon, label, pred]) => (
-          <DrawerItem key={label} icon={icon as any} label={label} onPress={() => { setSmart(pred as any); setFolder(null); setTagFilter(null); setFileMode(false); closeDrawer(); }} />
-        ))}
+      <DrawerSection title="TOOLS">
+        <DrawerItem icon="calendar-outline" label="Calendar" onPress={() => { closeDrawer(); router.push("/calendar"); }} />
+        <DrawerItem icon="grid-outline" label="Board" onPress={() => { closeDrawer(); router.push("/kanban"); }} />
+        <DrawerItem icon="checkbox-outline" label={`Tasks (${store.activeNotes().reduce((a,n)=>a+n.body.split("\n").filter(l=>/^[-*+]\s+\[ \]/.test(l.trim())).length,0)})`} onPress={() => { closeDrawer(); router.push("/tasks"); }} />
+        <DrawerItem icon="timer-outline" label="Focus Timer" onPress={() => { closeDrawer(); router.push("/focus"); }} />
+        <DrawerItem icon="copy-outline" label="Possible duplicates" onPress={() => { closeDrawer(); router.push("/dupes"); }} />
+        <DrawerItem icon="flash-outline" label={STRINGS.quickSwitch} onPress={() => { setSwitcherOpen(true); setSwitcherQ(""); closeDrawer(); }} />
       </DrawerSection>
-      <DrawerItem icon="git-network-outline" label="Graph" onPress={() => { setSwitcherOpen(false); router.push("/graph"); closeDrawer(); }} />
-      <DrawerItem icon="timer-outline" label="Focus Timer" onPress={() => { setSwitcherOpen(false); router.push("/focus"); closeDrawer(); }} />
-      <DrawerItem icon="checkbox-outline" label={`Tasks (${store.activeNotes().reduce((a,n)=>a+n.body.split("\n").filter(l=>/^[-*+]\s+\[ \]/.test(l.trim())).length,0)})`} onPress={() => { setSwitcherOpen(false); router.push("/tasks"); closeDrawer(); }} />
-      <DrawerItem icon="archive-outline" label={`Archived (${store.archivedNotes().length})`} active={archivedMode}
-        onPress={() => { setArchivedMode((v) => !v); setFolder(null); setTagFilter(null); setFileMode(false); setSmart(null); closeDrawer(); }} />
-      <DrawerItem icon="copy-outline" label="Possible duplicates" onPress={() => { setSwitcherOpen(false); router.push("/dupes"); closeDrawer(); }} />
-      <DrawerItem icon="flash-outline" label={STRINGS.quickSwitch} onPress={() => { setSwitcherOpen(true); setSwitcherQ(""); closeDrawer(); }} />
       <DrawerSection title="FILES">
-        <DrawerItem icon="attach" label={`File Notes (${store.notes.filter((n) => !!n.fileName).length})`} active={fileMode}
-          onPress={() => { setFileMode((v) => !v); setFolder(null); setTagFilter(null); closeDrawer(); }} />
+        <DrawerItem icon="folder-open-outline" label="All Files" onPress={() => { closeDrawer(); router.push("/files"); }} />
+        <DrawerItem icon="play-circle-outline" label="Voice Memos" onPress={() => { closeDrawer(); router.push("/voice"); }} />
       </DrawerSection>
       {allTags.length > 0 && (
       <DrawerSection title="TAGS">
@@ -312,56 +344,12 @@ export default function HomeScreen() {
         </DrawerSection>
       )}
       <DrawerSection title="JOURNAL">
-        <DrawerItem icon="mic-circle-outline" label="Voice Journal" onPress={() => {
-          const n = store.createNote({ folder: JOURNAL_FOLDER, title: `Journal — ${new Date().toLocaleDateString()}`, body: JOURNAL_CARD_BODY });
-          closeDrawer(); router.push(`/note/${n.id}?record=1`);
-        }} />
         <DrawerItem icon="journal-outline" label="Today's Entry" onPress={() => {
           const existing = journalEntryFor(store.notes);
           if (existing) { closeDrawer(); router.push(`/note/${existing.id}`); return; }
           const n = store.createNote({ folder: JOURNAL_FOLDER, title: new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }), body: `## ${promptOfDay()}\n\n${JOURNAL_CARD_BODY}` });
           closeDrawer(); router.push(`/note/${n.id}`);
         }} />
-      </DrawerSection>
-      <DrawerSection title="CREATE">
-        <DrawerItem icon="create-outline" label="New Note" onPress={() => { setTemplateModal(true); closeDrawer(); }} />
-        <DrawerItem icon="clipboard-outline" label="Paste as Note" onPress={async () => {
-          const text = await Clipboard.getStringAsync();
-          if (!text?.trim()) { snack.show("Clipboard is empty"); return; }
-          const lines = text.trim().split("\n");
-          const title = lines[0].slice(0, 60);
-          const body = lines.length > 1 ? lines.slice(1).join("\n") : "";
-          const n = store.createNote({ folder: folder ?? store.prefs.defaultFolder, title, body });
-          success(); snack.show("Note created from clipboard");
-          router.push(`/note/${n.id}`);
-        }} />
-      </DrawerSection>
-      <DrawerSection title="SORT">
-        <View style={{ flexDirection: "row", gap: 6, paddingHorizontal: 12, paddingBottom: 8 }}>
-          <View accessibilityRole="radiogroup" accessibilityLabel="Sort notes by" style={{ flexDirection: "row", gap: 6 }}>
-            {(["updated", "created", "title", "folder", "manual"] as const).map((o) => (
-              <Pressable
-                key={o}
-                accessibilityRole="radio"
-                accessibilityLabel={`Sort by ${o}`}
-                accessibilityState={{ checked: store.prefs.sortBy === o }}
-                onPress={() => store.setPrefs({ sortBy: o })}
-                style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, backgroundColor: store.prefs.sortBy === o ? t.accent + "33" : "transparent", borderWidth: 1, borderColor: store.prefs.sortBy === o ? t.accent : t.border }}
-              >
-                <Text style={{ color: store.prefs.sortBy === o ? t.accent : t.sub, fontSize: 11 }}>{o}</Text>
-              </Pressable>
-            ))}
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Sort ${store.prefs.sortAsc ? "ascending" : "descending"}`}
-            accessibilityHint="Reverses the note sort order"
-            onPress={() => store.setPrefs({ sortAsc: !store.prefs.sortAsc })}
-            style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12, backgroundColor: "transparent", borderWidth: 1, borderColor: t.border }}
-          >
-            <Ionicons name={store.prefs.sortAsc ? "arrow-up" : "arrow-down"} size={12} color={t.sub} />
-          </Pressable>
-        </View>
       </DrawerSection>
     </>
   );
@@ -379,6 +367,18 @@ export default function HomeScreen() {
         </DrawerSection>
       }
       right={
+        <>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={showSearch ? "Hide search" : "Search notes"}
+          accessibilityState={{ selected: showSearch }}
+          onPress={() => setShowSearch((v) => !v)}
+          hitSlop={8}
+          style={styles.hbtn}
+        >
+          <Ionicons name={showSearch ? "close" : "search"} size={17} color={showSearch ? t.accent : t.text} />
+        </Pressable>
+        <NowPlayingButton t={t} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="More options"
@@ -390,6 +390,7 @@ export default function HomeScreen() {
         >
           <Ionicons name="ellipsis-vertical" size={20} color={menuOpen ? t.accent : t.text} />
         </Pressable>
+        </>
       }
     >
       {/* eslint-disable-next-line react-hooks/purity */}
@@ -658,8 +659,9 @@ export default function HomeScreen() {
                 { icon: selectMode ? "close" : "checkbox-outline", label: selectMode ? "Exit select" : "Select", accent: selectMode, onPress: () => { setSelectMode((v) => !v); setSelected(new Set()); } },
                 { icon: store.prefs.viewMode === "grid" ? "list" : "grid", label: store.prefs.viewMode === "grid" ? "List view" : "Grid view", onPress: () => store.setPrefs({ viewMode: store.prefs.viewMode === "grid" ? "list" : "grid" }) },
                 { icon: showSearch ? "close" : "search", label: showSearch ? "Hide search" : "Search", accent: showSearch, onPress: () => setShowSearch((v) => !v) },
-                { icon: "create-outline", label: "New Note", accent: true, onPress: () => setTemplateModal(true) },
+                { icon: "add-circle-outline", label: "New Note", accent: true, onPress: () => setTemplateModal(true) },
                 { icon: "download-outline", label: "Import notes…", onPress: () => setImportSheet(true) },
+                { icon: "play-circle-outline", label: "Go to player", onPress: () => router.push("/voice") },
               ]).map((m: any) => (
                 <PressableScale
                   key={m.label}
@@ -1053,46 +1055,13 @@ export default function HomeScreen() {
         hitSlop={6}
         accessibilityLabel="New note"
         accessibilityRole="button"
-        style={[styles.fab, { borderColor: t.border }]}
+        style={[styles.fab, { borderColor: t.border, backgroundColor: t.card }]}
       >
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: t.card, opacity: 0.72, borderRadius: 28 }]} />
-        <Ionicons name="add" size={28} color={t.accent} />
+        <Text style={{ color: t.accent, fontSize: 30, fontWeight: "300", marginTop: -2 }}>+</Text>
       </PressableScale>
     </Shell>
   );
 
-  function folderActions(name: string) {
-    Alert.alert(name, undefined, [
-      { text: "Duplicate", onPress: () => {
-        const copy = name + " copy";
-        store.addFolder(copy, store.folders.find((f) => f.name === name)?.parent ?? null);
-        store.setFolderColor(copy, folderColorOf(name));
-        snack.show("Folder duplicated");
-      } },
-      { text: "Set Color", onPress: () => {
-        Alert.alert("Folder color", undefined, [
-          { text: "None", onPress: () => store.setFolderColor(name, "") },
-          ...NOTE_COLOR_KEYS.filter((k) => k !== "dark").map((k) => ({
-            text: k, onPress: () => store.setFolderColor(name, k),
-          })),
-          { text: "Cancel", style: "cancel" as const },
-        ]);
-      } },
-      { text: "Rename", onPress: () => { setRenameValue(name); setRenameModal(name); } },
-      { text: "Set Icon", onPress: () => {
-        const icons = ["", "📁", "🗂️", "💼", "🎓", "🏠", "💡", "❤️", "⭐", "🚀"];
-        Alert.alert("Folder icon", undefined, [
-          ...icons.map((ic) => ({ text: ic || "None", onPress: () => store.setFolderIcon(name, ic) })),
-          { text: "Cancel", style: "cancel" as const },
-        ]);
-      } },
-      { text: "Delete Folder", style: "destructive", onPress: () => {
-        store.deleteFolder(name); if (folder === name) setFolder(null);
-        snack.show("Folder deleted");
-      } },
-      { text: "Cancel", style: "cancel" },
-    ]);
-  }
 
   function saveCurrentSearch() {
     const query = search.trim();
@@ -1175,6 +1144,24 @@ export default function HomeScreen() {
   function noteActions(note: Note) {
     setActionStep("main"); setActionNote(note);
   }
+}
+
+/** Animated now-playing indicator in the home title bar. */
+function NowPlayingButton({ t }: { t: any }) {
+  const np = useSyncExternalStore(nowPlaying.subscribe, nowPlaying.get);
+  const playing = !!np.track && np.playing;
+  if (!np.track || !playing) return null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Now playing: ${np.track.name}`}
+      onPress={() => router.push(`/voice?uri=${encodeURIComponent(np.track!.uri)}&title=${encodeURIComponent(np.track!.name)}`)}
+      hitSlop={8}
+      style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 4 }}
+    >
+      <Ionicons name="pause-circle" size={22} color={t.accent} />
+    </Pressable>
+  );
 }
 
 /** Recursive drawer node — renders folder + nested children to any depth. */
@@ -1311,36 +1298,10 @@ const NoteCard = React.memo(function NoteCard({ note, query, selected, onPress, 
 });
 
 const NoteRow = React.memo(function NoteRow({ note, query, selected, onPress, onLongPress, reorderable = false }: { note: Note; query?: string; selected?: boolean; onPress: () => void; onLongPress?: () => void; reorderable?: boolean }) {
-  const swipeRef = React.useRef<any>(null);
   const t = useTheme();
   const bg = NOTE_COLORS[note.color] ?? "transparent";
   const isDarkCard = needsLightText(note.color);
   return (
-    <ReanimatedSwipeable
-      ref={swipeRef}
-      renderLeftActions={() => (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${note.pinned ? "Unpin" : "Pin"} ${noteAccessibilityLabel(note)}`}
-          accessibilityState={{ selected: note.pinned }}
-          onPress={() => { swipeRef.current?.close(); appStore.updateNote(note.id, { pinned: !note.pinned }); }}
-          style={{ backgroundColor: "#3B82F6", justifyContent: "center", paddingHorizontal: 20 }}
-        >
-          <Ionicons name={note.pinned ? "pin-outline" : "pin"} size={18} color="#fff" />
-        </Pressable>
-      )}
-      renderRightActions={() => (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Move ${noteAccessibilityLabel(note)} to Trash`}
-          accessibilityHint="Moves the note to Trash, where it can be restored"
-          onPress={() => { swipeRef.current?.close(); appStore.trashNote(note.id); }}
-          style={{ backgroundColor: "#EF4444", justifyContent: "center", paddingHorizontal: 20 }}
-        >
-          <Ionicons name="trash-outline" size={18} color="#fff" />
-        </Pressable>
-      )}
-      overshootLeft={false} overshootRight={false}>
     <PressableScale
       accessibilityRole={selected === undefined ? "button" : "checkbox"}
       accessibilityLabel={`${selected ? "Deselect" : selected === false ? "Select" : "Open"} ${noteAccessibilityLabel(note)}`}
@@ -1414,7 +1375,6 @@ const NoteRow = React.memo(function NoteRow({ note, query, selected, onPress, on
         </Text>
       </View>
     </PressableScale>
-    </ReanimatedSwipeable>
   );
 });
 

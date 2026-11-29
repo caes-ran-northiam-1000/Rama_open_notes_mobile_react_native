@@ -26,6 +26,13 @@ test("new-note prefill omits missing, blank, and whitespace-only values", () => 
   );
 });
 
+test("new-note prefill preserves widget text after URI decoding", () => {
+  const body = "Widget capture & notes #1 + 100%\nSecond line – done";
+  const encoded = encodeURIComponent(body);
+  assert.equal(encoded.includes("&"), false);
+  assert.deepEqual(parseNewNotePrefill({ body: decodeURIComponent(encoded) }), { body });
+});
+
 test("new-note prefill rejects repeated and non-string query values", () => {
   assert.deepEqual(
     parseNewNotePrefill({

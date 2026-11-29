@@ -1,3 +1,5 @@
+import type { SmartCollection } from "./smartCollections";
+
 export interface Note {
   id: string;
   title: string;
@@ -14,6 +16,7 @@ export interface Note {
   pinHash: string;
   pinSalt?: string;     // independent salt for notes locked after salt isolation
   pinned: boolean;
+  favorite?: boolean;   // starred favourite note
   fileName?: string;  // attached primary file (file-note)
   filePath?: string;  // absolute URI in documentDirectory/files/
   fileKind?: string;  // ext: md|txt|pdf|swift|...
@@ -91,4 +94,5 @@ export interface Preferences {
   notifyReview: boolean;      // daily 12:00 resurfaced-note notification
   reviewIntervalDays: number;
   reviewMinWords: number;
+  smartCollections: SmartCollection[]; // custom smart collections
 }

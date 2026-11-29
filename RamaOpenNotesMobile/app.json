@@ -2,14 +2,15 @@
   "expo": {
     "name": "Rama Open Notes",
     "slug": "rama-open-notes",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.ramaopennotes.app",
-      "buildNumber": "2026112801",
+      "buildNumber": "2026112802",
       "supportsTablet": true,
+      "userInterfaceStyle": "automatic",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Rama Open Notes uses the microphone to record voice memos and journal entries.",
         "NSPhotoLibraryUsageDescription": "Rama Open Notes lets you attach photos from your library to notes."
@@ -24,7 +25,12 @@
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ],
       "package": "com.ramaopennotesandroid.app",
-      "versionCode": 2026112801
+      "versionCode": 2026112802,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundColor": "#0F172A",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -58,23 +64,8 @@
           ]
         }
       ],
-      [
-        "react-native-android-widget",
-        {
-          "widgets": [
-            {
-              "name": "QuickNoteWidget",
-              "label": "Rama Quick Actions",
-              "description": "Open notes, journal, sketch, or settings",
-              "minWidth": "110dp",
-              "minHeight": "110dp",
-              "resizeMode": "none",
-              "targetCellWidth": 2,
-              "targetCellHeight": 2
-            }
-          ]
-        }
-      ],
+      "./plugins/withQuickNoteWidget.js",
+      "./plugins/withNoteListWidgets.js",
       "./plugins/withAppShortcuts.js",
       "expo-sharing",
       "expo-asset",

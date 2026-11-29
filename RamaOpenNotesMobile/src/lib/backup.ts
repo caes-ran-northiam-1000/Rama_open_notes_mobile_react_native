@@ -10,6 +10,7 @@ import {
   type BackupCipherEnvelope,
 } from "./backupCrypto.ts";
 import type { Folder, Note, NoteRevision, Preferences } from "./types.ts";
+import type { SmartCollection } from "./smartCollections.ts";
 import { normalizeTags } from "./tags.ts";
 
 export const BACKUP_APP_NAME = "Rama Open Notes";
@@ -318,7 +319,7 @@ const DEFAULT_PREFS: Preferences = {
   streakFreeze: false, autoBackup: false, backupDirUri: "", lastBackupAt: 0,
   lastManualBackupAt: 0, lastManualRestoreAt: 0, notifyOnThisDay: true,
   notifyStreakRisk: true, notifyWeeklyReport: true, notifyReview: true,
-  reviewIntervalDays: 7, reviewMinWords: 50,
+  reviewIntervalDays: 7, reviewMinWords: 50, smartCollections: [],
 };
 
 function normalizePrefs(value: unknown): Preferences {
@@ -360,6 +361,27 @@ function normalizePrefs(value: unknown): Preferences {
       folder: search.folder === undefined || search.folder === null || search.folder === "" ? null : stringValue(search.folder, "saved search folder", 500),
       tag: search.tag === undefined || search.tag === null || search.tag === "" ? null : stringValue(search.tag, "saved search tag", 60),
       archived: booleanValue(search.archived, "saved search archived", false),
+    };
+  });
+
+  const smartCollections = arrayValue(raw.smartCollections, "prefs.smartCollections", 50).map((item, i) => {
+    const c = recordValue(item, `prefs.smartCollections[${i}]`);
+    const rules = arrayValue(c.rules, `prefs.smartCollections[${i}].rules`, 20).map((rule, j) => {
+      const r = recordValue(rule, `prefs.smartCollections[${i}].rules[${j}]`);
+      const type = stringValue(r.type, "collection rule type", 30);
+      const operator = stringValue(r.operator, "collection rule operator", 30);
+      const value = r.value;
+      if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
+        invalid("collection rule value");
+      }
+      return { type: type as SmartCollection["rules"][number]["type"], operator: operator as SmartCollection["rules"][number]["operator"], value };
+    });
+    return {
+      id: stringValue(c.id, "collection id", 80),
+      name: stringValue(c.name, "collection name", 120),
+      icon: stringValue(c.icon, "collection icon", 60, "albums-outline"),
+      rules,
+      ...(c.color !== undefined ? { color: stringValue(c.color, "collection color", 40) } : {}),
     };
   });
 
@@ -418,6 +440,7 @@ function normalizePrefs(value: unknown): Preferences {
     notifyReview: booleanValue(raw.notifyReview, "prefs.notifyReview", true),
     reviewIntervalDays,
     reviewMinWords,
+    smartCollections,
   };
   return sanitizePrefs(prefs);
 }

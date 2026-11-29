@@ -5,6 +5,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useStore } from "../lib/useStore";
 import { useTheme, useHeaderInset } from "../lib/hooks";
 import { STRINGS } from "../lib/strings";
+import { extractTasks } from "../lib/tasks";
 
 interface TaskItem { text: string; noteId: string; noteTitle: string; done: boolean }
 
@@ -17,10 +18,10 @@ export default function TasksScreen() {
     const o: TaskItem[] = [], d: TaskItem[] = [];
     for (const n of store.activeNotes()) {
       if (n.locked || n.fileName || n.incognito) continue;
-      n.body.split("\n").forEach((l) => {
-        const m = /^[-*+]\s+\[([ xX])\]\s+(.*)$/.exec(l.trim());
-        if (m) (m[1].toLowerCase() === "x" ? d : o).push({ text: m[2], noteId: n.id, noteTitle: n.title || "Untitled", done: m[1].toLowerCase() === "x" });
-      });
+      const title = n.title || "Untitled";
+      for (const task of extractTasks(n)) {
+        (task.completed ? d : o).push({ text: task.text, noteId: n.id, noteTitle: title, done: task.completed });
+      }
     }
     return { open: o, done: d };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -45,8 +46,8 @@ export default function TasksScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: headerInset }}>
-      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingBottom: 10 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => router.back()} hitSlop={10}><Ionicons name="chevron-back" size={24} color={t.text} /></Pressable>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingBottom: 5 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => router.back()} hitSlop={10} style={{ minWidth: 34, minHeight: 32, alignItems: "center", justifyContent: "center" }}><Ionicons name="chevron-back" size={22} color={t.text} /></Pressable>
         <Text accessibilityRole="header" style={{ color: t.text, fontSize: 18, fontWeight: "700", marginLeft: 8 }}>{STRINGS.tasksTitle}</Text>
         <Text style={{ color: t.sub, fontSize: 13, marginLeft: 8 }}>{open.length} open · {done.length} done</Text>
       </View>

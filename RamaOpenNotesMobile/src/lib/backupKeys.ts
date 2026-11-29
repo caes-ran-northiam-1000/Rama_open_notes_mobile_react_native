@@ -1,7 +1,7 @@
 import CryptoJS from "crypto-js";
 
-const DEVICE_KEY = "@rama/backup/device-key/v1";
-const LEGACY_KEYS = "@rama/backup/legacy-passcode-hashes/v1";
+const DEVICE_KEY = "rama.backup.device-key.v1";
+const LEGACY_KEYS = "rama.backup.legacy-passcode-hashes.v1";
 let deviceKeyPromise: Promise<string> | null = null;
 
 async function secureStore() {

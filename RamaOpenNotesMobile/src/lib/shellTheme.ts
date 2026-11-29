@@ -26,16 +26,6 @@ export const SHELL_THEMES: ShellTheme[] = [
   { id: "citrus", name: "Citrus", mode: "light", colors: { window: "#fffdf4", sidebar: "#f5f0d8", card: "#fffff9", border: "#e4dcb4", text: "#2a2610", muted: "#7a7344", accent: "#c26a00" } },
 ];
 
-export const COLOR_FILTERS = [
-  { id: "none", name: "None" },
-  { id: "grayscale", name: "Grayscale" },
-  { id: "sepia", name: "Sepia" },
-  { id: "invert", name: "Invert" },
-  { id: "protanopia", name: "Protanopia" },
-  { id: "deuteranopia", name: "Deuteranopia" },
-  { id: "tritanopia", name: "Tritanopia" },
-] as const;
-export type FilterId = (typeof COLOR_FILTERS)[number]["id"];
 
 export function themeById(id: string): ShellTheme {
   return SHELL_THEMES.find((t) => t.id === id) ?? SHELL_THEMES[3]; // daylight

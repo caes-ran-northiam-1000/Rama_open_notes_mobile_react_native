@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { View, Text, TextInput, Pressable, StyleSheet, ScrollView, Alert, Modal, Share, Image, KeyboardAvoidingView, Platform, Animated, Linking, ActivityIndicator, Dimensions , FlatList, AppState, BackHandler } from "react-native";
 import { router, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -11,13 +11,14 @@ import * as ScreenCapture from "expo-screen-capture";
 import { useStore } from "../../lib/useStore";
 import { useTheme, useHeaderInset } from "../../lib/hooks";
 import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../../lib/noteColors";
-import { MarkdownView } from "../../components/MarkdownText";
+import { MarkdownView, renderInline } from "../../components/MarkdownText";
 import { isTextKind, writeFileNote, KIND_ICONS, kindOf, isAudioKind, isImageKind, saveImageToDisk, downscaleImageUri, saveImageUriToDisk } from "../../lib/fileNotes";
 import { MOODS, moodTag, JOURNAL_FOLDER, GUIDED_FLOWS, HABIT_TEMPLATE } from "../../lib/journal";
 import { Note, NoteFile } from "../../lib/types";
 import { success, warn } from "../../lib/haptics";
 import { uid } from "../../lib/id";
-import { useAudioRecorder, useAudioPlayer, useAudioPlayerStatus, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync } from "expo-audio";
+import { nowPlaying } from "../../lib/nowPlaying";
+import { useAudioRecorder, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync } from "expo-audio";
 import { ensurePermission, scheduleReminder, cancelReminder } from "../../lib/notifications";
 import { LockScreen } from "../../components/LockScreen";
 import { hashPasscode, verifyPasscode, newPinSalt } from "../../lib/cryptoNotes";
@@ -32,6 +33,10 @@ import { PendingAutosave } from "../../lib/autosave";
 import { expandTemplate } from "../../lib/template";
 import { normalizeTags } from "../../lib/tags";
 import { isSafeImageUrl, isSafeLinkUrl } from "../../lib/safeUrl";
+import { tokenizeCode, getTokenColor } from "../../lib/syntaxHighlight";
+import { useSpeechToText } from "../../lib/speechToText";
+import { extractNoteLinks, findBacklinks } from "../../lib/noteLinks";
+import { BUILTIN_TEMPLATES } from "../../lib/templates";
 
 export default function NoteEditorScreen() {
   const { id, record } = useLocalSearchParams<{ id: string; record?: string }>();
@@ -41,6 +46,15 @@ export default function NoteEditorScreen() {
   const scale = 1;
   const note = store.note(id);
   const [title, setTitle] = useState(note?.title ?? "");
+  const [titleEdit, setTitleEdit] = useState(false);
+  const [richMode, setRichMode] = useState(false);
+  const [editBlock, setEditBlock] = useState<number | null>(null);
+  const [editText, setEditText] = useState("");
+  const [widgetPreview, setWidgetPreview] = useState<any>(null);
+  const [audioPreview, setAudioPreview] = useState<{ uri: string; name: string } | null>(null);
+  const [fileOpts, setFileOpts] = useState<NoteFile | null>(null);
+  const [filePreview, setFilePreview] = useState<{ name: string; text: string } | null>(null);
+  const [, setBlockSel] = useState({ start: 0, end: 0 });
   const [body, setBody] = useState(note?.body ?? "");
   const [folder, setFolder] = useState(note?.folder ?? "");
   const [tags, setTags] = useState(note?.tags.join(", ") ?? "");
@@ -48,6 +62,7 @@ export default function NoteEditorScreen() {
   const [pinned, setPinned] = useState(note?.pinned ?? false);
   const [showMeta, setShowMeta] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [splitView, setSplitView] = useState(false);
   const [paraFocus, setParaFocus] = useState(false);
   const [images, setImages] = useState<string[]>(note?.images ?? []);
   const [files, setFiles] = useState<NoteFile[]>(note?.files ?? []);
@@ -65,15 +80,13 @@ export default function NoteEditorScreen() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [fmtOpen, setFmtOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [storeSaveFailed, setStoreSaveFailed] = useState(false);
-  const [fileSaveFailed, setFileSaveFailed] = useState(false);
   const [savingExit, setSavingExit] = useState(false);
   const [allowExit, setAllowExit] = useState(false);
   const [slashOpen, setSlashOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findIdx, setFindIdx] = useState(0);
+  const [dictationOpen, setDictationOpen] = useState(false);
   const [readProg, setReadProg] = useState(0);
   const [viewerImg, setViewerImg] = useState<string | null>(null);
   const [viewerIdx, setViewerIdx] = useState(0);
@@ -86,15 +99,20 @@ export default function NoteEditorScreen() {
   const [recWave, setRecWave] = useState<number[]>([]);
   const recTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const waveTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const audioFile = [...files].reverse().find((f) => (f.mime ?? "").startsWith("audio/") || /\.(m4a|mp3|wav|aac|ogg)$/i.test(f.path));
+  const audioFiles = files.filter((f) => isAudioKind(f.mime ?? kindOf(f.name ?? f.path)) || (f.mime ?? "").startsWith("audio/") || /\.(m4a|mp3|wav|aac|ogg)$/i.test(f.path));
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
   const [readingMode, setReadingMode] = useState(false);
   const [typewriter, setTypewriter] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [showExitBtn, setShowExitBtn] = useState(false);
   const [readZoom, setReadZoom] = useState(1);
-  const [savedFlash, setSavedFlash] = useState(false);
   const [autosave] = useState(() => new PendingAutosave<Note>());
+  const speechToText = useSpeechToText();
+  const openWikiLink = (title: string) => {
+    const want = title.trim().toLowerCase();
+    const target = store.notes.find((n) => n.title.toLowerCase() === want);
+    if (target && target.id !== id) router.push(`/note/${target.id}`);
+  };
   const bodyRef = useRef<any>(null);
   const scrollRef = useRef<any>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -104,7 +122,6 @@ export default function NoteEditorScreen() {
   const fileWriteVersion = useRef(0);
   const mounted = useRef(true);
   const recorderRef = useRef(recorder);
-  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTap = useRef<number>(0);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pinchDist = useRef(0);
@@ -112,13 +129,6 @@ export default function NoteEditorScreen() {
 
   const clearSaveTimer = () => {
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
-  };
-  const showSaved = () => {
-    setSaving(false);
-    setStoreSaveFailed(false);
-    setSavedFlash(true);
-    if (savedTimer.current) clearTimeout(savedTimer.current);
-    savedTimer.current = setTimeout(() => setSavedFlash(false), 1600);
   };
   const commitPending = async (touch = false) => {
     do {
@@ -131,19 +141,13 @@ export default function NoteEditorScreen() {
   const flushPending = async (touch = false) => {
     clearSaveTimer();
     if (mounted.current) {
-      setSaving(true);
-      setSavedFlash(false);
     }
     try {
       await commitPending(touch);
       if (!mounted.current) return;
-      showSaved();
     } catch (error) {
       if (mounted.current) {
-        setSaving(false);
-        setStoreSaveFailed(true);
-        setSavedFlash(false);
-        // Keep the failed patch queued and retry without interrupting typing.
+            // Keep the failed patch queued and retry without interrupting typing.
         // A newer edit may already have scheduled an earlier debounce retry.
         if (!saveTimer.current) {
           saveTimer.current = setTimeout(() => {
@@ -160,14 +164,8 @@ export default function NoteEditorScreen() {
     const path = note?.filePath;
     if (!path || !isTextKind(note.fileKind ?? kindOf(note.fileName ?? ""))) return;
     const version = ++fileWriteVersion.current;
-    // Backing-file I/O stays off the typing path, but failures are no longer silent.
-    void writeFileNote(path, content).then(() => {
-      if (mounted.current && version === fileWriteVersion.current) setFileSaveFailed(false);
-    }).catch(() => {
-      if (mounted.current && version === fileWriteVersion.current) {
-        setFileSaveFailed(true);
-        setSavedFlash(false);
-      }
+    void writeFileNote(path, content).catch(() => {
+      if (mounted.current && version === fileWriteVersion.current) void writeFileNote(path, content).catch(() => {});
     });
   };
   const persistAll = () => {
@@ -188,7 +186,6 @@ export default function NoteEditorScreen() {
     if (exitSave.current) return;
     exitSave.current = true;
     setSavingExit(true);
-    setSaving(true);
     void persistAllRef.current().then(() => {
       if (!mounted.current) return;
       setAllowExit(true);
@@ -199,7 +196,6 @@ export default function NoteEditorScreen() {
       if (!mounted.current) return;
       exitSave.current = false;
       setSavingExit(false);
-      setSaving(false);
       Alert.alert("Couldn't save note", "Keep the note open and try again.");
     });
   }, []);
@@ -209,7 +205,7 @@ export default function NoteEditorScreen() {
   useLayoutEffect(() => {
     disablePreventionRef.current = disablePreventRemove;
   }, [disablePreventRemove]);
-  const overlayOpen = !!(folderModal || showHistory || mergePicker || tplOpen || lockModal || outlineOpen || menuOpen || viewerImg || fileMenu || findOpen || fmtOpen);
+  const overlayOpen = !!(folderModal || showHistory || mergePicker || tplOpen || lockModal || outlineOpen || menuOpen || viewerImg || fileMenu || findOpen || fmtOpen || dictationOpen || titleEdit || widgetPreview || audioPreview || fileOpts || filePreview);
   useEffect(() => {
     if (Platform.OS !== "android" || allowExit || overlayOpen || !(hasExitContent || savingExit)) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -220,15 +216,6 @@ export default function NoteEditorScreen() {
     return () => sub.remove();
   }, [allowExit, overlayOpen, hasExitContent, savingExit, saveBeforeExit]);
 
-  const saveNow = () => {
-    void persistAll().then(() => {
-      if (mounted.current) success();
-    }).catch(() => {
-      if (!mounted.current) return;
-      warn();
-      Alert.alert("Couldn't save note", "Your changes are still here and will be retried.");
-    });
-  };
 
   const toggleCheck = (lineIndex: number, checked: boolean) => {
     success();
@@ -300,7 +287,6 @@ export default function NoteEditorScreen() {
   }, []);
   useEffect(() => () => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
-    if (savedTimer.current) clearTimeout(savedTimer.current);
     if (hideTimer.current) clearTimeout(hideTimer.current);
     stopRecTimer();
     void Promise.resolve().then(() => recorderRef.current.stop()).catch(() => {});
@@ -446,9 +432,6 @@ export default function NoteEditorScreen() {
   }, []);
 
   const scheduleSave = (patch: Partial<Note>) => {
-    setSaving(true);
-    setStoreSaveFailed(false);
-    setSavedFlash(false);
     autosave.enqueue(patch);
     clearSaveTimer();
     saveTimer.current = setTimeout(() => {
@@ -518,10 +501,13 @@ export default function NoteEditorScreen() {
   };
 
   const menuItems: { icon: string; label: string; danger?: boolean; onPress: () => void }[] = [
-    { icon: preview ? "create" : "eye-outline", label: preview ? "Edit" : "Preview", onPress: () => setPreview((v) => !v) },
+    { icon: preview ? "create" : "eye-outline", label: preview ? "Edit" : "Preview", onPress: () => { setPreview((v) => !v); setSplitView(false); } },
+    { icon: splitView ? "layers-outline" : "resize-outline", label: splitView ? "Single view" : "Split view", onPress: () => { setSplitView((v) => !v); setPreview(true); } },
     { icon: "scan-outline", label: paraFocus ? "Paragraph focus: on" : "Paragraph focus", onPress: () => setParaFocus((v) => !v) },
     { icon: showMeta ? "information-circle" : "information-circle-outline", label: "Details", onPress: () => setShowMeta((v) => !v) },
+    { icon: "play-circle-outline", label: "Go to player", onPress: () => { setMenuOpen(false); router.push("/voice"); } },
     { icon: pinned ? "pin" : "pin-outline", label: pinned ? "Unpin" : "Pin", onPress: () => { const nv = !pinned; setPinned(nv); store.updateNote(id, { pinned: nv }); } },
+    { icon: note?.favorite ? "star" : "star-outline", label: note?.favorite ? "Unfavourite" : "Favourite", onPress: () => store.updateNote(id, { favorite: !note?.favorite }) },
     { icon: "albums-outline", label: "Insert template", onPress: () => setTplOpen(true) },
     { icon: "copy-outline", label: "Duplicate", onPress: () => {
       void (async () => {
@@ -622,7 +608,7 @@ export default function NoteEditorScreen() {
         ) : note.filePath && /\.json$/i.test(note.fileName ?? "") && !/\.sketch\.json$/i.test(note.fileName ?? "") ? (
           <JsonViewer uri={note.filePath} />
         ) : note.filePath && /\.(js|jsx|ts|tsx|py|rb|go|rs|java|c|cpp|h|css|html|sh|yml|yaml|xml|sql)$/i.test(note.fileName ?? "") ? (
-          <CodeViewer uri={note.filePath} />
+          <CodeViewer uri={note.filePath} kind={note.fileKind ?? kindOf(note.fileName ?? "")} />
         ) : (note.fileName ?? "").endsWith(".sketch.json") && note.filePath ? (
           <SketchFileViewer uri={note.filePath} />
         ) : note.fileKind === "pdf" ? (
@@ -673,7 +659,7 @@ export default function NoteEditorScreen() {
           onTouchMove={(e) => { const t = e.nativeEvent.touches; if (t.length === 2 && pinchDist.current) { const d = Math.hypot(t[0].pageX - t[1].pageX, t[0].pageY - t[1].pageY); setReadZoom((z) => Math.min(1.6, Math.max(0.7, z * (d / pinchDist.current)))); pinchDist.current = d; } }}>
           <Text style={{ color: t.text, fontSize: 26, fontWeight: "800", fontFamily: "RamaDefault", marginBottom: 4 }}>{title || "Untitled"}</Text>
           {!!folder && <Text style={{ color: t.sub, fontSize: 12, marginBottom: 16 }}>{folder}{tags.trim() ? " · " + tags : ""}</Text>}
-          <View style={{ transform: [{ scale: readZoom }], transformOrigin: "top left" }}><MarkdownView body={body} fontSize={17} /></View>
+          <View style={{ transform: [{ scale: readZoom }], transformOrigin: "top left" }}><MarkdownView body={body} fontSize={17} onWikiLink={openWikiLink} /></View>
         </ScrollView>
         </Pressable>
         <Pressable
@@ -704,18 +690,25 @@ export default function NoteEditorScreen() {
         <Pressable accessibilityRole="button" accessibilityLabel="Save and go back" accessibilityState={{ busy: savingExit }} disabled={savingExit} onPress={() => router.back()} hitSlop={8} style={styles.hbtn}>
           <Ionicons name="chevron-back" size={22} color={t.accent} />
         </Pressable>
-        <Text style={[styles.headerTitle, { color: t.sub }]} numberOfLines={1}>
-          {title || "Untitled"}
-        </Text>
-        {recording && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.danger, marginRight: 6 }} />}{saving ? <Text style={{ color: t.sub, fontSize: 11, marginRight: 2 }}>Saving…</Text> : storeSaveFailed || fileSaveFailed ? <Text style={{ color: t.danger, fontSize: 11, fontWeight: "700", marginRight: 2 }}>Not saved</Text> : savedFlash ? <Text style={{ color: t.accent, fontSize: 11, fontWeight: "700", marginRight: 2 }}>Saved</Text> : null}
-        {audioFile && !recording && <VoiceWidget uri={audioFile.path} t={t} />}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Edit note title"
+          onPress={() => setTitleEdit(true)}
+          style={{ flex: 1, marginLeft: 6, justifyContent: "center" }}
+        >
+          <Text style={[styles.headerTitle, { color: t.sub }]} numberOfLines={1}>
+            {title || "Untitled"}
+          </Text>
+        </Pressable>
+        {recording && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: t.danger, marginRight: 6 }} />}
+        {audioFiles.length > 0 && !recording && <VoiceWidget items={audioFiles.map((f) => ({ uri: f.path, name: f.name ?? "Voice memo" }))} noteId={id} t={t} />}
         {store.prefs.wordGoal > 0 && (
           <Text style={{ color: wordStats.words >= store.prefs.wordGoal ? t.accent : t.sub, fontSize: 10, marginRight: 6, fontVariant: ["tabular-nums"] }}>
             {wordStats.words}/{store.prefs.wordGoal}
           </Text>
         )}
-        <Pressable accessibilityRole="button" accessibilityLabel="Save note now" accessibilityState={{ busy: saving }} onPress={saveNow} hitSlop={8} style={styles.hbtn}>
-          <Ionicons name="checkmark-circle" size={20} color={t.accent} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Formatting tools" accessibilityState={{ expanded: fmtOpen }} onPress={() => setFmtOpen((v) => !v)} hitSlop={8} style={styles.hbtn}>
+          <Ionicons name={fmtOpen ? "chevron-up" : "text-outline"} size={19} color={fmtOpen ? t.accent : t.text} />
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Note actions" accessibilityState={{ expanded: menuOpen }} onPress={() => setMenuOpen((v) => !v)} hitSlop={8} style={styles.hbtn}>
           <Ionicons name="ellipsis-vertical" size={20} color={menuOpen ? t.accent : t.text} />
@@ -729,50 +722,69 @@ export default function NoteEditorScreen() {
         </Pressable>
       )}
 
-      {/* markdown toolbar — collapsed to a single toggle icon by default */}
-      {!focusMode && <View style={[styles.mdBar, { backgroundColor: t.sidebar, borderBottomColor: t.border }]}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Formatting tools" accessibilityState={{ expanded: fmtOpen }} onPress={() => setFmtOpen((v) => !v)} hitSlop={6} style={styles.mdBtn}>
-          <Ionicons name={fmtOpen ? "chevron-down" : "text-outline"} size={17} color={t.text} />
-        </Pressable>
-        {fmtOpen && (<>
-        {([["B","**","bold"],["I","*","italic"],["S","~~","strike"],["</>","`","code"],["H","## ","heading"],["•-","- ","bullet"],["1.","1. ","numbered"],["☐","- [ ] ","checklist"],["—","---\n","rule"],["⊞","__TABLE__","table"]] as const).map(([label, syntax, help]) => (
-          <Pressable key={label} accessibilityRole="button" accessibilityLabel={`Apply ${help} formatting`} onPress={() => applyMarkdown(syntax)} hitSlop={6} style={styles.mdBtn}>
-            <Text style={{ color: t.text, fontSize: 14, fontWeight: "700" }}>{label}</Text>
+      {/* markdown toolbar — toggled from the header Aa button; auto-opens while recording */}
+      {!focusMode && (fmtOpen || recording) && (
+        <View style={[styles.mdBar, { backgroundColor: t.sidebar, borderBottomColor: t.border, flexDirection: "column", alignItems: "stretch" }]}>
+        <>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 2, paddingHorizontal: 10, paddingVertical: 6 }}>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={richMode ? "Switch to plain text editor" : "Switch to rich text editor"}
+            accessibilityState={{ selected: richMode }}
+            onPress={() => { setRichMode((v) => !v); setEditBlock(null); }}
+            hitSlop={6}
+            style={[styles.mdBtn, { borderWidth: 1, borderColor: richMode ? t.accent : t.border, borderRadius: 8 }]}
+          >
+            <Ionicons name={richMode ? "text" : "color-wand-outline"} size={15} color={richMode ? t.accent : t.text} />
           </Pressable>
-        ))}
-        <Pressable accessibilityRole="button" accessibilityLabel="Insert date" onPress={insertDate} hitSlop={6} style={styles.mdBtn}>
-          <Ionicons name="calendar-outline" size={17} color={t.text} />
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Clear formatting" onPress={clearFormat} hitSlop={6} style={styles.mdBtn}>
-          <Ionicons name="remove-circle-outline" size={16} color={t.sub} />
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Attach photos" onPress={pickImages} hitSlop={6} style={styles.mdBtn}>
-          <Ionicons name="image-outline" size={17} color={t.text} />
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Attach files" onPress={attachFile} hitSlop={6} style={styles.mdBtn}>
-          <Ionicons name="attach-outline" size={17} color={t.text} />
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={recording ? "Stop voice recording" : "Start voice recording"} onPress={toggleRecording} hitSlop={6} style={styles.mdBtn}>
-          <Ionicons name={recording ? "stop-circle" : "mic-outline"} size={17} color={recording ? t.danger : t.text} />
-        </Pressable>
-        {recording && (<>
-          {recWave.length > 2 && (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 2, height: 18 }}>
-              {recWave.slice(-24).map((v, i) => <View key={i} style={{ width: 3, height: 4 + v * 14, borderRadius: 1.5, backgroundColor: t.danger }} />)}
-            </View>
+          {/* INSERT */}
+          <Text style={{ color: t.sub, fontSize: 10, fontWeight: "700", letterSpacing: 0.8, alignSelf: "center", marginLeft: 10, marginRight: 4 }}>INSERT</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Insert date card" onPress={() => insertWidget(["::date::"])} hitSlop={6} style={styles.mdBtn}>
+            <Ionicons name="today-outline" size={16} color={t.text} />
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Insert task list card" onPress={() => insertWidget(["::tasks::", "- [ ] ", "- [ ] ", "::end::"])} hitSlop={6} style={styles.mdBtn}>
+            <Ionicons name="checkbox-outline" size={16} color={t.text} />
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Insert code block card" onPress={() => insertWidget(["::code::", "::end::"])} hitSlop={6} style={styles.mdBtn}>
+            <Ionicons name="code-slash-outline" size={16} color={t.text} />
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Insert link card" onPress={() => insertWidget(["::link::https://"])} hitSlop={6} style={styles.mdBtn}>
+            <Ionicons name="link-outline" size={16} color={t.text} />
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Attach photos" onPress={pickImages} hitSlop={6} style={styles.mdBtn}>
+            <Ionicons name="image-outline" size={16} color={t.text} />
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Attach files" onPress={attachFile} hitSlop={6} style={styles.mdBtn}>
+            <Ionicons name="attach-outline" size={16} color={t.text} />
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={recording ? "Stop voice recording" : "Start voice recording"} onPress={toggleRecording} hitSlop={6} style={styles.mdBtn}>
+            <Ionicons name={recording ? "stop-circle" : "mic-outline"} size={16} color={recording ? t.danger : t.text} />
+          </Pressable>
+          {Platform.OS === "web" && (
+            <Pressable accessibilityRole="button" accessibilityLabel="Voice dictation" onPress={() => setDictationOpen(true)} hitSlop={6} style={styles.mdBtn}>
+              <Ionicons name="mic-circle-outline" size={16} color={t.text} />
+            </Pressable>
           )}
-          <Text style={{ color: t.danger, fontSize: 11, fontVariant: ["tabular-nums"], alignSelf: "center" }}>
-            {Math.floor(recSecs / 60)}:{String(recSecs % 60).padStart(2, "0")}{recPaused ? " ‖" : " ●"}
-          </Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={recPaused ? "Resume voice recording" : "Pause voice recording"} onPress={toggleRecPause} hitSlop={6} style={styles.mdBtn}>
-            <Ionicons name={recPaused ? "play" : "pause"} size={15} color={t.text} />
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Discard voice recording" onPress={cancelRecording} hitSlop={6} style={styles.mdBtn}>
-            <Ionicons name="trash-outline" size={15} color={t.danger} />
-          </Pressable>
-        </>)}
-        </>)}
-      </View>}
+          {recording && (<>
+            {recWave.length > 2 && (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 2, height: 18 }}>
+                {recWave.slice(-24).map((v, i) => <View key={i} style={{ width: 3, height: 4 + v * 14, borderRadius: 1.5, backgroundColor: t.danger }} />)}
+              </View>
+            )}
+            <Text style={{ color: t.danger, fontSize: 11, fontVariant: ["tabular-nums"], alignSelf: "center" }}>
+              {Math.floor(recSecs / 60)}:{String(recSecs % 60).padStart(2, "0")}{recPaused ? " ‖" : " ●"}
+            </Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={recPaused ? "Resume voice recording" : "Pause voice recording"} onPress={toggleRecPause} hitSlop={6} style={styles.mdBtn}>
+              <Ionicons name={recPaused ? "play" : "pause"} size={15} color={t.text} />
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Discard voice recording" onPress={cancelRecording} hitSlop={6} style={styles.mdBtn}>
+              <Ionicons name="trash-outline" size={15} color={t.danger} />
+            </Pressable>
+          </>)}
+        </ScrollView>
+        </>
+      </View>)}
 
       {/* slash command popup — "/" prefix on current line, filters as you type */}
       {slashOpen && !preview && (() => {
@@ -847,17 +859,39 @@ export default function NoteEditorScreen() {
               </PressableScale>
             </ScrollView>
           )}
-          <TextInput
-            accessibilityLabel="Note title"
-            style={[styles.titleInput, { color: t.text, fontSize: 22 * scale }]}
-            placeholder="Title"
-            placeholderTextColor={t.sub}
-            value={title}
-            onChangeText={(v) => { setTitle(v); scheduleSave({ title: v }); }}
-          />
-          {preview ? (
+          {splitView ? (
+            <View style={{ flexDirection: "row", flex: 1, gap: 12 }}>
+              <TextInput
+                accessibilityLabel="Note body"
+                ref={bodyRef}
+                style={[styles.bodyInput, { flex: 1, color: t.text, fontSize: 16 * scale, lineHeight: 24 * scale, ...(note?.filePath && isTextKind(note.fileKind ?? kindOf(note.fileName ?? "")) && !["md","markdown","txt"].includes(note.fileKind ?? kindOf(note.fileName ?? "")) ? { fontFamily: "Menlo", fontSize: 14 } : {}) }]}
+                placeholder="Start writing…"
+                placeholderTextColor={t.sub}
+                value={body}
+                onChangeText={(v) => { setBody(v); scheduleSave({ body: v }); const ls = v.slice(0, selection.start).split("\n").pop() ?? ""; setSlashOpen(ls.startsWith("/")); }}
+                onSelectionChange={(e) => setSelection(e.nativeEvent.selection)}
+                onBlur={() => setSelection((s) => s.end > s.start ? { start: s.end, end: s.end } : s)}
+                autoCorrect={store.prefs.autoCorrect}
+                spellCheck={store.prefs.autoCorrect}
+                autoCapitalize="sentences"
+                onKeyPress={(e) => {
+                  const k = e.nativeEvent.key;
+                  if (k === "Escape") { if (focusMode) setFocusMode(false); if (findOpen) setFindOpen(false); }
+                }}
+                multiline
+                textAlignVertical="top"
+              />
+              <View style={[styles.bodyInput, { flex: 1, backgroundColor: t.sidebar, borderRadius: 8, padding: 12 }]}>
+                {body.trim() ? <MarkdownView body={body} onToggleCheck={toggleCheck} fontSize={14} focusPara={paraFocus ? Math.max(0, body.slice(0, selection.start).split(/\n\s*\n/).length - 1) : -1} onWikiLink={openWikiLink} /> : <Text style={{ color: t.sub }}>Nothing to preview</Text>}
+              </View>
+            </View>
+          ) : preview ? (
             <View style={styles.bodyInput}>
-              {body.trim() ? <MarkdownView body={body} onToggleCheck={toggleCheck} fontSize={16} focusPara={paraFocus ? Math.max(0, body.slice(0, selection.start).split(/\n\s*\n/).length - 1) : -1} /> : <Text style={{ color: t.sub }}>Nothing to preview</Text>}
+              {body.trim() ? <MarkdownView body={body} onToggleCheck={toggleCheck} fontSize={16} focusPara={paraFocus ? Math.max(0, body.slice(0, selection.start).split(/\n\s*\n/).length - 1) : -1} onWikiLink={openWikiLink} /> : <Text style={{ color: t.sub }}>Nothing to preview</Text>}
+            </View>
+          ) : richMode ? (
+            <View style={styles.bodyInput}>
+              {renderRichDoc()}
             </View>
           ) : (
             <TextInput
@@ -883,6 +917,28 @@ export default function NoteEditorScreen() {
           )}
         </View>
 
+        {docWidgets().length > 0 && (
+          <View style={{ marginTop: 14 }}>
+            <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 0.8, marginBottom: 8 }}>WIDGETS</Text>
+            {docWidgets().map((w) => (
+              <Pressable
+                key={w.key}
+                accessibilityRole="button"
+                accessibilityLabel="Widget options"
+                accessibilityHint="Long press to delete this widget"
+                onPress={() => setWidgetPreview(w)}
+                onLongPress={() => Alert.alert("Remove widget?", undefined, [
+                  { text: "Delete", style: "destructive", onPress: () => deleteWidget(w) },
+                  { text: "Cancel", style: "cancel" },
+                ])}
+                delayLongPress={350}
+              >
+                {w.type === "date" ? <DateCard t={t} /> : w.type === "tasks" ? <TaskCard items={w.items!} t={t} onToggle={(k) => toggleTaskItem(w.start!, k)} onAdd={w.onAdd!} /> : w.type === "link" ? <LinkCard url={w.code!} t={t} /> : <CodeCard code={w.code!} lang={w.lang!} t={t} />}
+              </Pressable>
+            ))}
+          </View>
+        )}
+
         {files.length > 0 && (
           <View style={{ marginTop: 12, gap: 6 }}>
             {files.map((f) => (
@@ -890,17 +946,32 @@ export default function NoteEditorScreen() {
                 <Ionicons name="document-outline" size={16} color={t.accent} />
                 <Text style={{ color: t.text, fontSize: 13, flex: 1 }} numberOfLines={1}>{f.name}</Text>
                 {isAudioKind(f.mime ?? kindOf(f.name)) && <FileAudioPlay uri={f.path} t={t} />}
-                <Pressable accessibilityRole="button" accessibilityLabel={`Share ${f.name}`} onPress={async () => { try { if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(f.path); } catch {} }} hitSlop={6} style={styles.mdBtn}>
-                  <Ionicons name="share-outline" size={15} color={t.sub} />
-                </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${f.name}`} onPress={() => removeFile(f.id)} hitSlop={6} style={styles.mdBtn}>
-                  <Ionicons name="close" size={15} color={t.danger} />
-                </Pressable>
+                {isAudioKind(f.mime ?? kindOf(f.name)) ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Options for ${f.name}`}
+                    onPress={() => setFileOpts(f)}
+                    hitSlop={6}
+                    style={styles.mdBtn}
+                  >
+                    <Ionicons name="ellipsis-horizontal" size={16} color={t.sub} />
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Options for ${f.name}`}
+                    onPress={() => setFileOpts(f)}
+                    hitSlop={6}
+                    style={styles.mdBtn}
+                  >
+                    <Ionicons name="ellipsis-horizontal" size={16} color={t.sub} />
+                  </Pressable>
+                )}
               </View>
             ))}
           </View>
         )}
-        {images.length > 0 && <PhotoGrid images={images} onOpen={(i) => { setViewerIdx(i); setViewerImg(images[i]); }} onRemove={removeImage} onShare={shareImage} t={t} />}
+        {images.length > 0 && <PhotoGrid images={images} onOpen={(i) => { setViewerIdx(i); setViewerImg(images[i]); }} t={t} />}
         <View style={{ alignItems: "center", marginTop: 14, gap: 4 }}>
           <Text style={{ color: t.sub, fontSize: 10, fontWeight: "700", letterSpacing: 1, textTransform: "uppercase" }}>∑ stats</Text>
           <Text style={{ color: t.sub, fontSize: 11 }}>
@@ -1009,7 +1080,7 @@ export default function NoteEditorScreen() {
             <Pressable style={{ backgroundColor: t.card, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, padding: 8, maxHeight: "60%" }} onPress={(e) => e.stopPropagation()}>
               <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 4 }}>INSERT TEMPLATE</Text>
               <ScrollView>
-                {[...TEMPLATES_ED, ...store.prefs.customTemplates.map((ct) => ({ name: ct.name, icon: "star-outline", body: ct.body }))].map((tp) => (
+                {[...TEMPLATES_ED, ...BUILTIN_TEMPLATES.filter((bt) => !TEMPLATES_ED.some((e) => e.name === bt.name)).map((bt) => ({ name: bt.name, icon: bt.icon, body: bt.body })), ...store.prefs.customTemplates.map((ct) => ({ name: ct.name, icon: "star-outline", body: ct.body }))].map((tp) => (
                   <PressableScale accessibilityRole="button" key={tp.name} onPress={() => {
                     setTplOpen(false);
                     const expanded = expandTemplate(tp.body);
@@ -1072,6 +1143,225 @@ export default function NoteEditorScreen() {
                 </Pressable>;
               })}
             </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* voice dictation modal */}
+      {/* file options — themed bottom sheet */}
+      <Modal accessibilityViewIsModal visible={fileOpts !== null} transparent animationType="fade" onRequestClose={() => setFileOpts(null)}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close file options"
+          style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "flex-end" }}
+          onPress={() => setFileOpts(null)}
+        >
+          <Pressable
+            accessible={false}
+            accessibilityViewIsModal
+            style={{ backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 32 }}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <Text accessibilityRole="header" style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, marginBottom: 10 }} numberOfLines={1}>
+              {(fileOpts?.name ?? "FILE").toUpperCase()}
+            </Text>
+            {fileOpts && (() => {
+              const fm = fileOpts;
+              const mime = fm.mime ?? "";
+              const kind = kindOf(fm.name);
+              const isAudio = isAudioKind(mime) || mime.startsWith("audio/") || isAudioKind(kind);
+              const isText = isTextKind(kind) || mime.startsWith("text/") || ["application/json","application/xml","application/javascript"].includes(mime);
+              const share = async () => { try { if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(fm.path); } catch {} setFileOpts(null); };
+              const importFileNote = () => {
+                const n = store.createNote({ title: (fm.name ?? "file").replace(/\.[^.]+$/, ""), fileName: fm.name, filePath: fm.path, fileKind: kind, folder: folder ?? undefined });
+                setFileOpts(null); router.push(`/note/${n.id}`);
+              };
+              const importTextNote = async () => {
+                try {
+                  const txt = await FileSystem.readAsStringAsync(fm.path);
+                  const n = store.createNote({ title: (fm.name ?? "note").replace(/\.[^.]+$/, ""), body: txt.slice(0, 200000), folder: folder ?? undefined });
+                  setFileOpts(null); router.push(`/note/${n.id}`);
+                } catch { setFileOpts(null); }
+              };
+              const previewText = async () => {
+                try {
+                  const txt = await FileSystem.readAsStringAsync(fm.path);
+                  setFilePreview({ name: fm.name ?? "Preview", text: txt.slice(0, 100000) });
+                } catch { /* unreadable */ }
+                setFileOpts(null);
+              };
+              const opts: { icon: string; label: string; danger?: boolean; fn: () => void }[] = [
+                ...(isAudio ? [
+                  { icon: "play-circle-outline", label: "Preview", fn: () => { router.push(`/voice?note=${id}&uri=${encodeURIComponent(fm.path)}`); setFileOpts(null); } },
+                  { icon: "musical-notes-outline", label: "Open player", fn: () => { router.push(`/voice?uri=${encodeURIComponent(fm.path)}`); setFileOpts(null); } },
+                ] : isText ? [
+                  { icon: "eye-outline", label: "Preview", fn: () => { void previewText(); } },
+                  { icon: "document-text-outline", label: "Import as Textual Note", fn: () => { void importTextNote(); } },
+                ] : []),
+                { icon: "share-outline", label: "Share", fn: () => { void share(); } },
+                { icon: "document-outline", label: "Import as File Note", fn: importFileNote },
+                { icon: "trash-outline", label: "Remove from note", danger: true, fn: () => { removeFile(fm.id); setFileOpts(null); } },
+              ];
+              return opts.map((a) => (
+                <Pressable
+                  key={a.label}
+                  accessibilityRole="button"
+                  accessibilityLabel={a.label}
+                  onPress={a.fn}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 13 }}
+                >
+                  <Ionicons name={a.icon as any} size={19} color={a.danger ? t.danger : t.accent} />
+                  <Text style={{ color: a.danger ? t.danger : t.text, fontSize: 15, flex: 1 }}>{a.label}</Text>
+                  <Ionicons name="chevron-forward" size={15} color={t.sub} />
+                </Pressable>
+              ));
+            })()}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* text file preview */}
+      <Modal accessibilityViewIsModal visible={filePreview != null} transparent animationType="fade" onRequestClose={() => setFilePreview(null)}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close file preview"
+          style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.55)", alignItems: "center", justifyContent: "center", padding: 24 }}
+          onPress={() => setFilePreview(null)}
+        >
+          <Pressable accessible={false} accessibilityViewIsModal style={{ width: "100%", maxWidth: 480, maxHeight: "80%", backgroundColor: t.bg, borderRadius: 16, padding: 16 }} onPress={(e) => e.stopPropagation()}>
+            <Text accessibilityRole="header" style={{ color: t.text, fontSize: 15, fontWeight: "700", marginBottom: 10 }} numberOfLines={1}>{filePreview?.name}</Text>
+            <ScrollView style={{ maxHeight: 420 }}>
+              <Text style={{ color: t.text, fontSize: 13, fontFamily: "Menlo", lineHeight: 19 }}>{filePreview?.text}</Text>
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* inline audio preview */}
+      <Modal accessibilityViewIsModal visible={audioPreview != null} transparent animationType="slide" onRequestClose={() => setAudioPreview(null)}>
+        <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: headerInset + 10, paddingHorizontal: 20, paddingBottom: 30 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 16 }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close audio preview" onPress={() => setAudioPreview(null)} hitSlop={8} style={{ minWidth: 34, minHeight: 32, alignItems: "center", justifyContent: "center" }}>
+              <Ionicons name="chevron-down" size={22} color={t.text} />
+            </Pressable>
+            <Text style={{ color: t.text, fontSize: 15, fontWeight: "700", flex: 1 }} numberOfLines={1}>{audioPreview?.name}</Text>
+          </View>
+          {audioPreview && <AudioNotePlayer uri={audioPreview.uri} name={audioPreview.name} />}
+        </View>
+      </Modal>
+
+      {/* widget preview */}
+      <Modal accessibilityViewIsModal visible={widgetPreview != null} transparent animationType="fade" onRequestClose={() => setWidgetPreview(null)}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close widget preview"
+          style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.55)", alignItems: "center", justifyContent: "center", padding: 24 }}
+          onPress={() => setWidgetPreview(null)}
+        >
+          <Pressable accessible={false} accessibilityViewIsModal style={{ width: "100%", maxWidth: 420 }} onPress={(e) => e.stopPropagation()}>
+            {widgetPreview?.type === "date" && <DateCard t={t} />}
+            {widgetPreview?.type === "tasks" && <TaskCard items={widgetPreview.items ?? []} t={t} onToggle={() => {}} onAdd={() => {}} />}
+            {widgetPreview?.type === "code" && <CodeCard code={widgetPreview.code ?? ""} lang={widgetPreview.lang ?? ""} t={t} />}
+            {widgetPreview?.type === "link" && <LinkCard url={widgetPreview.code ?? ""} t={t} />}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* title editor — capsule popup */}
+      <Modal accessibilityViewIsModal visible={titleEdit} transparent animationType="fade" onRequestClose={() => setTitleEdit(false)}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close title editor"
+          style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", alignItems: "center", justifyContent: "center", padding: 32 }}
+          onPress={() => setTitleEdit(false)}
+        >
+          <Pressable
+            accessible={false}
+            accessibilityViewIsModal
+            style={{
+              width: "100%", maxWidth: 380,
+              backgroundColor: t.card, borderRadius: 28,
+              borderWidth: StyleSheet.hairlineWidth, borderColor: t.border,
+              paddingHorizontal: 18, paddingVertical: 10,
+            }}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+              <Ionicons name="create-outline" size={16} color={t.sub} style={{ marginTop: 11 }} />
+              <TextInput
+                accessibilityLabel="Note title"
+                style={{ flex: 1, color: t.text, fontSize: 15, paddingVertical: 8, maxHeight: 140 }}
+                placeholder="Untitled"
+                placeholderTextColor={t.sub}
+                value={title}
+                onChangeText={(v) => { setTitle(v); scheduleSave({ title: v }); }}
+                autoFocus
+                selectTextOnFocus
+                multiline
+                scrollEnabled
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Save title"
+                onPress={() => setTitleEdit(false)}
+                hitSlop={8}
+                style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+              >
+                <Ionicons name="checkmark-circle" size={22} color={t.accent} />
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal accessibilityViewIsModal visible={dictationOpen} transparent animationType="fade" onRequestClose={() => { setDictationOpen(false); speechToText.stopListening(); }}>
+        <Pressable style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center", padding: 24 }} onPress={() => { setDictationOpen(false); speechToText.stopListening(); }}>
+          <Pressable style={{ width: "100%", borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, backgroundColor: t.card, padding: 20 }} onPress={(e) => e.stopPropagation()}>
+            <Text style={{ color: t.text, fontSize: 16, fontWeight: "600", marginBottom: 12 }}>Voice Dictation</Text>
+            {!speechToText.isAvailable && <Text style={{ color: t.sub, fontSize: 13, marginBottom: 12 }}>Speech recognition not available on this device</Text>}
+            <View style={{ minHeight: 80, backgroundColor: t.sidebar, borderRadius: 8, padding: 12, marginBottom: 12 }}>
+              <Text style={{ color: t.text, fontSize: 14 }}>
+                {speechToText.transcript || (speechToText.isListening ? "Listening..." : "Tap microphone to start")}
+              </Text>
+            </View>
+            {speechToText.error && <Text style={{ color: t.danger, fontSize: 12, marginBottom: 8 }}>{speechToText.error}</Text>}
+            <View style={{ flexDirection: "row", justifyContent: "center", gap: 12, marginBottom: 14 }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={speechToText.isListening ? "Stop dictation" : "Start dictation"}
+                onPress={async () => {
+                  if (speechToText.isListening) {
+                    speechToText.stopListening();
+                  } else {
+                    await speechToText.startListening();
+                  }
+                }}
+                hitSlop={8}
+                style={{ padding: 12, borderRadius: 24, backgroundColor: speechToText.isListening ? t.danger : t.accent }}
+              >
+                <Ionicons name={speechToText.isListening ? "stop" : "mic"} size={24} color="#fff" />
+              </Pressable>
+            </View>
+            <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 10 }}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Cancel dictation" onPress={() => { setDictationOpen(false); speechToText.stopListening(); }} style={{ minHeight: 44, justifyContent: "center", paddingVertical: 8, paddingHorizontal: 14 }}><Text style={{ color: t.sub }}>Cancel</Text></Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Insert transcribed text"
+                onPress={() => {
+                  if (speechToText.transcript) {
+                    const newBody = body.slice(0, selection.start) + speechToText.transcript + body.slice(selection.end);
+                    setBody(newBody);
+                    scheduleSave({ body: newBody });
+                    speechToText.resetTranscript();
+                  }
+                  setDictationOpen(false);
+                  speechToText.stopListening();
+                }}
+                style={{ minHeight: 44, justifyContent: "center", paddingVertical: 8, paddingHorizontal: 14 }}
+              >
+                <Text style={{ color: t.accent, fontWeight: "600" }}>Insert</Text>
+              </Pressable>
+            </View>
           </Pressable>
         </Pressable>
       </Modal>
@@ -1198,6 +1488,28 @@ export default function NoteEditorScreen() {
               );
             })()}
 
+            {(() => {
+              const backlinks = findBacklinks(id, store.notes.filter((n) => !n.deletedAt));
+              const outgoing = extractNoteLinks(body);
+              if (!backlinks.length && !outgoing.length) return null;
+              return (
+                <>
+                  <Text style={[styles.metaLabel, { color: t.sub, marginTop: 14 }]}>LINKS</Text>
+                  {backlinks.length > 0 && (
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                      {backlinks.slice(0, 12).map((n) => (
+                        <Pressable accessibilityRole="button" key={n.id} onPress={() => router.push(`/note/${n.id}`)} style={[styles.chip, { borderColor: t.border }]}>
+                          <Text style={{ color: t.accent, fontSize: 12 }}>{n.title || "Untitled"}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  )}
+                  {outgoing.length > 0 && (
+                    <Text style={{ color: t.sub, fontSize: 12, marginTop: 6 }}>{outgoing.length} outgoing link{outgoing.length === 1 ? "" : "s"}</Text>
+                  )}
+                </>
+              );
+            })()}
             <Pressable onPress={() => {
               Alert.alert("Save as template", "Save current body as a reusable template?", [
                 { text: "Cancel", style: "cancel" },
@@ -1425,23 +1737,7 @@ export default function NoteEditorScreen() {
     } catch { /* ignore */ }
   }
 
-  function clearFormat() {
-    const { start, end } = selection;
-    const sel = body.slice(start, end);
-    const cleaned = sel.replace(/\*\*|\*|~~|`|^#+\s|^-\s|^\d+\.\s/gm, "");
-    const next = body.slice(0, start) + cleaned + body.slice(end);
-    setBody(next); scheduleSave({ body: next });
-    setSelection({ start, end: start + cleaned.length });
-  }
 
-  function insertDate() {
-    const stamp = new Date().toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
-    const { start, end } = selection;
-    const ins = stamp + " ";
-    const next = body.slice(0, start) + ins + body.slice(end);
-    setBody(next); scheduleSave({ body: next });
-    setSelection({ start: start + ins.length, end: start + ins.length });
-  }
   async function pickImages() {
     const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.9, base64: false, allowsMultipleSelection: true, selectionLimit: 30 });
     if (res.canceled || !res.assets?.length) return;
@@ -1484,12 +1780,20 @@ export default function NoteEditorScreen() {
     const { start, end } = selection;
     const sel = body.slice(start, end);
     let next: string;
-    if (["## ", "- ", "1. ", "- [ ] "].includes(syntax)) {
+    if (["# ", "## ", "### ", "> ", "- ", "1. ", "- [ ] "].includes(syntax)) {
       // line-prefix syntaxes: insert at start of current line
       const lineStart = body.lastIndexOf("\n", start - 1) + 1;
       next = body.slice(0, lineStart) + syntax + body.slice(lineStart);
       setBody(next); scheduleSave({ body: next });
       setSelection({ start: start + syntax.length, end: end + syntax.length });
+      return;
+    }
+    if (syntax === "LINK") {
+      const txt = sel || "link text";
+      next = body.slice(0, start) + "[" + txt + "](url)" + body.slice(end);
+      setBody(next); scheduleSave({ body: next });
+      const caret = start + txt.length + 3;
+      setSelection({ start: caret, end: caret + 3 });
       return;
     }
     if (syntax === "---\n") {
@@ -1519,6 +1823,201 @@ export default function NoteEditorScreen() {
     setBody(next); scheduleSave({ body: next });
     const caret = start + open.length + sel.length + close.length;
     setSelection({ start: caret, end: caret });
+  }
+
+  /** In rich mode, format buttons apply to the block being edited. */
+
+  // MARK: rich block editor — renders markdown blocks formatted; tap a block to edit its raw line
+  function richLines(): string[] { return body.split("\n"); }
+  function commitBlock(i: number, text: string) {
+    const lines = body.split("\n");
+    if (i >= 0 && i < lines.length) lines.splice(i, 1, ...text.split("\n"));
+    const next = lines.join("\n");
+    setBody(next); scheduleSave({ body: next });
+    setEditBlock(null);
+  }
+  function toggleTaskLine(i: number, line: string) {
+    const done = /^- \[[xX]\]/.test(line);
+    commitBlock(i, done ? line.replace(/^- \[[xX]\]\s*/, "- [ ] ") : line.replace(/^- \[ \]\s*/, "- [x] "));
+  }
+  function renderRichBlock(line: string, i: number) {
+    const key = `rb${i}`;
+    if (editBlock === i) {
+      return (
+        <TextInput
+          key={key}
+          accessibilityLabel={`Edit block ${i + 1}`}
+          style={{ color: t.text, fontSize: 16, lineHeight: 24, paddingVertical: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}
+          value={editText}
+          onChangeText={setEditText}
+          onSelectionChange={(e) => setBlockSel(e.nativeEvent.selection)}
+          autoFocus
+          onBlur={() => commitBlock(i, editText)}
+          multiline
+          blurOnSubmit={false}
+          textAlignVertical="top"
+        />
+      );
+    }
+    const task = line.match(/^- \[([ xX])\]\s?(.*)$/);
+    if (task) {
+      const checked = task[1].toLowerCase() === "x";
+      return (
+        <Pressable key={key} onPress={() => toggleTaskLine(i, line)} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, paddingVertical: 4 }}>
+          <Ionicons name={checked ? "checkbox" : "square-outline"} size={18} color={checked ? t.accent : t.sub} style={{ marginTop: 2 }} />
+          <Text style={{ color: checked ? t.sub : t.text, fontSize: 16, lineHeight: 24, textDecorationLine: checked ? "line-through" : "none", flex: 1 }}>
+            {renderInline(task[2], key, "", undefined, openWikiLink)}
+          </Text>
+        </Pressable>
+      );
+    }
+    const h = line.match(/^(#{1,3})\s+(.*)$/);
+    if (h) {
+      const size = h[1].length === 1 ? 24 : h[1].length === 2 ? 20 : 17;
+      return (
+        <Pressable key={key} onPress={() => { setEditBlock(i); setEditText(line); setBlockSel({ start: line.length, end: line.length }); }} style={{ paddingVertical: 5 }}>
+          <Text style={{ color: t.text, fontSize: size, fontWeight: "700", lineHeight: size + 6 }}>
+            {renderInline(h[2], key, "", undefined, openWikiLink)}
+          </Text>
+        </Pressable>
+      );
+    }
+    const quote = line.match(/^>\s?(.*)$/);
+    if (quote) {
+      return (
+        <Pressable key={key} onPress={() => { setEditBlock(i); setEditText(line); setBlockSel({ start: line.length, end: line.length }); }} style={{ borderLeftWidth: 3, borderLeftColor: t.accent, paddingLeft: 10, paddingVertical: 4, marginVertical: 2 }}>
+          <Text style={{ color: t.sub, fontSize: 15, lineHeight: 22, fontStyle: "italic" }}>
+            {renderInline(quote[1], key, "", undefined, openWikiLink)}
+          </Text>
+        </Pressable>
+      );
+    }
+    if (/^---+\s*$/.test(line)) {
+      return <View key={key} style={{ height: StyleSheet.hairlineWidth, backgroundColor: t.border, marginVertical: 8 }} />;
+    }
+    const bullet = line.match(/^[-*]\s+(.*)$/);
+    const num = line.match(/^(\d+)\.\s+(.*)$/);
+    if (bullet || num) {
+      const content = bullet ? bullet[1] : num![2];
+      const marker = bullet ? "•" : num![1] + ".";
+      return (
+        <Pressable key={key} onPress={() => { setEditBlock(i); setEditText(line); setBlockSel({ start: line.length, end: line.length }); }} style={{ flexDirection: "row", paddingVertical: 4 }}>
+          <Text style={{ color: t.accent, fontSize: 16, width: 24, lineHeight: 24 }}>{marker}</Text>
+          <Text style={{ color: t.text, fontSize: 16, lineHeight: 24, flex: 1 }}>
+            {renderInline(content, key, "", undefined, openWikiLink)}
+          </Text>
+        </Pressable>
+      );
+    }
+    return (
+      <Pressable key={key} onPress={() => { setEditBlock(i); setEditText(line); setBlockSel({ start: line.length, end: line.length }); }} style={{ paddingVertical: 4 }}>
+        <Text style={{ color: t.text, fontSize: 16, lineHeight: 24 }}>
+          {line.trim() ? renderInline(line, key, "", undefined, openWikiLink) : " "}
+        </Text>
+      </Pressable>
+    );
+  }
+
+  function insertWidget(wlines: string[]) {
+    const { start, end } = selection;
+    const ins = (start > 0 && body[start - 1] !== "\n" ? "\n" : "") + wlines.join("\n") + "\n";
+    const next = body.slice(0, start) + ins + body.slice(end);
+    setBody(next); scheduleSave({ body: next });
+    const caret = start + ins.length;
+    setSelection({ start: caret, end: caret });
+    setEditBlock(null);
+  }
+  function toggleTaskItem(taskStart: number, itemIdx: number) {
+    const lines = body.split("\n");
+    const li = taskStart + 1 + itemIdx;
+    if (!/^- \[[ xX]\]/.test(lines[li] ?? "")) return;
+    lines[li] = lines[li].replace(/^- \[([ xX])\]/, (_m, c) => (c.toLowerCase() === "x" ? "- [ ]" : "- [x]"));
+    const next = lines.join("\n");
+    setBody(next); scheduleSave({ body: next });
+  }
+  function docWidgets(): { key: string; type: "date" | "tasks" | "code" | "link"; start?: number; end?: number; items?: string[]; code?: string; lang?: string; onAdd?: () => void }[] {
+    const lines = richLines();
+    const out: any[] = [];
+    let i = 0;
+    while (i < lines.length) {
+      const trimmed = lines[i].trim();
+      if (trimmed === "::date::") { out.push({ key: "d" + i, type: "date", start: i, end: i + 1 }); i++; continue; }
+      if (trimmed === "::tasks::") {
+        const items: string[] = []; let j = i + 1;
+        while (j < lines.length && /^- \[[ xX]\]/.test(lines[j])) { items.push(lines[j]); j++; }
+        if (j < lines.length && lines[j].trim() === "::end::") j++;
+        const startIdx = i;
+        out.push({ key: "t" + i, type: "tasks", start: startIdx, end: j, items, onAdd: () => { const ls = body.split("\n"); ls.splice(j, 0, "- [ ] "); const n = ls.join("\n"); setBody(n); scheduleSave({ body: n }); } });
+        i = j; continue;
+      }
+      if (trimmed.startsWith("::link::")) {
+        out.push({ key: "l" + i, type: "link", start: i, end: i + 1, code: trimmed.slice(8).trim() });
+        i++; continue;
+      }
+      if (trimmed.startsWith("::link::")) {
+        out.push(<LinkCard key={"l" + i} url={trimmed.slice(8).trim()} t={t} />); i++; continue;
+      }
+      if (/^::code/.test(trimmed)) {
+        const lang = trimmed.slice(6).trim(); const buf: string[] = []; let j = i + 1;
+        while (j < lines.length && lines[j].trim() !== "::end::") { buf.push(lines[j]); j++; }
+        out.push({ key: "c" + i, type: "code", start: i, end: j + 1, code: buf.join("\n"), lang });
+        i = j + 1; continue;
+      }
+      i++;
+    }
+    return out;
+  }
+
+  function deleteWidget(w: { start?: number; end?: number }) {
+    if (w.start == null || w.end == null) return;
+    const lines = body.split("\n");
+    lines.splice(w.start, w.end - w.start);
+    // collapse trailing blank lines left behind
+    while (lines.length > 1 && lines[lines.length - 1].trim() === "" && lines[lines.length - 2].trim() === "") lines.pop();
+    const next = lines.join("\n");
+    setBody(next); scheduleSave({ body: next });
+    success();
+  }
+
+  function renderRichDoc() {
+    const lines = richLines();
+    const out: React.ReactNode[] = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (trimmed === "::date::") { out.push(<DateCard key={"d" + i} t={t} />); i++; continue; }
+      if (trimmed === "::tasks::") {
+        const items: string[] = [];
+        let j = i + 1;
+        while (j < lines.length && /^- \[[ xX]\]/.test(lines[j])) { items.push(lines[j]); j++; }
+        if (j < lines.length && lines[j].trim() === "::end::") j++;
+        const startIdx = i;
+        out.push(
+          <TaskCard
+            key={"t" + i}
+            items={items}
+            t={t}
+            onToggle={(k) => toggleTaskItem(startIdx, k)}
+            onAdd={() => { const ls = body.split("\n"); ls.splice(j, 0, "- [ ] "); const n = ls.join("\n"); setBody(n); scheduleSave({ body: n }); }}
+          />
+        );
+        i = j; continue;
+      }
+      if (trimmed.startsWith("::link::")) {
+        out.push(<LinkCard key={"l" + i} url={trimmed.slice(8).trim()} t={t} />); i++; continue;
+      }
+      if (/^::code/.test(trimmed)) {
+        const lang = trimmed.slice(6).trim();
+        const buf: string[] = [];
+        let j = i + 1;
+        while (j < lines.length && lines[j].trim() !== "::end::") { buf.push(lines[j]); j++; }
+        out.push(<CodeCard key={"c" + i} code={buf.join("\n")} lang={lang} t={t} />);
+        i = j + 1; continue;
+      }
+      out.push(renderRichBlock(line, i)); i++;
+    }
+    return out;
   }
 }
 
@@ -1633,8 +2132,8 @@ export function noteToHtml(title: string, body: string): string {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingTop: 0, paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth },
-  hbtn: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingTop: 0, paddingBottom: 5, borderBottomWidth: StyleSheet.hairlineWidth },
+  hbtn: { minWidth: 34, minHeight: 32, alignItems: "center", justifyContent: "center" },
   menuPanel: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, minWidth: 200, paddingVertical: 4, elevation: 12 },
   menuItem: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44, paddingHorizontal: 14, paddingVertical: 11 },
   headerTitle: { flex: 1, fontSize: 14, marginLeft: 6 },
@@ -1689,25 +2188,48 @@ function JsonViewer({ uri }: { uri: string }) {
 }
 
 const CODE_RE = /(\/\/[^\n]*|#[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\b\d+\b|\b(?:const|let|var|function|return|if|else|for|while|import|export|from|class|def|try|catch|async|await|new|true|false|null|undefined|SELECT|FROM|WHERE|INSERT|INTO|VALUES)\b)/g;
-function CodeViewer({ uri }: { uri: string }) {
+const LANG_BY_EXT: Record<string, string> = {
+  js: "javascript", jsx: "javascript", mjs: "javascript", cjs: "javascript",
+  ts: "typescript", tsx: "typescript", py: "python", java: "java", css: "css", htm: "html", html: "html",
+};
+
+function CodeViewer({ uri, kind }: { uri: string; kind?: string }) {
   const t = useTheme();
-  const [lines, setLines] = useState<string[] | null>(null);
-  useEffect(() => { readText(uri).then((txt) => setLines(txt.split("\n"))); }, [uri]);
-  if (!lines) return <ActivityIndicator color="#64748B" />;
+  const [txt, setTxt] = useState<string | null>(null);
+  useEffect(() => { readText(uri).then(setTxt); }, [uri]);
+  if (txt === null) return <ActivityIndicator color="#64748B" />;
+  const ext = (kind ?? uri.split(".").pop() ?? "").toLowerCase();
+  const lang = LANG_BY_EXT[ext];
+  const dark = t.dark === true;
+  const nodes: React.ReactNode[] = [];
+  if (lang) {
+    let line = 1;
+    const pushLineNo = (key: string) => nodes.push(<Text key={key} style={{ color: t.sub, marginRight: 10 }}>{String(line++).padStart(3)}</Text>);
+    pushLineNo("ln0");
+    tokenizeCode(txt, lang).forEach((tok, i) => {
+      const color = getTokenColor(tok.type, dark ? "dark" : "light");
+      const segs = tok.value.split("\n");
+      segs.forEach((seg, si) => {
+        if (si > 0) { nodes.push("\n"); pushLineNo(`ln${i}_${si}`); }
+        if (seg) nodes.push(<Text key={`t${i}_${si}`} style={{ color }}>{seg}</Text>);
+      });
+    });
+  } else {
+    let line = 1;
+    txt.split("\n").forEach((l, i) => {
+      nodes.push(<Text key={`r${i}`} style={{ color: t.sub, marginRight: 10 }}>{String(line++).padStart(3)}</Text>);
+      l.split(CODE_RE).forEach((part, j) => {
+        const isKw = /^(const|let|var|function|return|if|else|for|while|import|export|from|class|def|try|catch|async|await|new|true|false|null|undefined|SELECT|FROM|WHERE|INSERT|INTO|VALUES)$/.test(part);
+        const isStr = /^["']/.test(part);
+        const isCom = /^[/#]/.test(part);
+        const isNum = /^\d+$/.test(part);
+        nodes.push(<Text key={`p${i}_${j}`} style={{ color: isKw ? "#C084FC" : isStr ? "#4ADE80" : isCom ? "#64748B" : isNum ? "#FBBF24" : t.text }}>{part}</Text>);
+      });
+      nodes.push("\n");
+    });
+  }
   return <ScrollView horizontal contentContainerStyle={{ padding: 12 }}>
-    {lines.map((l, i) => (
-      <Text key={i} style={{ fontFamily: "Menlo", fontSize: 12, lineHeight: 18, color: t.text }}>
-        <Text style={{ color: t.sub, marginRight: 10 }}>{String(i + 1).padStart(3)}</Text>
-        {l.split(CODE_RE).map((part, j) => {
-          const isKw = /^(const|let|var|function|return|if|else|for|while|import|export|from|class|def|try|catch|async|await|new|true|false|null|undefined|SELECT|FROM|WHERE|INSERT|INTO|VALUES)$/.test(part);
-          const isStr = /^["']/.test(part);
-          const isCom = /^[/#]/.test(part);
-          const isNum = /^\d+$/.test(part);
-          return <Text key={j} style={{ color: isKw ? "#C084FC" : isStr ? "#4ADE80" : isCom ? "#64748B" : isNum ? "#FBBF24" : t.text }}>{part}</Text>;
-        })}
-        {"\n"}
-      </Text>
-    ))}
+    <Text style={{ fontFamily: "Menlo", fontSize: 12, lineHeight: 18, color: t.text }}>{nodes}</Text>
   </ScrollView>;
 }
 
@@ -1715,7 +2237,7 @@ function SketchFileViewer({ uri }: { uri: string }) {
   const [strokes, setStrokes] = useState<Stroke[] | null>(null);
   useEffect(() => { loadSketch(uri).then(setStrokes); }, [uri]);
   if (strokes === null) return <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}><ActivityIndicator color="#64748B" /></View>;
-  return <SketchCanvas strokes={strokes} color="#000" width={0} />;
+  return <SketchCanvas strokes={strokes} color="#000" width={2} tool="pen" />;
 }
 
 function PdfViewer({ uri }: { uri: string }) {
@@ -1748,62 +2270,64 @@ function PdfViewer({ uri }: { uri: string }) {
 }
 
 
-function VoiceWidget({ uri, t }: { uri: string; t: any }) {
-  const player = useAudioPlayer({ uri });
-  const status = useAudioPlayerStatus(player);
-  const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+function VoiceWidget({ items, noteId, t }: { items: { uri: string; name: string }[]; noteId?: string; t: any }) {
+  const np = useSyncExternalStore(nowPlaying.subscribe, nowPlaying.get);
+  const anyPlaying = items.some((it) => it.uri === np.track?.uri) && np.playing;
+  const cur = items.find((it) => it.uri === np.track?.uri) ?? items[0];
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginRight: 4 }}>
-      <Pressable onPress={() => { try { if (status.playing) player.pause(); else player.play(); } catch {} }} hitSlop={8} style={{ padding: 6 }}>
-        <Ionicons name={status.playing ? "pause" : "play"} size={15} color={t.accent} />
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Play voice memos, ${items.length} attached`}
+        onPress={() => router.push(`/voice?note=${noteId ?? ""}&uri=${encodeURIComponent(cur?.uri ?? "")}`)}
+        hitSlop={8}
+        style={{ flexDirection: "row", alignItems: "center", gap: 4, marginRight: 4, padding: 6 }}
+      >
+        <Ionicons name={anyPlaying ? "pause-circle" : "play-circle-outline"} size={18} color={t.accent} />
+        {items.length > 1 && <Text style={{ color: t.sub, fontSize: 10 }}>{items.length}</Text>}
       </Pressable>
-      <Text style={{ color: t.sub, fontSize: 10, fontVariant: ["tabular-nums"] }}>{fmt(status.currentTime ?? 0)}/{fmt(status.duration ?? 0)}</Text>
-    </View>
+    </>
   );
 }
 
 
 function FileAudioPlay({ uri, t }: { uri: string; t: any }) {
-  const player = useAudioPlayer({ uri });
-  const status = useAudioPlayerStatus(player);
-  const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      <Pressable onPress={() => { try { if (status.playing) player.pause(); else player.play(); } catch {} }} hitSlop={6} style={{ padding: 4 }}>
-        <Ionicons name={status.playing ? "pause" : "play"} size={14} color={t.accent} />
-      </Pressable>
-      <Text style={{ color: t.sub, fontSize: 10, fontVariant: ["tabular-nums"] }}>{fmt(status.currentTime ?? 0)}/{fmt(status.duration ?? 0)}</Text>
-    </View>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Open audio player"
+      onPress={() => router.push(`/voice?note=&uri=${encodeURIComponent(uri)}`)}
+      hitSlop={6}
+      style={{ padding: 4 }}
+    >
+      <Ionicons name="play-circle-outline" size={16} color={t.accent} />
+    </Pressable>
   );
 }
 
-function AudioNotePlayer({ uri }: { uri: string }) {
+function AudioNotePlayer({ uri, name }: { uri: string; name?: string }) {
   const t = useTheme();
-  const player = useAudioPlayer({ uri });
-  const status = useAudioPlayerStatus(player);
+  const np = useSyncExternalStore(nowPlaying.subscribe, nowPlaying.get);
   const [barW, setBarW] = useState(0);
   const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-  useEffect(() => {
-    // ensure playback isn't muted by the silent switch
-    setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => {});
-    return () => { try { player.pause(); } catch {} };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const dur = status.duration ?? 0;
-  const frac = dur > 0 ? Math.min(1, (status.currentTime ?? 0) / dur) : 0;
+  useEffect(() => { nowPlaying.play(uri, name ?? "Voice memo"); }, [uri]); // eslint-disable-line react-hooks/exhaustive-deps
+  const isCur = np.track?.uri === uri;
+  const playing = isCur && np.playing;
+  const pos = isCur ? np.position : 0;
+  const dur = isCur ? np.duration : 0;
+  const frac = dur > 0 ? Math.min(1, pos / dur) : 0;
   return (
     <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 14 }}>
-      <Ionicons name="musical-notes" size={64} color={t.accent} />
-      <Pressable onPress={() => { try { if (status.playing) player.pause(); else player.play(); } catch {} }}
+      <Pressable onPress={() => nowPlaying.toggle()}
         style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: t.accent, alignItems: "center", justifyContent: "center" }}>
-        <Ionicons name={status.playing ? "pause" : "play"} size={30} color="#fff" />
+        <Ionicons name={playing ? "pause" : "play"} size={30} color="#fff" />
       </Pressable>
       <Pressable style={{ width: "100%", height: 26, justifyContent: "center" }}
         onLayout={(e) => setBarW(e.nativeEvent.layout.width)}
         onPress={(e) => {
           if (!barW || !dur) return;
           const x = Math.min(Math.max(e.nativeEvent.locationX, 0), barW);
-          try { player.seekTo((x / barW) * dur); } catch {}
+          nowPlaying.seek((x / barW) * dur);
         }}>
         <View style={{ height: 4, borderRadius: 2, backgroundColor: t.border, overflow: "hidden" }}>
           <View style={{ height: 4, width: `${frac * 100}%`, backgroundColor: t.accent }} />
@@ -1811,19 +2335,105 @@ function AudioNotePlayer({ uri }: { uri: string }) {
       </Pressable>
       <View style={{ flexDirection: "row", gap: 10 }}>
         {[0.75, 1, 1.25, 1.5, 2].map((sp) => (
-          <Pressable key={sp} onPress={() => { try { (player as any).setPlaybackRate?.(sp); } catch {} }} hitSlop={6}
+          <Pressable key={sp} onPress={() => nowPlaying.setRate(sp)} hitSlop={6}
             style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, borderWidth: 1, borderColor: t.border }}>
             <Text style={{ color: t.sub, fontSize: 11 }}>{sp}×</Text>
           </Pressable>
         ))}
       </View>
-      <Text style={{ color: t.sub, fontSize: 13, fontVariant: ["tabular-nums"] }}>{fmt(status.currentTime ?? 0)} / {fmt(dur)}</Text>
+      <Text style={{ color: t.sub, fontSize: 13, fontVariant: ["tabular-nums"] }}>{fmt(pos)} / {fmt(dur)}</Text>
     </View>
   );
 }
 
 
-function PhotoGrid({ images, onOpen, onRemove, onShare, t }: { images: string[]; onOpen: (i: number) => void; onRemove: (i: number) => void; onShare?: (uri: string) => void; t: any }) {
+/** Date widget card — live date display. */
+function DateCard({ t }: { t: any }) {
+  const d = new Date();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: t.accent + "14", borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: t.accent + "44", padding: 12, marginVertical: 6 }}>
+      <Ionicons name="today" size={20} color={t.accent} />
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: t.sub, fontSize: 10, fontWeight: "700", letterSpacing: 0.8 }}>DATE</Text>
+        <Text style={{ color: t.text, fontSize: 15, fontWeight: "600" }}>{d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</Text>
+      </View>
+    </View>
+  );
+}
+
+/** Expandable task-list widget card. */
+function TaskCard({ items, t, onToggle, onAdd }: { items: string[]; t: any; onToggle: (i: number) => void; onAdd: () => void }) {
+  const [open, setOpen] = useState(true);
+  const done = items.filter((l) => /^- \[[xX]\]/.test(l)).length;
+  return (
+    <View style={{ backgroundColor: t.card, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, marginVertical: 6, overflow: "hidden" }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Task list, ${done} of ${items.length} done`} onPress={() => setOpen((v) => !v)} style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: 12 }}>
+        <Ionicons name="checkbox" size={18} color={t.accent} />
+        <Text style={{ color: t.text, fontSize: 14, fontWeight: "700", flex: 1 }}>Tasks</Text>
+        <Text style={{ color: t.sub, fontSize: 12 }}>{done}/{items.length}</Text>
+        <Ionicons name={open ? "chevron-up" : "chevron-down"} size={16} color={t.sub} />
+      </Pressable>
+      {open && (
+        <View style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
+          {items.map((l, k) => {
+            const m = l.match(/^- \[([ xX])\]\s?(.*)$/);
+            if (!m) return null;
+            const checked = m[1].toLowerCase() === "x";
+            return (
+              <Pressable key={k} accessibilityRole="checkbox" accessibilityState={{ checked }} onPress={() => onToggle(k)} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, paddingVertical: 5 }}>
+                <Ionicons name={checked ? "checkbox" : "square-outline"} size={17} color={checked ? t.accent : t.sub} style={{ marginTop: 2 }} />
+                <Text style={{ color: checked ? t.sub : t.text, fontSize: 15, lineHeight: 22, textDecorationLine: checked ? "line-through" : "none", flex: 1 }}>{m[2]}</Text>
+              </Pressable>
+            );
+          })}
+          <Pressable accessibilityRole="button" accessibilityLabel="Add task" onPress={onAdd} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 6 }}>
+            <Ionicons name="add" size={15} color={t.sub} />
+            <Text style={{ color: t.sub, fontSize: 13 }}>Add task</Text>
+          </Pressable>
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** Link widget card — tap to open URL. */
+function LinkCard({ url, t }: { url: string; t: any }) {
+  const valid = /^https?:\/\//.test(url);
+  const label = valid ? url.replace(/^https?:\/\//, "").split("/")[0] : url || "link";
+  return (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityLabel={`Open link ${label}`}
+      disabled={!valid}
+      onPress={() => { if (valid) Linking.openURL(url).catch(() => {}); }}
+      style={{ flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: t.accent + "14", borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: t.accent + "44", padding: 12, marginVertical: 6 }}
+    >
+      <Ionicons name="link" size={18} color={t.accent} />
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: t.sub, fontSize: 10, fontWeight: "700", letterSpacing: 0.8 }}>LINK</Text>
+        <Text style={{ color: valid ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }} numberOfLines={1}>{label}</Text>
+      </View>
+      {valid && <Ionicons name="open-outline" size={15} color={t.sub} />}
+    </Pressable>
+  );
+}
+
+/** Code block widget card — monospace, copy button. */
+function CodeCard({ code, lang, t }: { code: string; lang: string; t: any }) {
+  return (
+    <View style={{ backgroundColor: "#0F172A", borderRadius: 12, marginVertical: 6, overflow: "hidden" }}>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#1E293B" }}>
+        <Text style={{ color: "#94A3B8", fontSize: 10, fontWeight: "700", letterSpacing: 0.8, flex: 1 }}>{(lang || "code").toUpperCase()}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Copy code" onPress={() => Clipboard.setStringAsync(code).catch(() => {})} hitSlop={8} style={{ padding: 4 }}>
+          <Ionicons name="copy-outline" size={15} color="#94A3B8" />
+        </Pressable>
+      </View>
+      <Text style={{ color: "#E2E8F0", fontFamily: "Menlo", fontSize: 13, lineHeight: 19, padding: 12 }} selectable>{code || " "}</Text>
+    </View>
+  );
+}
+
+function PhotoGrid({ images, onOpen, t }: { images: string[]; onOpen: (i: number) => void; t: any }) {
   const [dims, setDims] = useState<Record<number, { w: number; h: number }>>({});
   useEffect(() => {
     images.forEach((uri, i) => {
@@ -1868,16 +2478,6 @@ function PhotoGrid({ images, onOpen, onRemove, onShare, t }: { images: string[];
                   <Pressable accessibilityRole="button" accessibilityLabel={`Open photo ${i + 1}`} onPress={() => onOpen(i)} style={{ flex: 1 }}>
                     <Image source={{ uri: images[i] }} style={{ width: "100%", height: "100%" }} resizeMode="cover" />
                   </Pressable>
-                  <View style={{ position: "absolute", top: 4, right: 4, flexDirection: "row", gap: 4 }}>
-                    {onShare && (
-                      <Pressable accessibilityRole="button" accessibilityLabel={`Share photo ${i + 1}`} onPress={() => onShare(images[i])} style={{ minWidth: 36, minHeight: 36, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 10 }} hitSlop={6}>
-                        <Ionicons name="share-outline" size={13} color="#fff" />
-                      </Pressable>
-                    )}
-                    <Pressable accessibilityRole="button" accessibilityLabel={`Remove photo ${i + 1}`} onPress={() => onRemove(i)} style={{ minWidth: 36, minHeight: 36, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 10 }} hitSlop={6}>
-                      <Ionicons name="close" size={13} color="#fff" />
-                    </Pressable>
-                  </View>
                 </View>
               );
             })}

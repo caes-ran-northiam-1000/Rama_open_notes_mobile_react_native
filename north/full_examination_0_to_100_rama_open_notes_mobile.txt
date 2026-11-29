@@ -1,0 +1,790 @@
+================================================================================
+FULL CODEBASE EXAMINATION — RAMA OPEN NOTES MOBILE
+File:    full_examination_0_to_100_rama_open_notes_mobile.txt
+Date:    2026-11-24
+Repo:    /Users/northiamran/Desktop/code/Rama_open_notes_mobile_2026_north__00
+App:     RamaOpenNotesMobile/  (Expo SDK ~58 / React Native 0.88 / React 19.3)
+Scope:   Every source file read end-to-end: src/app (10 routes), src/components
+         (6 files), src/lib (22 files), widget/, plugins/, app.json, eas.json,
+         tsconfig, eslint config, package.json, android/ build.gradle, git log.
+================================================================================
+
+--------------------------------------------------------------------------------
+0. EXECUTIVE SUMMARY & SCORECARD
+--------------------------------------------------------------------------------
+Rama Open Notes Mobile is a mature, feature-dense, offline-first note-taking
+app. It is arguably the most ambitious personal project in this workspace:
+folders with nesting, tags, pin/archive/trash with 30-day auto-purge,
+per-note AES-encrypted lock notes, app-level PIN lock with biometrics,
+markdown-lite rendering + editing, voice memos, file-notes with rich viewers
+(PDF/CSV/JSON/code/sketch/audio/image), revision history with LCS diffs,
+journaling suite (prompts, streaks, mood tracking, digests, heatmaps),
+tasks aggregation, a tag graph, duplicate detection, Pomodoro timer,
+Android home-screen widget + app shortcuts, share-sheet intake, 18 shell
+themes + 9 bundled fonts + custom theme packs, two independent backup
+systems (legacy JSON and a hand-rolled ZIP format with optional
+AES-CBC/PBKDF2 passphrase), and haptics/screenshot-warn privacy touches.
+
+Overall grade: 78 / 100  — excellent feature coverage and genuinely careful
+engineering in the store/backup layers, dragged down by a cluster of real
+correctness bugs (revision decryption, incognito filtering, PIN backoff,
+shortcut package mismatch), security weaknesses in the crypto design, and
+missing safe-area handling.
+
+Category scores:
+  Architecture & structure        85/100
+  Feature completeness            92/100
+  Data layer & persistence        80/100
+  Backup/restore system           82/100
+  Security & privacy              62/100
+  Correctness / bugs              68/100
+  Performance at scale            65/100
+  UI/UX polish & accessibility    74/100
+  Testing                          35/100
+  Code quality & conventions      78/100
+  Cross-platform readiness        60/100
+  Documentation & config hygiene  72/100
+
+--------------------------------------------------------------------------------
+1. PROJECT METADATA & REPO HYGIENE
+--------------------------------------------------------------------------------
+package.json
+  name "ramaopennotesmobile", version 1.0.0, private: true, no repository
+  field, no test script (tests exist but cannot be run via npm test).
+  ~45 runtime deps — heavy but justified: expo-* suite, react-native-pdf,
+  react-native-android-widget, react-native-svg, gesture-handler, reanimated,
+  worklets, crypto-js, async-storage. DevDeps: typescript ~6.0.3, eslint 9,
+  eslint-config-expo. No jest/vitest — tests use node:test.
+
+app.json (Expo config)
+  name "Rama Open Notes", slug "rama-open-notes", portrait, automatic UI style.
+  scheme "rama-notes". runtimeVersion policy appVersion; updates.url points at
+  EAS project 3579f656-7d20-4911-8cb9-ed0c97bc1829.
+  android.package = "com.ramaopennotesandroid.app"; permissions:
+  RECORD_AUDIO, MODIFY_AUDIO_SETTINGS, FOREGROUND_SERVICE,
+  FOREGROUND_SERVICE_MEDIA_PLAYBACK. iOS infoPlist has mic + photo-library
+  usage strings (no camera — correct, camera unused).
+  Plugins: expo-router, expo-notifications, image/document pickers, expo-audio,
+  expo-share-intent (very broad androidIntentFilters incl. "*/*"),
+  react-native-android-widget (QuickNoteWidget 2x2), ./plugins/withAppShortcuts.js.
+
+  eas.json extra.eas.build.experimental.ios contains a ShareExtension config
+  with PLACEHOLDER values: bundleIdentifier "undefined.share-extension" and
+  app group "group.undefined" — unfinished iOS share-extension wiring. On iOS
+  this is dead/broken config; share intent is effectively Android-only today.
+
+eas.json: dev/preview APK internal builds, production AAB with autoIncrement,
+submit draft. Sensible.
+
+tsconfig.json: extends expo/tsconfig.base, strict: true,
+allowImportingTsExtensions (needed for the .ts-suffixed imports used in tests
+and zip.ts import "./zip.ts"). src/**/*.test.ts excluded from app typecheck.
+
+.gitignore (repo root): node_modules/, .expo/, dist/, web-build/, *.log,
+.DS_Store, ios/, android/, .env* — correct CNG posture; the android/ directory
+present locally is untracked prebuild output. `git ls-files` inside the app =
+62 tracked files; node_modules NOT tracked. 13 commits; latest "chore: local
+snapshot of pending changes". History shows staged audits ("50-recommendation
+audit", "21-item improvement batch") — this codebase has been iterated hard.
+
+dist/ contains a stale expo export (_expo/, assets/, metadata.json) — ignored
+by git, just local cruft.
+
+AGENTS.md inside RamaOpenNotesMobile: concise, accurate Expo/Router/EAS rules
+("use npx expo install", versioned docs warning). Good.
+
+LICENSE present at repo root.
+
+--------------------------------------------------------------------------------
+2. ARCHITECTURE
+--------------------------------------------------------------------------------
+Stack: Expo Router file-based routing (src/app/*), a singleton NoteStore
+(pub/sub store over AsyncStorage), a module-level theme hook, and a thin
+component kit. No state library (no zustand/redux) — the hand-rolled
+NoteStore + useStore() forceUpdate pattern is simple and works.
+
+Data flow:
+  UI → store.mutate() → in-memory arrays → debounced flushPersist() (250 ms)
+  → AsyncStorage keys @rama/notes/v1 (+backup twin), @rama/folders/v1,
+  @rama/prefs/v1, @rama/revisions/v1.
+  Subscribers re-render via rev counter; screens useMemo on store.rev.
+
+Routing (expo-router, Stack, headerShown:false — all screens draw their own
+headers with hardcoded paddingTop ~50–56):
+  index.tsx        Home: drawer shell, grid/list notes, search, filters,
+                   select mode, import/export, templates, quick switcher,
+                   share-intent intake, folder CRUD, tag rename, smart filters.
+  note/[id].tsx    Modal editor: title/body, markdown toolbar, preview,
+                   slash commands, find, selection format bar, images,
+                   attachments, voice recording, reminders, folders/tags/
+                   color/mood meta, revision history + LCS diff, merge,
+                   split, templates, lock/unlock, focus mode, reading mode,
+                   typewriter, outline, exports (md/html/obsidian/zip),
+                   file-note viewers (CSV/JSON/code/PDF/sketch/audio/image).
+  new.tsx          Deep-link quick capture (rama-notes://new) → create + replace.
+  trash.tsx        Trash list, restore/delete-forever, multi-select, 30-day
+                   purge countdown.
+  settings.tsx     Themes (18 + packs), translucency, colour filters, sort,
+                   folders mgmt, journal stats/heatmap/digest, templates,
+                   statistics, privacy toggles, app lock, both backup systems.
+  sketch.tsx       SVG stroke canvas → .sketch.json file-note.
+  focus.tsx        Pomodoro timer + word-goal readout. ORPHANED ROUTE — no
+                   navigation link anywhere in the app (only reachable via a
+                   hand-typed deep link).
+  tasks.tsx        Cross-note checkbox aggregation (read-only; tap → note).
+  graph.tsx        Static SVG node graph: notes clustered by folder ring,
+                   edges = shared tags (cap 60 nodes / 80 edges).
+  dupes.tsx        Jaccard similarity (>0.85) pairs with merge-into actions.
+  _layout.tsx      Root: font loading, store.load(), reminder re-arm,
+                   journal auto-create, AppState flush + auto-re-lock,
+                   notification-tap deep links, global textScale zoom,
+                   LockScreen gate, Stack registration.
+
+--------------------------------------------------------------------------------
+3. FILE-BY-FILE AUDIT
+--------------------------------------------------------------------------------
+
+== src/lib/types.ts (75 lines) ==
+Clean domain model. Note: id/title/body/folder/tags/color/images/files/
+remindAt(+silent/repeat)/locked/pinHash/pinned/fileName/filePath/fileKind/
+timestamps/deletedAt/archivedAt/incognito. NoteFile, NoteRevision(pinned),
+Folder(name-keyed, parent by name string — no surrogate id), Preferences
+(30+ fields incl. customThemes, journal toggles, backup fields).
+Design note: folders are identified by NAME everywhere — enables the
+name-collision edge cases catalogued below.
+
+== src/lib/store.ts (654 lines) — the heart of the app ==
+Singleton NoteStore. Strengths:
+  • Debounced coalesced persistence (dirty-key set + 250 ms timer) with
+    flushPersist() for backgrounding; writes NOTES_KEY + NOTES_BACKUP_KEY
+    twin (last-good copy used when primary JSON is corrupt — nice resilience).
+  • Locked notes: bodies/titles AES-encrypted at rest inside the SAME blob
+    (encryptField per field, random IV, "enc:v1:" prefix); revisions
+    encrypted too. In-memory they stay decrypted.
+  • Revision engine inside updateNote(): snapshots PREVIOUS content on each
+    change, dedupes against newest revision, caps at 10 + pinned-forever.
+  • Trash: 30-day auto-purge on load with artifact deletion + reminder
+    cancel; archive is a separate never-purge state.
+  • Rich query(): folder-family expansion, advanced search tokens
+    (in:/tag:/has:image/has:file/is:locked/is:pinned/before:/after:),
+    pinned-first + 5 sort modes incl. manual array order.
+  • Folder tree/rename/delete with parent reparenting and note cascade.
+  • Orphan-file scanner/cleaner for documentDirectory images|files.
+  • snapshotState/restoreState rollback used by backup restore.
+  • importJSON: version gate, id-dedup merge, folder union, embedded+v2
+    revision maps, base64→disk image migration, reminder re-arm.
+  • backupNow(): SAF (content://) or filesystem JSON export, optionally
+    AES-encrypted.
+
+  BUGS / CONCERNS:
+  B1. REVISION DECRYPTION NEVER RUNS. In load(), the loop that decrypts
+      revisionsMap entries (lines ~76–81) executes BEFORE revisionsMap is
+      populated from AsyncStorage (lines ~82–83). At that point
+      this.revisionsMap is still {} — so encrypted revisions for locked
+      notes are NEVER decrypted in memory. Consequence: revision history on
+      a locked note displays raw "enc:v1:…" ciphertext. Ordering bug;
+      fix = parse rRaw first, then decrypt.
+  B2. INCognito FILTER IS BROKEN/INCOMPLETE. In query(), the incognito
+      exclusion sits INSIDE `if (q)` (and is literally duplicated —
+      `if (n.incognito) return false;` twice, lines ~464–465). With no
+      search text, incognito notes appear in the normal grid/list like any
+      other note. Incognito only hides them from text search, the quick
+      switcher, the review notification and the heatmap — i.e. the flag is
+      cosmetic almost everywhere it matters.
+  B3. folderFamily()/countFor() are O(F²·N) and called per drawer node per
+      render (see §7 Performance).
+  B4. Folder identity = name string. addFolder permits the SAME name under
+      different parents; renameFolder/deleteFolder/folderFamily then operate
+      on ALL same-named folders at once — rename cascades unexpectedly,
+      deleteFolder reparents using only doomed[0].parent. Works for the
+      common case, fragile for duplicates.
+  B5. backupNow() crypto is weak: CryptoJS.AES.encrypt(inner, passcodeHash)
+      uses the SHA-256 hash STRING as the key — no salt, no KDF (unlike the
+      ZIP backup's PBKDF2-10k). Two divergent backup crypto schemes coexist.
+  B6. exportJSON()/backupNow() serialize this.notes with locked-note bodies
+      DECRYPTED (in-memory state) and include each note's pinHash. Anyone
+      holding an unencrypted export can brute-force the 4–8-digit note PIN
+      offline (salted single-round SHA-256) and decrypt bodies. sanitizePrefs
+      strips the app passcode but nothing strips note.pinHash. Documented
+      behaviour would be "expected for export", but worth flagging loudly.
+  B7. importJSON trusts raw note objects (`...rest` spread) with minimal
+      validation — a hostile/corrupt backup can inject non-array tags
+      (later `.includes` crashes in query), oversized bodies, or bogus
+      field types. Version gate exists; shape validation does not.
+  B8. updateNote() writes revisions for EVERY content change including
+      programmatic merges/restores; revisionsMap is one AsyncStorage blob
+      rewritten wholesale — growth is bounded per-note (10+pinned) but the
+      whole map serializes on every revision persist.
+  B9. moveNoteTo() exists but no UI enables it (see §5 dead code).
+  B10. persist() marks all three keys dirty on every mutation — folders and
+      prefs rewritten even when unchanged; cheap at this scale, noted.
+
+== src/lib/cryptoNotes.ts (44 lines) ==
+newPinSalt (16-byte random hex), hashPasscode = SHA-256("rama:"+salt+":"+pin)
+single-round, legacyHashPasscode for migration, encryptField/decryptField =
+AES (CryptoJS default CBC/PKCS7) with key = SHA-256("noteenc:"+pinHash),
+random 16-byte IV, "enc:v1:" prefix, isEncrypted guard.
+Assessment: correct primitives, WRONG KDF. Both the app passcode and note
+PINs are 4–8 digit numerics behind a single unsalted-iteration SHA-256 —
+offline brute force is trivial (10^4–10^8 space, GPU-seconds). Acceptable
+for casual privacy, not for real secrecy. The note-encryption key being
+derived from pinHash means: steal pinHash (it's in every backup) → brute
+force PIN → decrypt note bodies. No key stretching anywhere.
+
+== src/lib/backup.ts (242 lines) + src/lib/cloudBackup.ts (180 lines) ==
+The serious backup system. backup.ts is PURE (no device APIs — testable):
+  • ZIP container via hand-rolled zip.ts; manifest.json (format/appName/
+    schemaVersion/exportedAt/noteCount/SHA-256 checksum of payload/encrypted
+    flag/attachment metadata) + payload.json + attachments/ entries.
+  • Optional passphrase → AES-CBC with PBKDF2-SHA256, 10 000 iterations,
+    random 8-byte salt + 16-byte IV. Manifest checksum covers the ENCRYPTED
+    payload text (integrity before decrypt — correct order).
+  • inspectBackup: EOCD scan, central-directory walk, per-entry CRC verify,
+    format/appName/schemaVersion checks, typed BackupError codes
+    (invalid-file / unsupported-version / checksum-mismatch /
+    needs-passphrase / wrong-passphrase).
+  • parseBackupPayload: version gate (PAYLOAD_VERSION=2), decrypt-or-parse.
+  • planRestore: pure merge (skip existing ids, union folders, carry
+    revisions for fresh notes only) or replace.
+  • sanitizePrefs strips passcodeHash, pinSalt, backupDirUri, autoBackup,
+    lastBackupAt — device-bound/secret fields never leave the device.
+  • asset indirection: local paths rewritten to "rama-asset://N" keys inside
+    the payload; attachment bytes stored as zip entries — fully portable.
+cloudBackup.ts is the device side: collectPayload deep-copies store state
+and rewrites image/file/filePath URIs to asset keys (data:, file, content,
+absolute paths readable; remote URIs left as-is), exportBackup → cache zip,
+inspectBackupFile, materializeAttachments (writes to documentDirectory
+images|files with uid-prefixed names), rewriteAssetPaths, applyInspectedBackup
+with snapshot→apply→restoreState rollback.
+Assessment: this is the best-engineered part of the codebase — pure core,
+typed errors, integrity checking, rollback. Gaps:
+  • PBKDF2 iterations = 10 000 — below modern guidance (OWASP suggests
+    ~600k for SHA-256); raise to 210 000+.
+  • materializeAttachments writes files BEFORE applyBackup; on failure the
+    files orphan (recoverable via scanOrphans — acceptable, noted).
+  • Merge-restore does not reschedule reminders for pre-existing notes whose
+    remindAt the backup might have changed (merge only touches new ids —
+    consistent, since existing notes are skipped entirely).
+  • Replace mode restores prefs via sanitizePrefs(payload.prefs) — good.
+
+== src/lib/zip.ts (125 lines) ==
+Hand-rolled ZIP: CRC32 table, createZip (method 0 stored, UTF-8 flag,
+central directory, EOCD), readZip (backward EOCD scan ≤64 KiB comment,
+central walk, local-header validation, per-entry CRC check, rejects
+compressed entries), b64ToBytes/bytesToB64.
+Assessment: correct for its contract; both writer and reader are the same
+code so interop is self-consistent. Limits: no deflate support on read
+(backups from other tools using compression are rejected — fine, format is
+proprietary), no ZIP64, byte-at-a-time CRC is O(n) slow for huge attachments
+but fine at note-app scale. bytesToB64 chunking avoids arg-limit blowups —
+careful detail.
+
+== src/lib/fileNotes.ts (95 lines) ==
+Kind taxonomies (text/image/audio/video), importFiles (copy to
+documentDirectory/files, read text bodies), writeFileNote, image index
+(see bug), downscaleImageUri (2048px JPEG q0.85 via expo-image-manipulator),
+saveImageUriToDisk, saveImageToDisk (base64→disk with dedup attempt),
+deleteFileIfLocal (documentDirectory guard — prevents deleting arbitrary
+paths), deleteNoteArtifacts.
+BUG: saveImageToDisk's dedup index (@rama/image-index/v1) is READ but NEVER
+WRITTEN anywhere in the codebase — the index is permanently empty, so
+dedup is dead code. Also the hash covers only the first 64 KiB of base64 +
+length — collisions would return the wrong image even if the index worked.
+Minor: downscaleImageUri only sets width (aspect preserved — OK).
+
+== src/lib/journal.ts (134 lines) ==
+PROMPTS (12 rotating), GUIDED_FLOWS, HABIT_TEMPLATE, JOURNAL_CARD_BODY,
+MOODS + moodTag, promptOfDay (day-of-year mod), timeTemplate (morning/
+midday/evening), journalEntryFor (folder+date then title fallback),
+writingStreak (consecutive-day streak ending today/yesterday + optional
+freeze = one rest day per 7), onThisDay (month-day match, prior years only),
+digestNoteBody (markdown digest: counts, words, streak, top mood, longest
+entry, recent edits).
+Assessment: solid, well-factored pure logic — and it has real unit tests.
+Quirk: `days` Set abuses toDateString cast to number then re-parses —
+works, ugly. Freeze logic: a rest day is allowed only if the day BEFORE the
+cursor is written — roughly correct, edge-casey around week boundaries.
+
+== src/lib/notifications.ts (133 lines) ==
+Channels (default HIGH + silent LOW), handler (banner+list, no sound),
+permission helper, reminder category with Done/Snooze actions,
+scheduleReminder (DATE or repeating CALENDAR trigger; weekly maps JS
+getDay()+1 → expo weekday — correct), scheduleOnThisDay (Sun 18:00),
+scheduleStreakRisk (daily 21:00), scheduleJournalPrompt (daily 9:00,
+re-arm on pref), scheduleWeeklyReport (Sun 19:00), scheduleReview (daily
+12:00 "surprise me"), cancelReminder, onNotificationTap.
+Assessment: clean. Note _layout schedules the four ambient notifications
+UNCONDITIONALLY at every launch — no user-facing opt-out for on-this-day/
+streak-risk/weekly-report/review (only journalPrompt is a pref). Users who
+don't want 4 recurring notifications have no setting to disable them.
+Also every launch re-arms scheduleReminder for EVERY note — O(n) scheduled
+notification churn (idempotent by identifier, but still).
+
+== src/lib/htmlMd.ts (47 lines) ==
+Naive HTML→markdown for clipboard paste: strips script/style/head, pre→
+fenced code, h1-6, li/ul/ol, blockquote, br/p/div, inline strong/em/code/
+del/a, entity decode, blank-line tidy. looksLikeHtml heuristic.
+Assessment: appropriate for paste-sanitization; regex-based so nested/
+malformed HTML degrades gracefully rather than catastrophically.
+
+== src/lib/diff.ts (22 lines) ==
+LCS line diff capped at 400 lines/side → ≤160k-cell DP table. Produces
+same/add/del rows rendered with +/- in revision history. Correct, simple,
+adequately bounded.
+
+== src/lib/strings.ts (93 lines) ==
+i18n-ready STRINGS table (~90 keys). Used in most screens but MANY
+hardcoded English strings remain (settings sections, note editor menu
+labels, index drawer) — partial adoption.
+
+== src/lib/shellTheme.ts (42 lines) ==
+18 hand-tuned light/dark themes (Midnight…Citrus) + 7 colour-accessibility
+filters (grayscale/sepia/invert/protanopia/deuteranopia/tritanopia). Clean
+data module; themeById falls back to Daylight.
+
+== src/lib/hooks.ts + useStore.ts (35 + 8 lines) ==
+useTheme(): resolves pack: custom themes, dark detection (explicit or
+system), translucency → alpha-blended surfaces via hexA, exposes
+bg/card/sidebar/text/sub/border/accent/danger.
+useStore(): subscribe→forceUpdate shim returning the singleton.
+Assessment: minimal and consistent; every component reads theme via hook —
+good discipline. The store.rev-as-memo-dep pattern is documented in code.
+
+== src/lib/fonts.ts (89 lines) ==
+9 selectable fonts (Inter default alias "RamaDefault", Roboto, Merriweather,
+JetBrains Mono, Space Grotesk, Caveat, Montserrat ×3 weights) via
+@expo-google-fonts; useAppFonts loads ALL ~18 faces eagerly.
+applyFontPatch() MONKEY-PATCHES RN.Text and RN.TextInput at module scope,
+injecting fontFamily unless the style already sets one (bold detected via
+fontWeight ≥600). Called at import time AND in _layout effect (patched
+guard). This is a hack — global prototype pollution of core RN components —
+but it's contained, try/catch-guarded, and delivers the "one font everywhere"
+feature without touching 40 files. Fragile across RN upgrades; noted.
+
+== src/lib/template.ts, noteColors.ts, id.ts, haptics.ts (7–22 lines each) ==
+expandTemplate ({{date}}/{{time}}/{{weekday}}), NOTE_COLORS palette +
+keys, uid() (Math.random UUID-v4-shaped — NOT crypto-random; fine for note
+ids, not for secrets), haptics tap/success/warn gated on prefs.haptics.
+
+== src/components/* ==
+MarkdownText.tsx (249): renderInline (bold/italic/strike/mark/code/wiki/
+link/footnote-ref/inline-math + search highlighting via splitHighlight)
+and MarkdownView block renderer: headings, fenced code (tap-to-copy),
+images, pipe tables, blockquotes, checklists (toggle callback), lists,
+hr, paragraphs, $$ display math, footnote DEFINITIONS collected — but
+[^ref] only renders as small "[id]" text; definitions are never displayed
+(footnotes are half-implemented). Regex-driven; solid for the markdown-lite
+dialect the editor produces.
+Animated.tsx (70): PressableScale (0.96 spring), FadeIn, PopIn — used
+pervasively; tasteful.
+Snackbar.tsx (49): context provider, 3.2 s auto-hide, optional action;
+used for nearly all user feedback. Timer not cleared on unmount — minor.
+EdgeFade.tsx (27): expo-linear-gradient edge fades tinted to theme bg.
+LockScreen.tsx (92): PIN pad (4–8 digits), salted hash verify with legacy
+fallback, exponential backoff, biometric shortcut, error/dot UI.
+  SECURITY BUG (see §6): backoff only engages when an entry reaches 8 chars.
+  A wrong 4–7 digit PIN never increments fails and never shows an error —
+  the pad just sits there; an attacker can retry short PINs instantly,
+  forever. Only 8-digit wrong guesses trigger the 1 s→30 s backoff. The
+  correct-PIN path also unlocks at whatever length the real PIN is — so a
+  4-digit PIN is effectively unthrottled.
+Shell.tsx (166): floating title bar + full-screen swipeable drawer page,
+PanResponder edge-swipe (open right, close left), hardware-back handling,
+closeSignal prop, DrawerSection/DrawerItem primitives. TITLEBAR_H=96 and
+paddingTop:50 are HARDCODED — no useSafeAreaInsets anywhere in the app
+(see §7).
+
+== src/app/index.tsx (1023 lines) ==
+The busiest screen. Drawer (folders tree recursive, smart filters, tasks/
+graph/dupes/archived/file-notes/tags/journal sections, sort chips), share-
+intent intake (text→note, files→file-notes), search + advanced tokens via
+store.query, grid (pseudo-random 2–3 card rows seeded by note ids) vs list
+(date-bucketed Today/Yesterday/This Week/Older) modes, horizontal "recently
+edited" rail, "on this day" banner, backup-staleness banner (>7 d),
+multi-select bulk ops (pin/trash/move/share-as-markdown), long-press action
+sheet (pin/duplicate/move/trash + manual reorder when sortBy=manual),
+import sheet (photos/audio/docs/any/json-backup), folder create/rename/
+color/icon/delete via Alert menus, quick-switcher modal doubling as command
+palette (new note/sketch/journal/trash/settings/theme-toggle + live note
+search), tag rename, template chooser (6 built-ins + custom), rename-folder
+modal, FAB. SwipeableNote→NoteRow has ReanimatedSwipeable pin/trash; grid
+NoteCard has NO swipe actions (long-press only).
+Notable details: list FlatLists are tuned (windowSize 7, removeClipped
+Subviews, batched renders); scroll-squash animation; eslint-disable
+comments document the store.rev memo pattern; displayTitle/displayBody
+duplicate helpers also exist in trash.tsx (copy-paste, minor).
+Issues: archivedMode folder filter uses exact n.folder===folder instead of
+folderFamily (inconsistent with query()); bulk "pin" can't unpin; smart
+filter closures recreated per render (fine); `smart` predicate identity in
+deps is stable since defined inline per tap.
+
+== src/app/note/[id].tsx (1654 lines) ==
+The editor — largest file, ~30 features: autosave (400 ms debounce,
+touch:false to preserve ordering), manual save + "Saved" flash, markdown
+toolbar (bold/italic/strike/code/H/bullet/numbered/task/rule/table + date +
+clear-format + image + attach + record), slash-command popup, find bar with
+match counter + approximate scroll jump, floating selection format bar,
+preview mode (MarkdownView + reading-progress bar + tappable checkboxes +
+paragraph focus dimming), focus mode, reading mode (immersed, double-tap
+chrome toggle, pinch zoom, hidden status bar), typewriter mode, note
+outline sheet, image grid (aspect-aware row packing, fullscreen paged
+viewer with share/copy/delete), attachments list (share/remove, 2 MB cap
+for Journal folder, 10-attachment cap), voice recording (expo-audio
+HIGH_QUALITY, metering waveform, pause/cancel, saved as .m4a file-note),
+file-note viewers (CsvViewer/JsonViewer/CodeViewer w/ naive syntax
+highlight/PdfViewer via react-native-pdf/SketchFileViewer/AudioNotePlayer
+with seek+rate), meta panel (folder chips + new-folder modal, tags with
+suggestions + 10-cap, custom-template save, reminder presets + daily/
+weekly repeat + silent channel, mood picker, word stats, auto-title
+suggestion, "linked mentions"/backlinks via [[title]] or substring match,
+page color swatches), revision history (restore confirm, pin, inline LCS
+diff), merge-another-note picker (concatenates bodies, merges tags, TRASHES
+the source — destructive, only undo = trash restore), split-at-cursor,
+duplicate with deep attachment copy, templates insert, note lock/unlock
+PIN modal, exports (Markdown, Obsidian frontmatter, HTML via noteToHtml,
+images ZIP via createZip), menu of ~25 actions, unmount-persist safety net,
+screenshot-listener warn haptic.
+Bugs/notes:
+  • noteToHtml's esc() escapes & < > but NOT double quotes, and link URLs
+    are inserted into href="…" unquoted-escaped — a crafted [t](url") can
+    break the attribute → malformed/injected HTML in exports. Minor but
+    real.
+  • merge + dupes-merge concatenate bodies but drop the source note's
+    images/files/folder — data loss beyond text (documented behaviour is
+    ambiguous; worth a confirm dialog).
+  • `const scale = 1` dead variable; font scaling comes from the global
+    zoom transform instead.
+  • fileEditable path reuses the same editor for text-kind file-notes and
+    writes through to filePath on save/unmount — good.
+  • Locked-note LockScreen falls back to app passcodeHash when pinHash is
+    empty (line ~327) — acceptable fallback.
+  • selection/scroll approximations (24 px/line) are heuristic — fine.
+  • PdfViewer require()s react-native-pdf defensively; CodeViewer regex
+    tokenizer is naive but readable.
+  • Reminder presets computed once via useMemo with Date.now() inside —
+    "In 1 hour"/"Tonight" freeze at mount; long-lived editor sessions could
+    show stale times (minor).
+
+== src/app/settings.tsx (767 lines) ==
+Sections: 18-theme grid (+show-all), translucency toggle/amount, colour
+filters, notes prefs (sort, pinned-first, default folder, word goal,
+display zoom %, 9 fonts + preview, autocorrect, ascending), folder list +
+delete, JOURNAL (streak, today's prompt, share-to-journal, streak freeze,
+auto daily note, prompt reminder w/ scheduleJournalPrompt, 30-day mood
+stats, month journal-dot calendar, 12-week word heatmap, digest generator),
+theme packs export/import (.json via share/picker → pack:<uid> custom
+themes), about (version/SDK/storage stats), privacy text, links (licenses/
+support alerts), custom templates manager, statistics, haptics + app lock
+(PIN set/change/remove modal), BACKUP & RESTORE (the full cloudBackup flow:
+optional passphrase field, export→share sheet, import→inspect→preview
+modal with merge/replace + passphrase + rollback warning, last-backup/
+restore timestamps), DATA (legacy JSON export/import, auto-backup toggle,
+SAF folder picker + backupNow, orphan scan/clean, storage breakdown alert,
+markdown import, reset-all with confirm).
+Issues: TWO sections both titled STRINGS.privacy ("PRIVACY" at ~389 for the
+privacy blurb and again at ~445 for haptics/app-lock — the second should be
+a different label); `(store.prefs as any)` casts are redundant (fields are
+in Preferences); PIN change doesn't require the old PIN (acceptable — app
+already unlocked); restore modal is solid (encrypted detection, mode pick,
+busy state, rollback messaging).
+
+== src/app/trash.tsx (125), tasks.tsx (57), graph.tsx (73), dupes.tsx (81),
+   sketch.tsx (106), focus.tsx (84), new.tsx (14) ==
+trash: list + multi-select restore/delete, per-row restore/delete, days-
+until-purge countdown. tasks: regex-aggregates "- [ ]" across unlocked
+non-file notes; read-only. graph: deterministic golden-angle scatter in
+folder rings, shared-tag edges; fixed 360×480 canvas (not responsive).
+dupes: O(n²) Jaccard on title+first-2000-chars, >0.85 threshold, top 50,
+merge either direction (bodies+tags only — attachments dropped, same caveat
+as editor merge). sketch: PanResponder stroke capture → SVG path strings →
+.sketch.json file-note. focus: Pomodoro (15/25/45/60) + today's word count
+vs goal — ORPHANED (no inbound links). new: widget/deep-link capture.
+
+== src/lib/*.test.ts ==
+journal.test.ts (70 lines, 6 tests) + backup.test.ts (132 lines, 7 tests)
+using node:test + assert — cover prompt determinism, journal lookup,
+streak math, on-this-day, digest content, time templates; backup
+roundtrip, invalid-file rejection, checksum mismatch, version gate,
+merge/replace planning, passphrase encrypt/decrypt, sanitizePrefs,
+filename format. Genuinely good tests for the pure layers — but NO tests
+for store.ts, zip.ts edge cases beyond roundtrip, cryptoNotes, query(),
+diff, htmlMd, or any UI. And there is no npm test script — they run only
+via `node --test` manually (Node ≥22.6 type-stripping; repo has Node 26).
+
+== widget/QuickNoteWidget.tsx ==
+registerWidgetTaskHandler at import time; FlexWidget+TextWidget "+ Quick
+Note", clickAction OPEN_URI rama-notes://new → /new route. Android-only,
+2×2, non-resizable. Imported for side effects at top of _layout.tsx.
+
+== plugins/withAppShortcuts.js ==
+Config plugin injecting android.app.shortcuts meta-data + strings +
+res/xml/shortcuts.xml with 4 launcher shortcuts (new note/tasks/sketch/
+settings) → rama-notes:// deep links.
+REAL BUG: hardcodes android:targetPackage="com.anonymous.ramaopennotes" and
+targetClass="com.anonymous.ramaopennotes.MainActivity" — but app.json now
+declares package "com.ramaopennotesandroid.app" (and the stale local
+android/app/build.gradle still says applicationId com.anonymous.ramaopennotes,
+confirming the package was renamed after the last prebuild). After the next
+prebuild the shortcuts will target a non-existent package/activity → broken
+launcher shortcuts. The plugin should read config.android.package.
+
+== android/ (untracked prebuild output) ==
+app/build.gradle: namespace+applicationId com.anonymous.ramaopennotes
+(STALE vs app.json), shrinkResources + minifyEnabled wired to gradle
+properties, proguard-rules.pro present. .cxx/ contains a full local NDK
+build tree (untracked). Confirms android/ is CNG output — the package
+mismatch will resolve on next `expo prebuild --clean`, at which point the
+shortcut plugin bug above bites.
+
+--------------------------------------------------------------------------------
+4. FEATURE INVENTORY (what the app actually does)
+--------------------------------------------------------------------------------
+Notes: create/edit/autosave, titles, folders (nested, colored, iconed,
+renamed, deleted w/ reparent), tags (suggestions, rename, hierarchy via
+a/b), pin, archive, incognito flag, page colors, manual ordering.
+Organization: grid/list views, 5 sort orders + asc/desc + pinned-first,
+folder-family filtering, advanced search tokens, smart filters (pinned/
+audio/photos/stale), tag filters, file-notes view, archived view, trash
+with 30-day purge, duplicate finder, tag graph, cross-note tasks.
+Editor: markdown-lite (headings/lists/tasks/quotes/code/tables/hr/marks/
+wiki/links/math-ish), preview + reading progress, paragraph focus,
+typewriter, focus mode, reading mode w/ pinch zoom, slash commands,
+find-in-note, selection formatting, outline, templates (built-in + custom
++ save-as), insert date, paste-as-markdown (HTML→md), copy as HTML/MD,
+word/char/line/paragraph/code stats + top words + read time.
+Attachments: photos (multi, downscaled, 30/note cap in places), files
+(10-cap, 2 MB journal cap), voice memos (.m4a, waveform, pause/cancel),
+sketches (SVG strokes), file-note viewers (PDF/CSV/JSON/code/image/audio).
+Reminders: per-note DATE or daily/weekly repeating, silent channel option,
+Done/Snooze notification actions, deep-link back to note; ambient
+notifications (on-this-day, streak-risk, weekly report, daily review,
+journal prompt) — the last four unconditional, journal opt-in.
+Journal: rotating daily prompts, guided flows, habit tracker, mood tags,
+streaks w/ freeze, month calendar, 12-week heatmap, on-this-day, digest
+generator, auto daily note, share→journal.
+Security: app PIN lock (4–8 digits, salted SHA-256, backoff, biometric
+shortcut, auto re-lock timeout, clipboard wipe), per-note PIN lock w/
+at-rest AES, screenshot warning haptic, privacy claim (offline-first).
+Backup: TWO systems — (a) legacy JSON export/import + SAF folder weekly
+backup w/ optional AES; (b) ZIP backup w/ manifest, SHA-256 integrity,
+attachment bundling, optional AES-CBC/PBKDF2 passphrase, merge/replace
+restore, pre-restore rollback snapshot, orphan cleanup.
+Platform: Android widget, 4 app shortcuts (currently broken — see plugin
+bug), share-sheet intake (text/files), expo-updates configured, EAS
+build/submit profiles, 18 themes + 9 fonts + theme packs + colour filters
++ translucency + text-scale zoom.
+
+--------------------------------------------------------------------------------
+5. DEAD / ORPHANED / DUPLICATED CODE
+--------------------------------------------------------------------------------
+• /focus route — Pomodoro screen with zero inbound navigation (dead unless
+  deep-linked manually).
+• DragHandle + reorderable prop + store.moveNoteTo — manual reorder UI
+  never enabled (store.moveNote up/down via action sheet does work).
+• saveImageToDisk dedup index — read path exists, write path absent.
+• MarkdownView footnote definitions collected but never rendered.
+• [[wiki-links]] styled but not clickable; "linked mentions" only lists.
+• renderInline's fnref branch renders footnote refs as plain "[id]".
+• TEMPLATES_ED in note/[id].tsx duplicates the TEMPLATES list in index.tsx
+  (insert-template sheet uses the smaller ED set; chooser uses the bigger).
+• displayTitle/displayBody duplicated between index.tsx and trash.tsx.
+• `(store.prefs as any)` casts in settings for fields already typed.
+• scale=1 constant in note editor.
+• dist/ web export cruft (gitignored).
+• e as any / Ionicons name={icon as any} casts — pervasive pragmatic typing.
+
+--------------------------------------------------------------------------------
+6. SECURITY & PRIVACY AUDIT
+--------------------------------------------------------------------------------
+Strengths: offline-first (no analytics, no accounts); app-private storage;
+locked-note bodies AES-encrypted at rest; PIN salt; exponential backoff
+(intent); biometric gate; clipboard wipe on auto-lock; screenshot warn;
+backup passphrase option with real KDF (PBKDF2) + integrity manifest;
+sanitizePrefs strips secrets/device fields; deleteFileIfLocal path guard;
+SAF-aware backup writes.
+
+Weaknesses (ranked):
+S1. PIN brute-force surface: passcode + note PINs are 4–8 digits behind
+    single-round SHA-256 (no stretching). pinHash travels inside every
+    JSON/ZIP backup → offline cracking is trivial. Note bodies then decrypt
+    with key=SHA256(pinHash). This is the weakest link; a motivated
+    attacker with a backup file wins.
+S2. LockScreen backoff bug: only 8-char wrong entries count as failures —
+    short PINs retry unthrottled (see §3 LockScreen).
+S3. Locked-note plaintext leaks via exportJSON()/backupNow() (decrypted
+    in-memory bodies + pinHash in the file). cloudBackup ZIP has the same
+    issue unless the user sets a passphrase — and even then pinHash remains
+    inside the encrypted payload (fine) but ALSO note.pinHash is inside
+    payload.notes — encrypted with passphrase, OK; the JSON export path is
+    the exposed one.
+S4. Two divergent backup crypto schemes (raw passcodeHash-as-key vs
+    PBKDF2) — the legacy one is materially weaker.
+S5. Incognito flag doesn't actually hide notes from the main list (§B2).
+S6. Biometric fallback = device credential, no user consent prompt beyond
+    the fingerprint icon — acceptable, noted.
+S7. Markdown/HTML export injection via unescaped quotes in noteToHtml.
+S8. Privacy blurb claims "no network calls" — expo-updates is configured
+    (OTA updates do phone home); notes data itself never leaves device.
+    Claim is ~true for content, slightly overstated for the app.
+S9. uid() uses Math.random — fine for ids, never for crypto (it isn't).
+S10. restoreState/snapshotState keep plaintext decrypted state in memory —
+    normal for the design, noted.
+
+--------------------------------------------------------------------------------
+7. PERFORMANCE & SCALING ANALYSIS
+--------------------------------------------------------------------------------
+Good: debounced persistence; immutable-ish updates ({...prev,...patch});
+FlatList tuning (windowSize, removeClippedSubviews, batching); memoized
+NoteCard/NoteRow; images stored on disk not in AsyncStorage (comment cites
+SQLITE_FULL avoidance); base64 migration path exists for legacy data;
+LCS diff capped; dupes capped at 50 pairs; graph capped at 60 nodes/80
+edges; merge picker capped at 50 notes.
+
+Concerns:
+P1. Whole-state JSON blob in AsyncStorage rewritten on every persist —
+    O(total serialized size) per save burst. Fine to ~thousands of notes;
+    the revisions blob is a second full-map rewrite. No pagination/
+    incremental storage — the ceiling is AsyncStorage's ~6 MB Android
+    limit (CursorWindow) — large libraries + many revisions WILL hit it.
+    The code comments show SQLITE_FULL was already hit once (images→disk
+    migration) — the same wall exists for text at larger scale.
+P2. index.tsx calls store.activeNotes()/notes.filter() 8–12× per render
+    (allTags, trashCount, countFor per folder node, tasks count, smart
+    lists) — each O(N); with N≈5k notes and frequent store.rev bumps this
+    is the main jank source. folderFamily() inside countFor is O(F²).
+P3. tasks.tsx and dupes.tsx do full-corpus regex/O(n²) scans per store.rev
+    — dupes is the worst (every keystroke-save anywhere retriggers an
+    n² similarity pass over 2000-char bodies; mitigated only by the
+    screen being open).
+P4. settings.tsx recomputes writingStreak + heatmap + mood stats over all
+    notes every render — O(N) each, several times.
+P5. applyFontPatch wraps every Text/TextInput render in try/catch +
+    StyleSheet.flatten — small per-node overhead app-wide.
+P6. MarkdownView builds the entire note's node tree in one pass — fine
+    for typical notes; a 100k-word note would jank preview (edit mode is
+    a single TextInput — fine).
+P7. images: PhotoGrid calls Image.getSize per image (cached in state);
+    grid card shows only first image — good restraint.
+P8. Notification re-arm loops all notes at every cold start — O(n)
+    scheduled-notification writes on launch.
+
+--------------------------------------------------------------------------------
+8. CROSS-PLATFORM / MOBILE READINESS
+--------------------------------------------------------------------------------
+Android-first in practice: widget, shortcuts, SAF backup, notification
+channels, predictiveBack disabled, audio foreground-service perms. iOS:
+infoPlist strings present, biometric + local auth available, but the
+share-extension config in eas.json is placeholder ("undefined.*") — iOS
+share intake likely untested/broken; widget is Android-only; app shortcuts
+plugin is Android-only (fine). No tablet/foldable layout work beyond
+supportsTablet; orientation locked portrait; no landscape note-taking.
+No dark-mode auto-follow beyond theme.mode+system detection (works).
+No accessibility audit: PressableScale forwards ...rest so
+accessibilityLabel/Roles can pass through (FAB sets them), but most
+icon-only buttons lack labels — VoiceOver/TalkBack coverage is thin.
+Text scaling is a coarse global zoom (0.75–1.5) rather than per-element
+Dynamic Type — acceptable but blunt; transform-scale zoom can clip at
+edges and doesn't reflow.
+
+--------------------------------------------------------------------------------
+9. TESTING, LINT & VERIFICATION POSTURE
+--------------------------------------------------------------------------------
+Tests: 2 files / 13 node:test cases covering journal + backup pure logic.
+Missing: store mutations, query() tokens, zip edge cases (truncated,
+ZIP64, data descriptors), crypto round-trips, diff correctness, htmlMd,
+notification scheduling, and ALL UI. No test script in package.json —
+`node --test src/lib/*.test.ts` is the de-facto runner.
+Lint: eslint-config-expo wired (`npm run lint`); code carries targeted
+eslint-disable comments (react-hooks/purity for Date.now() in render,
+react-hooks/refs for gesture callbacks, exhaustive-deps with documented
+store.rev rationale) — shows the React Compiler-era lint rules are being
+respected deliberately.
+Typecheck: strict TS; allowImportingTsExtensions for the .ts imports;
+test files excluded. Many `as any` escapes (Ionicons names, prefs casts,
+FileSystem.StorageAccessFramework, recorder.pause) — pragmatic, not
+type-safe at native boundaries.
+No CI visible inside RamaOpenNotesMobile (repo-root .github/workflows/
+ci.yml exists at workspace root — outside this app).
+
+--------------------------------------------------------------------------------
+10. BUG REGISTER (consolidated, severity-ordered)
+--------------------------------------------------------------------------------
+HIGH
+ H1  Locked-note revisions never decrypted (store.load ordering) —
+     revision history shows ciphertext. store.ts ~L76–83.
+ H2  Incognito notes visible in main lists — filter only applies inside
+     text search. store.ts query() ~L461–471 + duplicated line.
+ H3  LockScreen brute-force backoff only counts 8-digit failures —
+     4–7 digit PINs retry unthrottled. LockScreen.tsx press().
+ H4  withAppShortcuts.js hardcodes com.anonymous.ramaopennotes vs
+     app.json package com.ramaopennotesandroid.app — launcher shortcuts
+     break on next prebuild.
+ H5  Note PIN / app passcode = 4–8 digits + single-round SHA-256; pinHash
+     exported in backups → offline crack → note bodies decrypt.
+MEDIUM
+ M1  backupNow() uses passcodeHash directly as AES key (no KDF/salt).
+ M2  exportJSON()/legacy backup leak decrypted locked-note bodies + pinHash.
+ M3  importJSON lacks shape validation (non-array tags etc. can crash query).
+ M4  noteToHtml doesn't escape quotes → attribute injection in exports.
+ M5  Merge/dupes-merge drop source attachments/images/folder silently.
+ M6  saveImageToDisk dedup index never written — dead code + weak hash.
+ M7  Ambient notifications (on-this-day/streak/weekly/review) unconditional,
+     no opt-out; O(n) reminder re-arm each launch.
+ M8  folderFamily/countFor O(F²) per drawer node; activeNotes() recomputed
+     ~10×/render — jank at scale.
+ M9  Folder name-as-identity → same-name-different-parent collisions.
+ M10 No safe-area insets anywhere; hardcoded paddingTop 50–56 across
+     headers — wrong on devices with different status-bar/nav insets.
+LOW
+ L1  /focus route orphaned; moveNoteTo/DragHandle/reorderable dead;
+     footnote defs unrendered; wiki-links inert; TEMPLATES_ED duplication;
+     displayTitle dup; scale=1 dead; redundant `as any` prefs casts.
+ L2  eas.json iOS share-extension placeholder ids.
+ L3  PBKDF2 10k iterations below current guidance.
+ L4  Snackbar timer not cleared on unmount; reminder presets freeze at
+     mount; stale dist/ export; no npm test script.
+ L5  tasks.ts/dupes.ts full-corpus scans per store.rev.
+
+--------------------------------------------------------------------------------
+11. WHAT'S GENUINELY GOOD (worth preserving)
+--------------------------------------------------------------------------------
+• store.ts design: dirty-key debounce, last-good backup twin, trash
+  lifecycle, revision engine with pin-forever cap, corrupt-JSON fallback.
+• backup.ts/cloudBackup.ts: pure/testable core, manifest+checksum,
+  version gates, typed errors, asset indirection, rollback snapshot —
+  production-grade thinking.
+• Locked-note at-rest encryption architecture (per-field IV, prefix
+  detection, decrypt-on-load) — right shape, wrong KDF.
+• Journal suite: cohesive pure module + real unit tests.
+• Editor breadth with consistent save semantics (debounce + unmount +
+  background flush triple safety net).
+• Consistent theming via single hook; component discipline (memoized
+  rows, tuned lists); haptics/snackbar/edge-fade polish.
+• Config hygiene: CNG respected (android/ untracked), strict TS,
+  documented eslint exceptions, AGENTS.md present.
+
+--------------------------------------------------------------------------------
+12. RECOMMENDED REMEDIATION ORDER
+--------------------------------------------------------------------------------
+1. Fix store.load() ordering: parse revisionsMap BEFORE decrypt loop (H1).
+2. Move incognito exclusion to top of query() filter; delete dup line (H2).
+3. Fix LockScreen: count every wrong attempt ≥4 digits toward backoff (H3).
+4. Parameterize withAppShortcuts targetPackage/targetClass from
+   config.android.package (H4).
+5. Strengthen KDF: PBKDF2/bcrypt-equivalent for passcode+note PINs; raise
+   backup PBKDF2 iterations; stop exporting pinHash or document the risk (H5/M1/M2).
+6. Add shape validation/sanitization in importJSON + planRestore (M3).
+7. Escape quotes in noteToHtml esc() (M4); confirm-dialog + attachment
+   handling for merges (M5).
+8. Wire or remove dead code: /focus link, image-index write, footnotes,
+   reorderable (L1).
+9. Add safe-area insets via react-native-safe-area-context (already a dep)
+   and replace hardcoded paddingTop (M10).
+10. Add opt-outs for ambient notifications; memoize activeNotes/folder
+    counts; lazy-load fonts (P2/P3/P8/L4).
+11. Expand tests to store/query/zip/crypto; add "test" script (L4/§9).
+
+================================================================================
+END OF EXAMINATION — 62 tracked files, ~7,000 LOC of first-party source,
+every file read end-to-end. Grade: 78/100.
+================================================================================

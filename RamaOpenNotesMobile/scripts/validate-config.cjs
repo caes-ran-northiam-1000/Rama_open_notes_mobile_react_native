@@ -82,6 +82,16 @@ function validateConfig({ packageJson, appJson, easJson }) {
       IOS_BUNDLE_IDENTIFIER
     );
 
+    const plugins = Array.isArray(expo.plugins) ? expo.plugins : [];
+    const capturePluginIndex = plugins.findIndex((plugin) => plugin === "./plugins/withQuickNoteWidget.js");
+    const widgetPluginIndex = plugins.findIndex((plugin) => Array.isArray(plugin) && plugin[0] === "react-native-android-widget");
+    if (capturePluginIndex < 0) {
+      errors.push("Inline widget capture plugin is missing from app.json");
+    }
+    if (widgetPluginIndex >= 0 && capturePluginIndex > widgetPluginIndex) {
+      errors.push("Inline widget capture plugin must precede react-native-android-widget");
+    }
+
     const extra = isObject(expo.extra) ? expo.extra : {};
     const easExtra = isObject(extra.eas) ? extra.eas : {};
     const projectId = easExtra.projectId;

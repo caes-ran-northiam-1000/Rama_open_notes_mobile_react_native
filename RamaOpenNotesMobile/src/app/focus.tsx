@@ -101,7 +101,7 @@ export default function FocusScreen() {
         style={{ position: "absolute", top: headerInset + 8, left: 20 }}
         hitSlop={10}
       >
-        <Ionicons name="chevron-back" size={26} color={t.text} />
+        <Ionicons name="chevron-back" size={22} color={t.text} />
       </Pressable>
       <Text accessibilityRole="header" style={{ color: t.sub, fontSize: 13, letterSpacing: 2, fontWeight: "700" }}>{STRINGS.focusTitle}</Text>
       <View style={{ width: 220, height: 220, borderRadius: 110, borderWidth: 6, borderColor: t.border, alignItems: "center", justifyContent: "center", marginVertical: 28, overflow: "hidden" }}>

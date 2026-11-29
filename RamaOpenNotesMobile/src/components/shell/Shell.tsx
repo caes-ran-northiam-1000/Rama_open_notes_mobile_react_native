@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from "react";
-import { PanResponder, View, Text, Pressable, Animated, StyleSheet, useWindowDimensions, ScrollView, BackHandler } from "react-native";
+import { PanResponder, View, Text, Pressable, Animated, Easing, StyleSheet, useWindowDimensions, ScrollView, BackHandler } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme, useHeaderInset } from "../../lib/hooks";
 import { PressableScale, useReduceMotion } from "../Animated";
 import { EdgeFadeOverlay } from "../EdgeFade";
 
-const TITLEBAR_EXTRA = 46; // buttons (~36) + bottom padding (10) below the status-bar inset
+const TITLEBAR_EXTRA = 35; // buttons (~30) + bottom padding (5) below the status-bar inset
 
 /** Rama-shell chrome for mobile: floating title-bar icons, full-screen drawer page, content. */
 export function Shell({
@@ -35,7 +35,7 @@ export function Shell({
       slide.setValue(v ? 1 : 0);
       return;
     }
-    Animated.timing(slide, { toValue: v ? 1 : 0, duration: 143, useNativeDriver: true }).start();
+    Animated.timing(slide, { toValue: v ? 1 : 0, duration: v ? 260 : 200, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
   };
 
   useEffect(() => {
@@ -68,13 +68,24 @@ export function Shell({
         onStartShouldSetPanResponder: () => false,
         onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
         onPanResponderMove: (_, g) => {
-          if (!open && g.dx > 0) drag.setValue({ x: Math.min(g.dx - width, 0), y: 0 });
-          if (open && g.dx < 0) drag.setValue({ x: Math.max(g.dx, -width), y: 0 });
+          // progress = finger position mapped to drawer open ratio (0 closed → 1 open)
+          const p = open ? 1 + g.dx / width : g.dx / width;
+          slide.setValue(Math.min(1, Math.max(0, p)));
         },
         onPanResponderRelease: (_, g) => {
-          drag.setValue({ x: 0, y: 0 });
-          if (!open && g.dx > width * 0.25) toggle(true);
-          if (open && g.dx < -width * 0.2) toggle(false);
+          const p = open ? 1 + g.dx / width : g.dx / width;
+          const flick = g.vx > 0.4 ? 1 : g.vx < -0.4 ? 0 : null;
+          const target = flick ?? (p > 0.35 ? 1 : 0);
+          const v = target === 1;
+          setOpen(v);
+          if (reduceMotion) { slide.setValue(v ? 1 : 0); return; }
+          Animated.spring(slide, {
+            toValue: v ? 1 : 0,
+            velocity: g.vx / width,
+            tension: 90,
+            friction: 14,
+            useNativeDriver: true,
+          }).start();
         },
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -125,23 +136,12 @@ export function Shell({
               opacity: slide,
               transform: [
                 { translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [-width, 0] }) },
-                { translateX: drag.x },
               ],
             },
           ]}
         >
           <View style={{ paddingTop: topInset + 6, paddingHorizontal: 16, paddingBottom: 8, flexDirection: "row", alignItems: "center" }}>
             <Text accessibilityRole="header" style={{ fontSize: 16, fontWeight: "700", color: t.text, flex: 1 }}>Menu</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close menu"
-              accessibilityHint="Closes the navigation menu"
-              onPress={() => toggle(false)}
-              hitSlop={8}
-              style={styles.tbBtn}
-            >
-              <Ionicons name="close" size={20} color={t.text} />
-            </Pressable>
           </View>
           <View style={{ flex: 1 }}>
             <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }} showsVerticalScrollIndicator={false}>
@@ -211,9 +211,9 @@ const styles = StyleSheet.create({
   titlebar: {
     position: "absolute", top: 0, left: 0, right: 0,
     flexDirection: "row", alignItems: "center", paddingHorizontal: 8,
-    paddingTop: 0, paddingBottom: 10, zIndex: 10,
+    paddingTop: 0, paddingBottom: 5, zIndex: 10,
   },
-  tbBtn: { padding: 8 },
+  tbBtn: { padding: 5 },
   tbTitle: { flex: 1, fontSize: 16, fontWeight: "600", marginLeft: 6 },
   drawerPage: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 20 },
   drawerItem: { flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 4, paddingHorizontal: 8, borderRadius: 8, marginHorizontal: 8 },

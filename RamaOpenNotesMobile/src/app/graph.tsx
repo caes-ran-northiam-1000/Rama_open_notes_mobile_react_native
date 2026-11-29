@@ -53,9 +53,9 @@ export default function GraphScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <View style={{ paddingTop: headerInset, paddingHorizontal: 16, paddingBottom: 8 }}>
+      <View style={{ paddingTop: headerInset, paddingHorizontal: 16, paddingBottom: 5 }}>
         <View style={{ flexDirection: "row", alignItems: "center" }}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => router.back()} hitSlop={10}><Ionicons name="chevron-back" size={24} color={t.text} /></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => router.back()} hitSlop={10} style={{ minWidth: 34, minHeight: 32, alignItems: "center", justifyContent: "center" }}><Ionicons name="chevron-back" size={22} color={t.text} /></Pressable>
           <Text accessibilityRole="header" style={{ color: t.text, fontSize: 18, fontWeight: "700", marginLeft: 8, flex: 1 }} numberOfLines={1}>{STRINGS.graphTitle}</Text>
         </View>
         <Text style={{ color: t.sub, fontSize: 12, marginLeft: 32, marginTop: 2 }}>{nodes.length} notes · lines = shared tags</Text>

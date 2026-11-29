@@ -9,16 +9,10 @@ export interface Theme extends ShellTheme {
   accent: string; danger: string;
 }
 
-function hexA(hex: string, a: number): string {
-  const h = hex.replace("#", "");
-  if (h.length !== 6) return hex;
-  return `#${h}${Math.round(Math.min(1, Math.max(0, a)) * 255).toString(16).padStart(2, "0")}`;
-}
 
 export function useTheme(): Theme {
   const themeId = useStore((s) => s.prefs.themeId);
   const customThemes = useStore((s) => s.prefs.customThemes);
-  const translucency = useStore((s) => s.prefs.translucency);
   const highContrast = useStore((s) => s.prefs.highContrast);
   const sys = useColorScheme();
   const pack = themeId.startsWith("pack:")
@@ -29,11 +23,9 @@ export function useTheme(): Theme {
     : themeById(themeId);
   const dark = base.mode === "dark" || (themeId === "system" && sys === "dark");
   const c = base.colors;
-  const tr = (translucency ?? 0) / 100;
-  const surf = (col: string) => (tr > 0 ? hexA(col, 1 - tr * 0.65) : col);
   return {
     ...base, dark,
-    bg: surf(c.window), card: surf(c.card), sidebar: surf(c.sidebar),
+    bg: c.window, card: c.card, sidebar: c.sidebar,
     text: highContrast ? (dark ? "#FFFFFF" : "#000000") : c.text,
     sub: highContrast ? (dark ? "#E5E7EB" : "#374151") : c.muted,
     border: highContrast ? (dark ? "#9CA3AF" : "#4B5563") : c.border,
@@ -43,5 +35,6 @@ export function useTheme(): Theme {
 
 /** Top safe-area inset + breathing room for custom screen headers. */
 export function useHeaderInset(): number {
-  return useSafeAreaInsets().top + 8;
+  const top = useSafeAreaInsets().top;
+  return Math.round(top * 0.8) + 4;
 }

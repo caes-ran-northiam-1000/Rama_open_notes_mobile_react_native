@@ -21,6 +21,7 @@ import {
   type NoteStoreSnapshot,
   type SQLitePersistence,
 } from "./sqlitePersistence.ts";
+import { syncWidgetData } from "./widgetBridge";
 
 const NOTES_KEY = "@rama/notes/v1";
 const NOTES_BACKUP_KEY = "@rama/notes/backup";
@@ -36,7 +37,7 @@ const defaultPrefs: Preferences = {
   pinSalt: "", appLockTimeout: 0, dailyNoteAuto: false, streakFreeze: false, autoBackup: false, backupDirUri: "", lastBackupAt: 0,
   lastManualBackupAt: 0, lastManualRestoreAt: 0,
   notifyOnThisDay: true, notifyStreakRisk: true, notifyWeeklyReport: true, notifyReview: true,
-  reviewIntervalDays: 7, reviewMinWords: 50,
+  reviewIntervalDays: 7, reviewMinWords: 50, smartCollections: [],
 };
 
 function parseJSON<T>(raw: string | null, fallback: T): T {
@@ -69,6 +70,8 @@ export class NoteStore {
     this.viewCache = null;
     this.familyCache.clear();
     this.listeners.forEach((f) => f());
+    // Sync widget data in the background (non-blocking)
+    void syncWidgetData(this.notes).catch(() => {});
   }
 
   load(): Promise<void> {
@@ -324,7 +327,7 @@ export class NoteStore {
   note(id: string) { return this.notes.find((n) => n.id === id); }
 
   /** Write an encrypted JSON backup into a chosen SAF or local directory. */
-  async backupNow(dirUri?: string, manual = true): Promise<string | null> {
+  async backupNow(dirUri?: string, manual = true, encrypt = true): Promise<string | null> {
     const dir = dirUri ?? this.prefs.backupDirUri;
     if (!dir) return null;
     try {
@@ -333,11 +336,12 @@ export class NoteStore {
         notes: this.notes, folders: this.folders, revisions: this.revisionsMap,
         prefs: sanitizePrefs(this.prefs),
       });
-      const key = await getDeviceBackupKey();
-      const payload = JSON.stringify({
-        app: "rama-notes", version: BACKUP_FORMAT_VERSION, enc: 3, kdf: "device-key",
-        cipher: BACKUP_CIPHER, ...encryptBackupValue(inner, key, "json-backup"),
-      });
+      const payload = encrypt
+        ? JSON.stringify({
+            app: "rama-notes", version: BACKUP_FORMAT_VERSION, enc: 3, kdf: "device-key",
+            cipher: BACKUP_CIPHER, ...encryptBackupValue(inner, await getDeviceBackupKey(), "json-backup"),
+          })
+        : inner;
       const checksum = CryptoJS.SHA256(payload).toString();
       const FileSystem = await import("expo-file-system/legacy");
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -359,9 +363,10 @@ export class NoteStore {
       this.prefs = { ...this.prefs, lastBackupAt: now, lastBackupError: undefined, ...(manual ? { lastManualBackupAt: now } : {}) };
       this.persist(); this.emit();
       return uri;
-    } catch {
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
       recordDiagnostic({ severity: "error", operation: "backup.create", category: "backup", message: "backup.failed" });
-      this.prefs = { ...this.prefs, lastBackupError: "Backup failed. Check the selected folder and try again." };
+      this.prefs = { ...this.prefs, lastBackupError: `Backup failed: ${detail.slice(0, 120)}` };
       this.persist(); this.emit();
       return null;
     }

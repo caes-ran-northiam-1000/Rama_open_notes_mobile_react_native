@@ -191,8 +191,8 @@ function TrashRow({ note, selected, onPress }: { note: Note; selected?: boolean;
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingTop: 0, paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth },
-  hbtn: { padding: 8 },
+  header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingTop: 0, paddingBottom: 5, borderBottomWidth: StyleSheet.hairlineWidth },
+  hbtn: { padding: 5 },
   headerTitle: { flex: 1, fontSize: 16, fontWeight: "600", marginLeft: 6 },
   empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10 },
   row: { flexDirection: "row", alignItems: "center", borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, padding: 12, gap: 8 },

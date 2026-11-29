@@ -8,7 +8,7 @@ import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useStore } from "../lib/useStore";
 import { useTheme, useHeaderInset } from "../lib/hooks";
-import { SHELL_THEMES, COLOR_FILTERS } from "../lib/shellTheme";
+import { SHELL_THEMES } from "../lib/shellTheme";
 import { SortOption } from "../lib/types";
 import { useSnackbar } from "../components/Snackbar";
 import { EdgeFadeOverlay } from "../components/EdgeFade";
@@ -19,8 +19,8 @@ import { scheduleJournalPrompt, syncAmbientNotifications } from "../lib/notifica
 import { uid } from "../lib/id";
 import { success } from "../lib/haptics";
 import { applyInspectedBackup, backupErrorMessage, exportBackup, inspectBackupFile } from "../lib/cloudBackup";
+import { calculateWritingStats } from "../lib/analytics";
 import { BackupError, type InspectedBackup } from "../lib/backup";
-import { requestAutoBackup, syncBackgroundBackupRegistration } from "../lib/backgroundTasks";
 import { clearDiagnostics, exportDiagnostics, snapshotDiagnostics } from "../lib/diagnostics";
 import { REVIEW_INTERVAL_OPTIONS, REVIEW_MIN_WORD_OPTIONS } from "../lib/review";
 
@@ -128,43 +128,7 @@ export default function SettingsScreen() {
           </Pressable>
         </Row>
 
-        <Section title={STRINGS.transparency} t={t}>
-          <Row label="Translucent UI" t={t}>
-            <Pressable accessibilityRole="switch" accessibilityLabel="Translucent interface" accessibilityState={{ checked: (store.prefs.translucency ?? 0) > 0 }} onPress={() => store.setPrefs({ translucency: (store.prefs.translucency ?? 0) > 0 ? 0 : 40 })} style={{ minHeight: 40, justifyContent: "center" }}>
-              <Text style={{ color: (store.prefs.translucency ?? 0) > 0 ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>
-                {(store.prefs.translucency ?? 0) > 0 ? `On · ${store.prefs.translucency}%` : "Off"}
-              </Text>
-            </Pressable>
-          </Row>
-          {(store.prefs.translucency ?? 0) > 0 && (
-            <Row label="Amount" t={t}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                <Pressable accessibilityRole="button" accessibilityLabel="Decrease translucency" onPress={() => store.setPrefs({ translucency: Math.max(0, (store.prefs.translucency ?? 0) - 10) })}
-                  style={{ width: 44, height: 44, borderRadius: 8, borderWidth: 1, borderColor: t.border, alignItems: "center", justifyContent: "center" }}>
-                  <Ionicons name="remove" size={16} color={t.text} />
-                </Pressable>
-                <Text style={{ color: t.text, fontSize: 14, minWidth: 38, textAlign: "center" }}>{store.prefs.translucency}%</Text>
-                <Pressable accessibilityRole="button" accessibilityLabel="Increase translucency" onPress={() => store.setPrefs({ translucency: Math.min(100, (store.prefs.translucency ?? 0) + 10) })}
-                  style={{ width: 44, height: 44, borderRadius: 8, borderWidth: 1, borderColor: t.border, alignItems: "center", justifyContent: "center" }}>
-                  <Ionicons name="add" size={16} color={t.text} />
-                </Pressable>
-              </View>
-            </Row>
-          )}
-        </Section>
 
-        <Section title={STRINGS.colourFilter} t={t}>
-          <View style={styles.chipRow}>
-            {COLOR_FILTERS.map((f) => {
-              const active = store.prefs.filterId === f.id;
-              return (
-                <ChoiceChip key={f.id} label={`${f.name} color filter`} selected={active} onPress={() => store.setPrefs({ filterId: f.id })} t={t}>
-                  <Text style={{ color: active ? t.accent : t.text, fontSize: 13 }}>{f.name}</Text>
-                </ChoiceChip>
-              );
-            })}
-          </View>
-        </Section>
 
         <Section title={STRINGS.notes} t={t}>
           <Row label="Sort by" t={t}>
@@ -177,7 +141,7 @@ export default function SettingsScreen() {
             </View>
           </Row>
           <Row label="Pinned first" t={t}>
-            <Pressable accessibilityRole="checkbox" accessibilityLabel="Pinned notes first" accessibilityState={{ checked: store.prefs.pinnedFirst }} onPress={() => store.setPrefs({ pinnedFirst: !store.prefs.pinnedFirst })} style={{ minWidth: 44, minHeight: 40, justifyContent: "center" }}>
+            <Pressable accessibilityRole="checkbox" accessibilityLabel="Pinned notes first" accessibilityState={{ checked: store.prefs.pinnedFirst }} onPress={() => store.setPrefs({ pinnedFirst: !store.prefs.pinnedFirst })} style={{ minWidth: 34, minHeight: 40, justifyContent: "center" }}>
               <Ionicons name={store.prefs.pinnedFirst ? "checkbox" : "square-outline"} size={22} color={store.prefs.pinnedFirst ? t.accent : t.sub} />
             </Pressable>
           </Row>
@@ -240,13 +204,28 @@ export default function SettingsScreen() {
             </Pressable>
           </Row>
           <Row label="Ascending" t={t}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Toggle ascending sort" accessibilityState={{ selected: store.prefs.sortAsc }} onPress={() => store.setPrefs({ sortAsc: !store.prefs.sortAsc })} style={{ minWidth: 44, minHeight: 40, justifyContent: "center" }}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Toggle ascending sort" accessibilityState={{ selected: store.prefs.sortAsc }} onPress={() => store.setPrefs({ sortAsc: !store.prefs.sortAsc })} style={{ minWidth: 34, minHeight: 40, justifyContent: "center" }}>
               <Ionicons name={store.prefs.sortAsc ? "arrow-up" : "arrow-down"} size={20} color={t.sub} />
             </Pressable>
           </Row>
         </Section>
 
-        <Section title={STRINGS.folders} t={t}>
+                <Section title="Writing stats" t={t}>
+          {(() => {
+            const stats = calculateWritingStats(store.notes.filter((n) => !n.deletedAt && !n.incognito));
+            return (
+              <View style={{ gap: 6 }}>
+                <Row label="Total notes" t={t}><Text style={{ color: t.text, fontSize: 14 }}>{stats.totalNotes}</Text></Row>
+                <Row label="Total words" t={t}><Text style={{ color: t.text, fontSize: 14 }}>{stats.totalWords.toLocaleString()}</Text></Row>
+                <Row label="Avg words / note" t={t}><Text style={{ color: t.text, fontSize: 14 }}>{stats.averageWordsPerNote}</Text></Row>
+                <Row label="Words this week" t={t}><Text style={{ color: t.text, fontSize: 14 }}>{stats.wordsThisWeek.toLocaleString()}</Text></Row>
+                <Row label="Most productive day" t={t}><Text style={{ color: t.text, fontSize: 14, flexShrink: 1, textAlign: "right" }}>{stats.mostProductiveDay}</Text></Row>
+                <Row label="Day streak" t={t}><Text style={{ color: t.text, fontSize: 14 }}>{stats.streakDays} day{stats.streakDays === 1 ? "" : "s"}</Text></Row>
+              </View>
+            );
+          })()}
+        </Section>
+<Section title={STRINGS.folders} t={t}>
           {folders.length === 0 && <Text style={{ color: t.sub, fontSize: 13 }}>No folders yet</Text>}
           {folders.map((f) => (
             <View key={f} style={styles.row}>
@@ -468,7 +447,7 @@ export default function SettingsScreen() {
           {store.prefs.customTemplates.map((tpl) => (
             <View key={tpl.name} style={{ flexDirection: "row", alignItems: "center", paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border, gap: 8 }}>
               <Text style={{ color: t.text, fontSize: 14, flex: 1 }} numberOfLines={1}>{tpl.name}</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Delete template ${tpl.name}`} onPress={() => store.setPrefs({ customTemplates: store.prefs.customTemplates.filter((x) => x.name !== tpl.name) })} hitSlop={6} style={{ minWidth: 44, minHeight: 40, alignItems: "center", justifyContent: "center" }}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Delete template ${tpl.name}`} onPress={() => store.setPrefs({ customTemplates: store.prefs.customTemplates.filter((x) => x.name !== tpl.name) })} hitSlop={6} style={{ minWidth: 34, minHeight: 40, alignItems: "center", justifyContent: "center" }}>
                 <Ionicons name="trash-outline" size={16} color={t.danger} />
               </Pressable>
             </View>
@@ -587,7 +566,8 @@ export default function SettingsScreen() {
           </Row>
         </Section>
 
-        <Section title="BACKUP & RESTORE" t={t}>
+        <Section title="DATA & BACKUP" t={t}>
+
           <View style={{ backgroundColor: t.sidebar, borderRadius: 12, padding: 12, marginBottom: 12 }}>
             <Text style={{ color: t.sub, fontSize: 12, lineHeight: 18 }}>
               Manual cloud backup — nothing syncs automatically.{"\n\n"}
@@ -643,9 +623,7 @@ export default function SettingsScreen() {
               {store.prefs.lastManualRestoreAt > 0 && `Last restore ${new Date(store.prefs.lastManualRestoreAt).toLocaleString()}`}
             </Text>
           )}
-        </Section>
 
-        <Section title={STRINGS.data} t={t}>
           <Pressable accessibilityRole="button" style={styles.actionRow} onPress={async () => {
             try {
               const message = await store.exportJSON(backupPass.trim() || undefined);
@@ -666,48 +644,25 @@ export default function SettingsScreen() {
               Last exported {new Date(store.prefs.lastExportAt).toLocaleString()}
             </Text>
           )}
-          <Row label={STRINGS.autoBackup} t={t}>
-            <Pressable accessibilityRole="switch" accessibilityLabel={STRINGS.autoBackup} accessibilityState={{ checked: store.prefs.autoBackup }} onPress={() => {
-              if (!store.prefs.autoBackup && !store.prefs.backupDirUri) { snack.show("Choose a backup location first"); return; }
-              store.setPrefs({ autoBackup: !store.prefs.autoBackup, lastBackupError: undefined });
-              void syncBackgroundBackupRegistration();
-              if (store.prefs.autoBackup) void requestAutoBackup();
-              success();
-            }} style={{ minHeight: 40, justifyContent: "center" }}>
-              <Text style={{ color: store.prefs.autoBackup ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>{store.prefs.autoBackup ? "On" : "Off"}</Text>
-            </Pressable>
-          </Row>
+
           <Pressable accessibilityRole="button" style={styles.actionRow} onPress={async () => {
+            const res = await DocumentPicker.getDocumentAsync({ type: "application/json", copyToCacheDirectory: true });
+            if (res.canceled || !res.assets?.[0]) return;
             try {
               const fs = await import("expo-file-system/legacy");
-              let dir: string;
-              if (Platform.OS === "android") {
-                const perm = await (fs as any).StorageAccessFramework.requestDirectoryPermissionsAsync();
-                if (!perm.granted) return;
-                dir = perm.directoryUri;
-              } else {
-                dir = `${fs.documentDirectory}backups/`;
-                await fs.makeDirectoryAsync(dir, { intermediates: true });
-              }
-              store.setPrefs({ backupDirUri: dir, lastBackupError: undefined });
-              void syncBackgroundBackupRegistration();
-              const uri = await store.backupNow(dir);
-              snack.show(uri ? (Platform.OS === "android" ? "Backup saved to folder" : "Backup saved in the app's Files folder") : (store.prefs.lastBackupError ?? "Backup failed"));
-              if (uri) success();
-            } catch { snack.show("Couldn't set the backup location"); }
+              const text = await fs.readAsStringAsync(res.assets[0].uri);
+              setJsonRestore({ text, name: res.assets[0].name ?? "JSON backup" });
+              setJsonRestorePass("");
+            } catch {
+              snack.show("Import failed — invalid file");
+            }
           }}>
-            <Ionicons name="folder-open-outline" size={18} color={t.accent} />
-            <Text style={{ color: t.text, fontSize: 15 }}>{STRINGS.chooseBackupFolder}{store.prefs.backupDirUri ? " ✓" : ""}</Text>
+            <Ionicons name="download-outline" size={18} color={t.accent} />
+            <Text style={{ color: t.text, fontSize: 15 }}>{STRINGS.importNotes}</Text>
           </Pressable>
-          <Text style={{ color: t.sub, fontSize: 11, lineHeight: 16, marginTop: -6, marginBottom: 8, marginLeft: 30 }}>
-            {Platform.OS === "android" ? "When enabled, the system schedules best-effort weekly encrypted backups. Timing depends on battery and OS restrictions." : "iOS backups stay in this app's Files folder. Background timing is controlled by the system; export a ZIP to copy them elsewhere."}
-          </Text>
-          {(store.prefs.lastBackupAt > 0 || store.prefs.lastBackupError) && (
-            <Text style={{ color: store.prefs.lastBackupError ? t.danger : t.sub, fontSize: 12, marginTop: -4, marginBottom: 8, marginLeft: 30 }}>
-              {store.prefs.lastBackupAt > 0 && `Last backup ${new Date(store.prefs.lastBackupAt).toLocaleString()}`}
-              {store.prefs.lastBackupError ? ` · ${store.prefs.lastBackupError}` : ""}
-            </Text>
-          )}
+
+
+
           <Pressable accessibilityRole="button" style={styles.actionRow} onPress={async () => {
             const n = await store.cleanOrphans();
             snack.show(n ? `Removed ${n} orphaned file(s)` : "No orphaned files found"); success();
@@ -746,42 +701,6 @@ export default function SettingsScreen() {
             <Ionicons name="pie-chart-outline" size={18} color={t.accent} />
             <Text style={{ color: t.text, fontSize: 15 }}>Storage breakdown</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" style={styles.actionRow} onPress={async () => {
-            const uri = await store.backupNow();
-            snack.show(uri ? "Backup written" : (store.prefs.backupDirUri ? (store.prefs.lastBackupError ?? "Backup failed") : "Set a backup location first"));
-          }}>
-            <Ionicons name="cloud-download-outline" size={18} color={t.accent} />
-            <Text style={{ color: t.text, fontSize: 15 }}>{STRINGS.backUpNow}</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" style={styles.actionRow} onPress={async () => {
-            const res = await DocumentPicker.getDocumentAsync({ type: "application/json", copyToCacheDirectory: true });
-            if (res.canceled || !res.assets?.[0]) return;
-            try {
-              const fs = await import("expo-file-system/legacy");
-              const text = await fs.readAsStringAsync(res.assets[0].uri);
-              setJsonRestore({ text, name: res.assets[0].name ?? "JSON backup" });
-              setJsonRestorePass("");
-            } catch {
-              snack.show("Import failed — invalid file");
-            }
-          }}>
-            <Ionicons name="download-outline" size={18} color={t.accent} />
-            <Text style={{ color: t.text, fontSize: 15 }}>{STRINGS.importNotes}</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" style={styles.actionRow} onPress={async () => {
-            const res = await DocumentPicker.getDocumentAsync({ type: "text/markdown,text/plain", copyToCacheDirectory: true });
-            if (res.canceled || !res.assets?.[0]) return;
-            try {
-              const fs = await import("expo-file-system/legacy");
-              const text = await fs.readAsStringAsync(res.assets[0].uri);
-              const name = res.assets[0].name?.replace(/\.(md|markdown|txt)$/i, "") || "Imported";
-              store.createNote({ title: name, body: text });
-              snack.show("Markdown imported");
-            } catch { snack.show("Import failed"); }
-          }}>
-            <Ionicons name="document-text-outline" size={18} color={t.accent} />
-            <Text style={{ color: t.text, fontSize: 15 }}>{STRINGS.importMarkdown}</Text>
-          </Pressable>
           <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => {
             Alert.alert("Reset all data?", "This permanently deletes every note, folder, tag, template, and preference. This cannot be undone.", [
               { text: "Cancel", style: "cancel" },
@@ -791,7 +710,7 @@ export default function SettingsScreen() {
             <Ionicons name="trash-outline" size={18} color={t.danger} />
             <Text style={{ color: t.danger, fontSize: 15 }}>Reset all data</Text>
           </Pressable>
-        </Section>
+                </Section>
       </ScrollView>
       <EdgeFadeOverlay edges={["top", "bottom"]} />
       </View>
@@ -942,8 +861,8 @@ function PinField({ label, value, onChange, theme }: any) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingTop: 0, paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth },
-  hbtn: { padding: 8 },
+  header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingTop: 0, paddingBottom: 5, borderBottomWidth: StyleSheet.hairlineWidth },
+  hbtn: { padding: 5 },
   headerTitle: { fontSize: 16, fontWeight: "600", marginLeft: 6 },
   section: { fontSize: 11, fontWeight: "700", letterSpacing: 1, marginBottom: 8, marginLeft: 4 },
   card: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 12 },
@@ -955,5 +874,5 @@ const styles = StyleSheet.create({
   chip: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
   row: { flexDirection: "row", alignItems: "center", paddingVertical: 8, gap: 8 },
   rowLabel: { fontSize: 14, flex: 1 },
-  actionRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8, minHeight: 44 },
+  actionRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8, minHeight: 32 },
 });

@@ -4,6 +4,7 @@ import * as Clipboard from "expo-clipboard";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../lib/hooks";
 import { isSafeLinkUrl } from "../lib/safeUrl";
+import { latexToText } from "../lib/latex";
 
 const INLINE_RE = /(\*\*[^*]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|==[^=\n]+==|`[^`]+`|\[\[[^\]]+\]\]|\[[^\]\n]+\]\([^)\n]+\)|\[\^[^\]\n]+\]|\$[^$\n]+\$)/g;
 
@@ -23,7 +24,7 @@ function splitHighlight(p: string, q: string, hiColor: string, kp: string): Reac
 }
 
 /** Minimal markdown inline: **bold**, *italic*, ~~strike~~, ==mark==, `code`, [[wiki]], [text](url). */
-export function renderInline(text: string, keyPrefix = "", query = "", hiColor = "#F59E0B"): React.ReactNode[] {
+export function renderInline(text: string, keyPrefix = "", query = "", hiColor = "#F59E0B", onWikiLink?: (title: string) => void): React.ReactNode[] {
   const parts = text.split(INLINE_RE).filter(Boolean);
   return parts.map((p, i) => {
     const key = `${keyPrefix}${i}`;
@@ -55,9 +56,23 @@ export function renderInline(text: string, keyPrefix = "", query = "", hiColor =
     if (fnref)
       return <Text key={key} style={{ fontSize: 10, color: "#3B82F6", fontWeight: "600" }}>[{fnref[1]}]</Text>;
     if (p.startsWith("$") && p.endsWith("$") && p.length > 2)
-      return <Text key={key} style={{ fontStyle: "italic", fontFamily: "Georgia" }}>{p.slice(1, -1)}</Text>;
-    if (p.startsWith("[[") && p.endsWith("]]") && p.length > 4)
-      return <Text key={key} style={{ color: "#3B82F6", fontWeight: "600" }}>{p.slice(2, -2)}</Text>;
+      return <Text key={key} style={{ fontStyle: "italic", fontFamily: "Georgia" }}>{latexToText(p.slice(1, -1))}</Text>;
+    if (p.startsWith("[[") && p.endsWith("]]") && p.length > 4) {
+      const title = p.slice(2, -2);
+      return onWikiLink ? (
+        <Text
+          key={key}
+          accessibilityRole="link"
+          accessibilityLabel={`Open linked note: ${title}`}
+          style={{ color: "#3B82F6", fontWeight: "600", textDecorationLine: "underline" }}
+          onPress={() => onWikiLink(title)}
+        >
+          {title}
+        </Text>
+      ) : (
+        <Text key={key} style={{ color: "#3B82F6", fontWeight: "600" }}>{title}</Text>
+      );
+    }
     // highlight query matches inside plain segments (all occurrences)
     return <Text key={key}>{splitHighlight(p, query.trim().toLowerCase(), hiColor, key)}</Text>;
   });
@@ -89,10 +104,12 @@ function isTableSep(l: string) { return /^\|[\s:-]+\|/.test(l.trim()); }
 function isImageLine(l: string) { return /^!\[[^\]]*\]\([^)]+\)\s*$/.test(l.trim()); }
 
 /** Rich block-level markdown renderer: headings, lists, quotes, code, tables, images, checklists, hr. */
-export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, focusPara = -1 }: {
+export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, focusPara = -1, onWikiLink }: {
   body: string; query?: string; onToggleCheck?: (lineIndex: number, checked: boolean) => void; fontSize?: number; focusPara?: number;
+  onWikiLink?: (title: string) => void;
 }) {
   const t = useTheme();
+  const md = (txt: string, kp: string, q: string = query) => renderInline(txt, kp, q, "#F59E0B", onWikiLink);
   const base = { color: t.text, fontSize, lineHeight: fontSize * 1.55 } as const;
   const sub = { color: t.sub } as const;
   const lines = body.split("\n");
@@ -166,11 +183,11 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, f
       out.push(
         <View key={key++} style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, borderRadius: 8, overflow: "hidden", marginVertical: 8 }}>
           <View style={{ flexDirection: "row", backgroundColor: t.sidebar }}>
-            {header.map((c, ci) => <Text key={ci} style={[base, sub, { flex: 1, padding: 8, fontWeight: "700", fontSize: fontSize - 2 }]} numberOfLines={1}>{renderInline(c, `th${key}${ci}`, "")}</Text>)}
+            {header.map((c, ci) => <Text key={ci} style={[base, sub, { flex: 1, padding: 8, fontWeight: "700", fontSize: fontSize - 2 }]} numberOfLines={1}>{md(c, `th${key}${ci}`, "")}</Text>)}
           </View>
           {rows.map((r, ri) => (
             <View key={ri} style={{ flexDirection: "row", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.border }}>
-              {header.map((_, ci) => <Text key={ci} style={[base, { flex: 1, padding: 8, fontSize: fontSize - 2 }]} numberOfLines={2}>{r[ci] ? renderInline(r[ci], `td${key}${ri}${ci}`, query) : ""}</Text>)}
+              {header.map((_, ci) => <Text key={ci} style={[base, { flex: 1, padding: 8, fontSize: fontSize - 2 }]} numberOfLines={2}>{r[ci] ? md(r[ci], `td${key}${ri}${ci}`, query) : ""}</Text>)}
             </View>
           ))}
         </View>
@@ -182,7 +199,7 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, f
     if (h) {
       const lvl = h[1].length;
       const size = lvl === 1 ? fontSize * 1.6 : lvl === 2 ? fontSize * 1.35 : lvl === 3 ? fontSize * 1.15 : fontSize;
-      out.push(<Text accessibilityRole="header" key={key++} style={[base, { fontSize: size, fontWeight: "800", marginTop: lvl <= 2 ? 14 : 8, marginBottom: 4 }]}>{renderInline(h[2], `h${key}`, query)}</Text>);
+      out.push(<Text accessibilityRole="header" key={key++} style={[base, { fontSize: size, fontWeight: "800", marginTop: lvl <= 2 ? 14 : 8, marginBottom: 4 }]}>{md(h[2], `h${key}`, query)}</Text>);
       i++;
       continue;
     }
@@ -198,7 +215,7 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, f
       while (i < lines.length && lines[i].trim().startsWith(">")) { buf.push(lines[i].trim().slice(1).trim()); i++; }
       out.push(
         <View key={key++} style={{ borderLeftWidth: 3, borderLeftColor: t.accent, paddingLeft: 10, marginVertical: 4 }}>
-          <Text style={[base, sub]}>{buf.map((l, li) => <Text key={li}>{li > 0 ? "\n" : ""}{renderInline(l, `q${key}${li}`, query)}</Text>)}</Text>
+          <Text style={[base, sub]}>{buf.map((l, li) => <Text key={li}>{li > 0 ? "\n" : ""}{md(l, `q${key}${li}`, query)}</Text>)}</Text>
         </View>
       );
       continue;
@@ -243,7 +260,7 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, f
               <View key={bi} style={{ flexDirection: "row", alignItems: "flex-start", paddingLeft: 4 }}>
                 {marker}
                 <Text style={[base, { flex: 1, ...(it.kind === "task" && it.checked ? { opacity: 0.5, textDecorationLine: "line-through" as const } : {}) }]}>
-                  {renderInline(it.text, `li${key}${bi}`, query)}
+                  {md(it.text, `li${key}${bi}`, query)}
                 </Text>
               </View>
             );
@@ -261,7 +278,7 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, f
       buf.push(l); i++;
     }
     const pIdx = paraCount++;
-    out.push(<Text key={key++} style={[base, { marginBottom: 6, opacity: focusPara >= 0 && pIdx !== focusPara ? 0.3 : 1 }]}>{buf.map((l, li) => <Text key={li}>{li > 0 ? "\n" : ""}{renderInline(l, `p${key}${li}`, query)}</Text>)}</Text>);
+    out.push(<Text key={key++} style={[base, { marginBottom: 6, opacity: focusPara >= 0 && pIdx !== focusPara ? 0.3 : 1 }]}>{buf.map((l, li) => <Text key={li}>{li > 0 ? "\n" : ""}{md(l, `p${key}${li}`, query)}</Text>)}</Text>);
   }
   if (footDefs.size) {
     out.push(

@@ -1,4 +1,3 @@
-import "../../widget/QuickNoteWidget";
 import React, { useEffect } from "react";
 import { Stack, router } from "expo-router";
 import { View, Text, Pressable, ActivityIndicator, useWindowDimensions, AppState, StyleSheet } from "react-native";
@@ -187,6 +186,14 @@ export default function RootLayout() {
         <Stack.Screen name="new" />
         <Stack.Screen name="trash" />
         <Stack.Screen name="settings" />
+        <Stack.Screen name="voice" options={{ presentation: "card" }} />
+        <Stack.Screen name="folders" options={{ presentation: "card" }} />
+        <Stack.Screen name="calendar" options={{ presentation: "card" }} />
+        <Stack.Screen name="kanban" options={{ presentation: "card" }} />
+        <Stack.Screen name="tasks" options={{ presentation: "card" }} />
+        <Stack.Screen name="graph" options={{ presentation: "card" }} />
+        <Stack.Screen name="dupes" options={{ presentation: "card" }} />
+        <Stack.Screen name="focus" options={{ presentation: "card" }} />
         </Stack>
       )}
       </SnackbarProvider>

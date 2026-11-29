@@ -21,7 +21,6 @@ async function ensureChannel(): Promise<void> {
     name: "Reminders",
     importance: AndroidImportance.HIGH,
     vibrationPattern: [0, 250, 250, 250],
-    sound: "default",
     enableVibrate: true,
     showBadge: true,
   });

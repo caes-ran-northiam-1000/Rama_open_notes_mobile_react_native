@@ -7,3 +7,9 @@ web-build/
 ios/
 android/
 .env*
+
+# Non-essential folders
+audit_ammends/
+north/
+patches/
+reports/

@@ -678,7 +678,7 @@ export class NoteStore {
       }
       q = rest.join(" ");
     }
-    if (folderFilter) {
+    if (folderFilter !== null && folderFilter !== undefined) {
       const family = this.folderFamily(folderFilter);
       list = list.filter((n) => family.has(n.folder));
     }

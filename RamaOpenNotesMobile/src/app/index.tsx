@@ -210,6 +210,12 @@ export default function HomeScreen() {
     snack.show("Custom template deleted");
   };
 
+  const addSearchToken = (token: string) => {
+    setSearch((current) => {
+      const parts = current.trim().split(/\\s+/).filter(Boolean);
+      return parts.includes(token) ? current : [...parts, token].join(" ");
+    });
+  };
   const notes = useMemo(
     () => {
       const q = store.query({ archived: archivedMode, folder: folder ?? undefined, search, tag: tagFilter ?? undefined });
@@ -558,6 +564,19 @@ export default function HomeScreen() {
               <Ionicons name="bookmark-outline" size={20} color={t.accent} />
             </Pressable>
           </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, paddingHorizontal: 14, paddingVertical: 8 }}>
+            {[
+              { label: "Images", token: "has:image" },
+              { label: "Files", token: "has:file" },
+              { label: "Pinned", token: "is:pinned" },
+              { label: "Locked", token: "is:locked" },
+              { label: "Updated in 7 days", token: "after:" + new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10) },
+            ].map((item) => (
+              <Pressable key={item.token} accessibilityRole="button" accessibilityLabel={"Add search filter " + item.label} onPress={() => addSearchToken(item.token)} style={{ borderWidth: 1, borderColor: t.border, borderRadius: 16, minHeight: 32, paddingHorizontal: 10, justifyContent: "center", backgroundColor: t.card }}>
+                <Text style={{ color: t.sub, fontSize: 11 }}>{item.label}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
           {!!store.prefs.savedSearches.length && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 14, paddingVertical: 8 }}>
               {store.prefs.savedSearches.map((saved) => (

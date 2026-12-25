@@ -14,7 +14,7 @@ import { PersistenceQueue, settleAll } from "./persistenceQueue.ts";
 import { searchNotes } from "./search.ts";
 import { normalizeReviewSettings } from "./review.ts";
 import { normalizeTextScale } from "./textScale.ts";
-import { canonicalizeTag, normalizeTags } from "./tags.ts";
+import { canonicalizeTag, normalizeTags, renameTagTree, removeTagTree } from "./tags.ts";
 import { normalizeSmartCollections } from "./smartCollections.ts";
 import { normalizeCustomThemes } from "./shellTheme.ts";
 import { normalizeCustomTemplates } from "./templates.ts";

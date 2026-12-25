@@ -22,6 +22,7 @@ import { JOURNAL_FOLDER, promptOfDay, journalEntryFor, onThisDay, JOURNAL_CARD_B
 import { expandTemplate } from "../lib/template";
 import { BUILTIN_TEMPLATES, getAllTemplateCategories, normalizeCustomTemplates, searchTemplateList } from "../lib/templates";
 import { STRINGS } from "../lib/strings";
+import { isPrivateNote } from "../lib/notePrivacy";
 import { BUILTIN_COLLECTIONS, matchesCollection } from "../lib/smartCollections";
 import { success, warn } from "../lib/haptics";
 import * as FileSystem from "expo-file-system/legacy";
@@ -274,7 +275,8 @@ export default function HomeScreen() {
     }
     return rows;
   }, [notes]);
-  const allTags = [...new Set(store.activeNotes().flatMap((n) => n.tags))].sort();
+  const tagVisibleNotes = store.activeNotes().filter((note) => !isPrivateNote(note));
+  const allTags = [...new Set(tagVisibleNotes.flatMap((note) => note.tags))].sort();
   const trashCount = store.notes.filter((n) => n.deletedAt !== null).length;
 
   const countFor = (f: string | null) => {
@@ -408,10 +410,9 @@ export default function HomeScreen() {
         <DrawerItem icon="folder-open-outline" label="All Files" onPress={() => { closeDrawer(); router.push("/files"); }} />
         <DrawerItem icon="play-circle-outline" label="Voice Memos" onPress={() => { closeDrawer(); router.push("/voice"); }} />
       </DrawerSection>
-      {allTags.length > 0 && (
       <DrawerSection title="TAGS">
           {allTags.map((tag) => {
-            const cnt = store.activeNotes().filter((n) => n.tags.some((tg) => tg === tag || tg.startsWith(tag + "/"))).length;
+            const cnt = tagVisibleNotes.filter((n) => n.tags.some((tg) => tg === tag || tg.startsWith(tag + "/"))).length;
             return (
               <DrawerItem key={tag} icon="pricetag-outline" label={`${tag} (${cnt})`} active={tagFilter === tag}
                 onPress={() => { setTagFilter(tagFilter === tag ? null : tag); setFileMode(false); closeDrawer(); }}
@@ -419,8 +420,8 @@ export default function HomeScreen() {
                 longPressLabel={`Rename tag ${tag}`} />
             );
           })}
+          <DrawerItem icon="options-outline" label="Manage tags" onPress={() => { closeDrawer(); router.push("/tag-manager"); }} />
         </DrawerSection>
-      )}
       <DrawerSection title="JOURNAL">
         <DrawerItem icon="journal-outline" label="Today's Entry" onPress={() => {
           const existing = journalEntryFor(store.notes);

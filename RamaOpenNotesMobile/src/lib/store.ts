@@ -390,16 +390,33 @@ export class NoteStore {
     this.notes[i] = { ...this.notes[i], archivedAt: on ? Date.now() : null, updatedAt: this.notes[i].updatedAt };
     this.persist(); this.emit();
   }
-  renameTag(oldTag: string, newTag: string) {
-    const nt = canonicalizeTag(newTag);
-    if (!nt || nt === oldTag) return;
-    let changed = false;
-    this.notes = this.notes.map((n) => {
-      if (!n.tags.includes(oldTag)) return n;
-      const tags = [...new Set(n.tags.map((t) => (t === oldTag ? nt : t)))].filter(Boolean);
-      changed = true; return { ...n, tags };
+  renameTag(oldTag: string, newTag: string): number {
+    const source = canonicalizeTag(oldTag);
+    const target = canonicalizeTag(newTag);
+    if (!source || !target || source === target) return 0;
+    let changed = 0;
+    this.notes = this.notes.map((note) => {
+      const tags = renameTagTree(note.tags, source, target);
+      if (tags.length === note.tags.length && tags.every((tag, index) => tag === note.tags[index])) return note;
+      changed += 1;
+      return { ...note, tags };
     });
     if (changed) { this.persist(); this.emit(); }
+    return changed;
+  }
+
+  deleteTag(tag: string): number {
+    const target = canonicalizeTag(tag);
+    if (!target) return 0;
+    let changed = 0;
+    this.notes = this.notes.map((note) => {
+      const tags = removeTagTree(note.tags, target);
+      if (tags.length === note.tags.length && tags.every((value, index) => value === note.tags[index])) return note;
+      changed += 1;
+      return { ...note, tags };
+    });
+    if (changed) { this.persist(); this.emit(); }
+    return changed;
   }
   moveNoteTo(id: string, toIndex: number) {
     const i = this.notes.findIndex((n) => n.id === id); if (i < 0) return;

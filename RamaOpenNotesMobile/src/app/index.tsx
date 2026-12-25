@@ -22,7 +22,7 @@ import { JOURNAL_FOLDER, promptOfDay, journalEntryFor, onThisDay, JOURNAL_CARD_B
 import { expandTemplate } from "../lib/template";
 import { BUILTIN_TEMPLATES, getAllTemplateCategories, normalizeCustomTemplates, searchTemplateList } from "../lib/templates";
 import { STRINGS } from "../lib/strings";
-import { isPrivateNote } from "../lib/notePrivacy";
+import { isPrivateNote, duplicateNotePrivacy } from "../lib/notePrivacy";
 import { BUILTIN_COLLECTIONS, matchesCollection } from "../lib/smartCollections";
 import { success, warn } from "../lib/haptics";
 import * as FileSystem from "expo-file-system/legacy";
@@ -1527,7 +1527,7 @@ async function duplicateNoteWithAssets(src: Note): Promise<boolean> {
     if (filePath && ![...images, ...files.map((f) => f.path)].includes(filePath)) {
       filePath = await copyAsset(filePath, src.fileName || "file");
     }
-    appStore.createNote({ title: (src.title || "Untitled") + " copy", body: src.body, folder: src.folder, tags: src.tags, color: src.color, images, files, fileName: src.fileName, filePath, fileKind: src.fileKind });
+    appStore.createNote({ title: (src.title || "Untitled") + " copy", body: src.body, folder: src.folder, tags: src.tags, color: src.color, ...duplicateNotePrivacy(src), images, files, fileName: src.fileName, filePath, fileKind: src.fileKind });
     return true;
   } catch {
     await Promise.all(copied.map((p) => FileSystem.deleteAsync(p, { idempotent: true }).catch(() => {})));

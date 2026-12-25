@@ -49,3 +49,10 @@ test("audio library excludes locked, incognito, and trashed notes", () => {
   assert.equal(isNoteVisibleInAudioLibrary(note({ deletedAt: 123 })), false);
   assert.equal(isNoteVisibleInAudioLibrary(note({ archivedAt: 123 })), false);
 });
+
+
+test("duplicating an incognito note preserves its private visibility state", async () => {
+  const { duplicateNotePrivacy } = await import("./notePrivacy.ts");
+  assert.deepEqual(duplicateNotePrivacy({ incognito: true }), { incognito: true });
+  assert.deepEqual(duplicateNotePrivacy({ incognito: false }), { incognito: false });
+});

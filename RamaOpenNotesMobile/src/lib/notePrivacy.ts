@@ -27,3 +27,11 @@ export function noteFolderForPublicSurface(note: Pick<Note, "locked" | "incognit
 export function isNoteVisibleInAudioLibrary(note: Pick<Note, "locked" | "incognito" | "deletedAt" | "archivedAt">): boolean {
   return note.deletedAt == null && note.archivedAt == null && !isPrivateNote(note);
 }
+
+
+/** Preserve incognito visibility when a note is explicitly duplicated. */
+export function duplicateNotePrivacy(
+  note: Pick<Note, "incognito">,
+): Pick<Note, "incognito"> {
+  return { incognito: note.incognito === true };
+}

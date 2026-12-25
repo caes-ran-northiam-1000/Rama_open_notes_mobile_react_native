@@ -73,7 +73,11 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "test": "node --test src/lib/*.test.ts"
+    "test": "node --test src/lib/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "validate:config": "node scripts/validate-config.cjs",
+    "test:config": "node --test scripts/*.test.cjs",
+    "verify": "npm run validate:config && npm run typecheck && npm run lint && npm test && npm run test:config"
   },
   "private": true
 }

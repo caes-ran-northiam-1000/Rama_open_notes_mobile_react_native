@@ -17,6 +17,8 @@ import { requestAutoBackup, syncBackgroundBackupRegistration } from "../lib/back
 import { DiagnosticsBoundary } from "../components/DiagnosticsBoundary";
 import { reviewCandidates } from "../lib/review";
 import { normalizeTextScale } from "../lib/textScale";
+import { nowPlaying } from "../lib/nowPlaying";
+import { isNoteVisibleInAudioLibrary } from "../lib/notePrivacy";
 
 export default function RootLayout() {
   const t = useTheme();
@@ -24,6 +26,12 @@ export default function RootLayout() {
   const passcodeHash = useStore((s) => s.prefs.passcodeHash);
   const pinSalt = useStore((s) => s.prefs.pinSalt);
   const persistenceError = useStore((s) => s.persistenceError);
+  const storeRevision = useStore((s) => s.rev);
+  const activeAudioNoteId = React.useSyncExternalStore(
+    nowPlaying.subscribe,
+    () => nowPlaying.get().track?.noteId ?? null,
+    () => null,
+  );
   const autoBackup = useStore((s) => s.prefs.autoBackup);
   const backupDirUri = useStore((s) => s.prefs.backupDirUri);
   const { width, height } = useWindowDimensions();
@@ -34,6 +42,11 @@ export default function RootLayout() {
   const [loadAttempt, setLoadAttempt] = React.useState(0);
   useAppFonts();
   useEffect(() => { applyFontPatch(); }, []);
+  useEffect(() => {
+    if (!activeAudioNoteId) return;
+    const source = store.notes.find((note) => note.id === activeAudioNoteId);
+    if (!source || !isNoteVisibleInAudioLibrary(source)) nowPlaying.stop();
+  }, [storeRevision, activeAudioNoteId]);
   useEffect(() => {
     let active = true;
     void store.load().then(async () => {

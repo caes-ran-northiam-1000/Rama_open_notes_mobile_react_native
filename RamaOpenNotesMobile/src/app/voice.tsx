@@ -6,6 +6,8 @@ import { nowPlaying } from "../lib/nowPlaying";
 import { useStore } from "../lib/useStore";
 import { useTheme, useHeaderInset } from "../lib/hooks";
 import { isAudioKind, kindOf } from "../lib/fileNotes";
+import type { Note } from "../lib/types";
+import { isNoteVisibleInAudioLibrary, isPrivateNote } from "../lib/notePrivacy";
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const isMemo = (p: string, n: string) => /\/voice_[^/]*\.m4a$/i.test(p) || /voice|memo|record/i.test(n ?? "");
@@ -98,10 +100,9 @@ function BottomPlayer({ t }: { t: any }) {
   );
 }
 
-function collectAudio(notes: any[]): AudioRow[] {
-  if (!Array.isArray(notes)) return [];
+function collectAudio(notes: readonly Note[]): AudioRow[] {
   return notes.flatMap((n): AudioRow[] => {
-    if (n.deletedAt) return [];
+    if (!isNoteVisibleInAudioLibrary(n)) return [];
     const rows: AudioRow[] = (n.files ?? []).flatMap((f: any): AudioRow[] => {
       const kind = kindOf(f.name ?? f.path);
       return (isAudioKind(kind) || (f.mime ?? "").startsWith("audio/") || isAudioKind(f.mime ?? ""))
@@ -143,7 +144,10 @@ export default function VoiceMemos() {
           <Ionicons name="chevron-back" size={22} color={t.text} />
         </Pressable>
         <Text accessibilityRole="header" style={{ color: t.text, fontSize: 18, fontWeight: "700", marginLeft: 8, flex: 1 }}>
-          {mode === "note" ? (store.notes.find((n) => n.id === noteScope)?.title || "Note Audio") : mode === "memos" ? "Voice Memos" : "Music Files"}
+          {mode === "note" ? (() => {
+            const scopedNote = store.notes.find((n) => n.id === noteScope);
+            return scopedNote && isPrivateNote(scopedNote) ? "Private note audio" : scopedNote?.title || "Note Audio";
+          })() : mode === "memos" ? "Voice Memos" : "Music Files"}
         </Text>
         <Text style={{ color: t.sub, fontSize: 12 }}>{shown.length}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Audio options" accessibilityState={{ expanded: menuOpen }} onPress={() => setMenuOpen(true)} hitSlop={8} style={{ minWidth: 34, minHeight: 32, alignItems: "center", justifyContent: "center" }}>

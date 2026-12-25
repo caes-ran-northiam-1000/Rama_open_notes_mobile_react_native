@@ -1,0 +1,45 @@
+# Release and device acceptance checklist
+
+Use this checklist for every release candidate. Record the app version, Git commit, EAS build ID, device model, OS version, and test result. Do not mark a platform complete based only on a JavaScript export.
+
+## Automated gates
+
+- [ ] Install dependencies with npm ci.
+- [ ] Run npm run verify from the RamaOpenNotesMobile directory.
+- [ ] Confirm the root-level GitHub Actions workflow passes.
+- [ ] Confirm production dependency audit passes at the configured severity.
+- [ ] Confirm Android JavaScript export completes.
+- [ ] Run Expo Doctor after any Expo/native dependency update.
+- [ ] Inspect the release diff for secrets, note content, generated native output, and unrelated changes.
+
+## Android and iOS native checks
+
+Run the applicable checks on at least one current supported Android device and one current supported iPhone/iPad before a public release.
+
+- [ ] Fresh install, first launch, permissions, and empty-state navigation.
+- [ ] Upgrade install with existing notes, folders, revisions, and attachments preserved.
+- [ ] Cold start into a note deep link, quick capture, and a notification tap.
+- [ ] App PIN lock, background timeout, biometric unlock, persistent backoff, and locked-screen privacy.
+- [ ] Lock/unlock a note and verify title/body/revision behavior.
+- [ ] Verify incognito and locked notes do not leak through Trash, tasks, graph, search, voice/audio, widgets, notifications, exports, or diagnostics.
+- [ ] Create, play, pause, seek, background, resume, and stop an audio recording/playback session.
+- [ ] Share text, a URL, one image, multiple files, unsupported types, and over-limit attachments into the app.
+- [ ] Exercise reminders, permission denial, repeat schedules, and notification cancellation.
+- [ ] Exercise backup, passphrase-protected export, backup inspection, merge restore, replace restore, wrong passphrase, corrupt archive, missing attachment, low-storage failure, and recovery.
+- [ ] Validate widgets, app shortcuts, file opening, and predictive/back navigation.
+- [ ] Check keyboard behavior, safe areas, rotation/tablet layout, large text, VoiceOver/TalkBack, and reduced-motion settings.
+
+## Performance and scale
+
+- [ ] Profile note-list scrolling and search with synthetic libraries of 500, 2,000, and 10,000 notes.
+- [ ] Measure note-open latency, save/flush latency, and backup/restore memory use on a lower-end supported device.
+- [ ] Check that large attachments and large archives fail with a clear limit/error rather than freezing or exhausting memory.
+
+## Operational readiness
+
+- [ ] Confirm EAS credentials, Android signing, iOS provisioning, and store metadata.
+- [ ] Confirm the runtime version/update channel matches the native binary.
+- [ ] Verify OTA update, rollback/recovery, and update-disabled/offline behavior.
+- [ ] Rehearse migration and restore using a copy of a representative real library; never use the only copy.
+- [ ] Confirm release notes, privacy disclosures, support route, and recovery guidance.
+- [ ] Archive test evidence for each platform and close all release-blocking findings.

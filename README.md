@@ -1,359 +1,110 @@
-# Rama Open Notes Mobile (React Native)
+# Rama Open Notes Mobile
 
-A React Native mobile notes application built with Expo Router, featuring local storage, encryption, wiki links, and cross-platform compatibility.
+Rama Open Notes is a local-first notes and personal knowledge application for Android and iOS, built with Expo SDK 58, React Native, TypeScript, and Expo Router.
 
-## Table of Contents
+The app combines fast note capture with folders, tags, Markdown-style editing, attachments, audio, reminders, journaling, task extraction, graph views, revision history, privacy controls, and portable backup/restore.
 
-- [Overview](#overview)
-- [Features](#features)
-- [Prerequisites](#prerequisites)
-- [Installation](#installation)
-- [Quick Start](#quick-start)
-- [Expo Router Navigation](#expo-router-navigation)
-- [Building with EAS](#building-with-eas)
-- [Development](#development)
-- [Project Structure](#project-structure)
-- [Testing](#testing)
-- [Architecture](#architecture)
+## Product principles
 
-## Overview
+- **Local-first:** a hosted account or notes server is not required for everyday use.
+- **User-controlled backup:** backup and restore are explicit, inspectable workflows with bounded archive parsing and validation.
+- **Privacy-aware surfaces:** locked and incognito notes are excluded from public indexes, widgets, task views, and media libraries.
+- **Cross-platform:** native Android and iOS builds are the primary targets. Web runs with a different persistence adapter and should not be assumed to have identical native capabilities.
 
-Rama Open Notes Mobile is a React Native application built with Expo Router. It provides a local-first notes experience with encryption, attachments, wiki links, and smart folders. The app uses Expo for cross-platform development and supports iOS and Android.
+## Current capabilities
 
-### Key Characteristics
+### Notes and organization
+- Create, edit, pin, archive, trash, restore, and permanently delete notes.
+- Nested folders, tags, saved searches, ranked search, smart collections, and duplicate review.
+- Wiki links, backlinks, revision history, Markdown-style formatting, LaTeX rendering, and syntax-highlighted code.
+- Calendar, journal, tasks, kanban, focus timer, graph, and sketch routes.
 
-- **Expo Router**: File-based routing system
-- **Local Storage**: SQLite database with expo-sqlite
-- **Encryption**: AES-256-GCM with crypto-js
-- **Cross-platform**: iOS and Android support
-- **Expo SDK 58**: Built on latest Expo SDK
+### Media and capture
+- Image, document, PDF, and audio attachments.
+- Voice recording and in-app audio playback.
+- Share-sheet intake, deep-link quick capture, Android app shortcuts, and home-screen widgets.
+- Local reminders and optional ambient writing/review notifications.
 
-## Features
+### Privacy and data protection
+- App PIN lock, optional biometric unlock, and per-note locking.
+- Encrypted note fields for locked notes, plus versioned backup encryption and integrity checks.
+- Local SQLite snapshot persistence on native platforms; AsyncStorage fallback on web.
+- A diagnostic export designed to avoid note content and credential data.
 
-### Note Management
+### Backup and synchronization status
 
-- Create, edit, delete notes
-- Nested folder organization
-- Tag-based organization
-- Note colors and pinning
-- Case-insensitive search
+Backups and synchronization are different features. The app supports local/portable backup and restore. The sync module currently provides transport-neutral operation, conflict-resolution, and in-memory outbox primitives only. It is **not** a deployed multi-device sync service: there is no hosted transport, account system, or remote end-to-end-encrypted sync endpoint in this repository.
 
-### Advanced Features
+Device-key backups are tied to the secure key stored on the originating device. For a backup intended to move to another device, use the passphrase-protected export workflow and keep the recovery passphrase separately from the archive.
 
-- Wiki links with `[[note title]]` syntax
-- Backlinks to see which notes link to current note
-- Related note suggestions
-- Note revision history
-- Soft delete with Trash
+## Repository layout
 
-### Security
+The application lives in the RamaOpenNotesMobile directory.
 
-- Password-locked notes with AES-256-GCM encryption
-- Secure storage with expo-secure-store
-- Vault passwords never persisted
-- Biometric authentication support with expo-local-authentication
+- src/app/ — Expo Router screens.
+- src/components/ — shared UI components.
+- src/lib/ — storage, backup, security, search, media, and domain logic.
+- src/lib/*.test.ts — Node test-runner tests for pure library modules.
+- plugins/ — Expo config plugins for native integrations.
+- scripts/ — release configuration validation.
+- app.json and eas.json — Expo and EAS configuration.
 
-### Attachments
+## Development setup
 
-- File attachments with expo-document-picker
-- Image attachments with expo-image-picker
-- Audio attachments with expo-audio
-- PDF support with react-native-pdf
+Requirements: Node.js 22, npm, and (for native development) Xcode on macOS and/or Android Studio with the Android SDK.
 
-### Import/Export
-
-- Document import from various formats
-- JSON import/export
-- Encrypted `.ron` archive format
-- Full backup/restore
-
-### User Interface
-
-- Material Design-inspired UI
-- Dark/light theme support
-- Custom fonts with expo-font
-- Smooth animations with react-native-reanimated
-- Gesture handling with react-native-gesture-handler
-
-### Platform Features
-
-- Share intent handling with expo-share-intent
-- Background tasks with expo-background-task
-- Notifications with expo-notifications
-- Screen capture detection with expo-screen-capture
-- Navigation bar customization with expo-navigation-bar
-
-## Prerequisites
-
-- **Node.js**: 18 or higher
-- **npm**, `yarn`, or `pnpm`: Package manager
-- **Expo CLI**: Latest version
-- **iOS**: Xcode 15+ (for iOS development)
-- **Android**: Android Studio with SDK (for Android development)
-
-## Installation
-
-### Step 1: Clone Repository
-
-```bash
-git clone <repository-url>
-cd Rama_open_notes_mobile_react_native
-cd RamaOpenNotesMobile
-```
-
-### Step 2: Install Dependencies
-
-```bash
-npm install
-# or
-yarn install
-# or
-bun install
-```
-
-### Step 3: Start Development Server
-
-```bash
+~~~sh
+git clone https://github.com/caes-ran-northiam-1000/Rama_open_notes_mobile_react_native.git
+cd Rama_open_notes_mobile_react_native/RamaOpenNotesMobile
+npm ci
 npx expo start
-```
+~~~
 
-## Quick Start
+For native development builds:
 
-### Development Mode
-
-```bash
-npx expo start
-```
-
-Press:
-- `i` to run on iOS simulator
-- `a` to run on Android emulator
-- `w` to run in web browser
-
-### Run on Device
-
-```bash
-# iOS
-npx expo run:ios
-
-# Android
+~~~sh
 npx expo run:android
-```
+npx expo run:ios
+~~~
 
-### Type Check
+Expo Go may not contain all native modules used by this project. Use a development build for native integrations and config-plugin changes. Review AGENTS.md before changing Expo or React Native APIs; the project pins an Expo SDK major and expects SDK-compatible packages.
 
-```bash
-npx tsc --noEmit
-```
+## Verification
 
-### Lint
+Run the complete local quality gate from the RamaOpenNotesMobile directory:
 
-```bash
-npx expo lint
-```
+~~~sh
+npm run verify
+~~~
 
-## Expo Router Navigation
+This runs:
+1. Expo/EAS release configuration validation.
+2. Strict TypeScript checking.
+3. Expo lint.
+4. The complete src/lib/*.test.ts suite.
+5. Release configuration unit tests.
 
-### Routing Structure
+The GitHub Actions workflow additionally audits production dependencies and bundles the Android JavaScript application. Run npx expo-doctor when changing Expo dependencies or native configuration.
 
-Routes live in `src/app/` — every file there is a screen. `_layout.tsx` files define navigators.
+## EAS builds
 
-### Basic Navigation
+The committed EAS profiles are development, preview, and production.
 
-```typescript
-import { Link, router } from 'expo-router';
+~~~sh
+npx eas-cli build --profile development --platform android
+npx eas-cli build --profile preview --platform android
+npx eas-cli build --profile production --platform android
+npx eas-cli build --profile production --platform ios
+~~~
 
-// Link component
-<Link href="/notes/123">Open Note</Link>
+Build signing, provisioning, Play Store/App Store submission, and device-specific behavior still require the relevant EAS credentials and real-device validation. A passing JavaScript bundle is not a substitute for a signed native build or acceptance testing.
 
-// Programmatic navigation
-router.push('/notes/123');
-router.back();
-```
+## Contribution workflow
 
-### Using Local Search Params
+1. Create a focused branch from main.
+2. Keep changes within the application architecture and avoid committing user note data, local secrets, generated native folders, build outputs, or dependency caches.
+3. Run npm ci and npm run verify from RamaOpenNotesMobile/.
+4. For native or privacy-sensitive changes, follow docs/RELEASE_CHECKLIST.md.
+5. Open a pull request with a summary, test evidence, device coverage, and known limitations.
 
-```typescript
-import { useLocalSearchParams } from 'expo-router';
-
-function NoteScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
-  // ...
-}
-```
-
-### Navigation Docs
-
-https://docs.expo.dev/router/introduction.md
-
-## Building with EAS
-
-### EAS Build
-
-Use EAS to build, sign, and submit the app in the cloud:
-
-```bash
-npx eas-cli build --platform ios
-npx eas-cli build --platform android
-```
-
-### EAS Submit
-
-Submit to app stores:
-
-```bash
-npx eas-cli submit --platform ios
-npx eas-cli submit --platform android
-```
-
-### EAS Update
-
-Ship over-the-air updates:
-
-```bash
-npx eas-cli update
-```
-
-### EAS CLI
-
-Run EAS CLI as `npx eas-cli@latest <command>` (substitute for bare `eas` in docs examples).
-
-### EAS Docs
-
-https://docs.expo.dev/eas/index.md
-
-## Development
-
-### Important Expo Notes
-
-**Expo ships breaking changes every SDK release.** APIs you remember are likely renamed, moved, or removed.
-
-Before writing any code that touches an Expo, EAS, or React Native API:
-
-1. Read the major version of the `expo` package in `package.json` (currently SDK 58)
-2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v58.0.0/`
-3. For anything else, fetch https://docs.expo.dev/llms.txt — an index of all Expo docs with corrections to common LLM misconceptions
-
-### Commands
-
-```bash
-npx expo install <package>      # ALWAYS use instead of npm/yarn/pnpm/bun add
-npx expo start                  # start the dev server
-npx expo lint                   # lint
-npx tsc --noEmit                # typecheck
-npx expo-doctor                 # diagnose dependency and config issues
-npx expo install --fix          # fix incompatible package versions
-```
-
-### LLM Corrections
-
-Fetch https://docs.expo.dev/llms.txt for corrections to common LLM misconceptions about Expo APIs.
-
-### Development Build
-
-After adding a library with native code, the app needs a development build:
-
-```bash
-npx expo run:ios    # local iOS build
-npx expo run:android # local Android build
-```
-
-Or use EAS:
-
-```bash
-npx eas-cli build --profile development
-```
-
-### Continuous Native Generation
-
-If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). **Never create or edit them by hand** — configure native behavior in `app.json` and config plugins.
-
-### Expo Go Limitations
-
-Expo Go only includes its bundled native modules. After adding a library with native code, use a development build instead of Expo Go.
-
-## Project Structure
-
-```
-RamaOpenNotesMobile/
-  src/
-    app/              # Expo Router routes (every file is a screen)
-      _layout.tsx     # Root layout
-      index.tsx       # Home screen
-      notes/          # Notes routes
-      ...             # Other routes
-    lib/              # Non-route code (components, hooks, utils)
-      *.test.ts       # Test files
-  assets/             # Static assets
-  plugins/            # Expo config plugins
-  scripts/            # Build scripts
-  app.json            # Expo configuration
-  package.json        # Dependencies
-  tsconfig.json       # TypeScript config
-```
-
-### Route vs Non-Route Code
-
-- **Routes**: Live in `src/app/` — every file there is a screen
-- **Non-route code**: Components, hooks, utils — keep outside `src/app/`
-
-## Testing
-
-### Run Tests
-
-```bash
-npm test
-# or
-node --test src/lib/*.test.ts
-```
-
-### Test Files
-
-Test files are located in `src/lib/` with `.test.ts` extension.
-
-## Architecture
-
-### Technology Stack
-
-- **Framework**: React Native 0.88.1
-- **Navigation**: Expo Router (file-based routing)
-- **Storage**: expo-sqlite (SQLite database)
-- **Encryption**: crypto-js (AES-256-GCM)
-- **Secure Storage**: expo-secure-store
-- **Fonts**: expo-font with Google Fonts
-- **Animations**: react-native-reanimated
-- **Gestures**: react-native-gesture-handler
-- **PDF**: react-native-pdf
-- **Audio**: expo-audio
-
-### Data Model
-
-- **Notes**: Stored in SQLite database
-- **Folders**: Hierarchical folder structure
-- **Tags**: Tag-based organization
-- **Revisions**: Note history
-- **Trash**: Soft-deleted notes
-- **Attachments**: File attachments with generated IDs
-
-### Encryption
-
-- **AES-256-GCM**: Content encryption using crypto-js
-- **Secure storage**: Keys stored in expo-secure-store
-- **Biometric auth**: Optional with expo-local-authentication
-
-### Navigation
-
-Expo Router provides:
-- File-based routing
-- Type-safe navigation
-- Deep linking support
-- Tab navigation
-- Stack navigation
-
-## License
-
-[Add license information here]
-
-## Contributing
-
-[Add contributing guidelines here]
+See SECURITY.md for vulnerability reporting and the current security boundaries.

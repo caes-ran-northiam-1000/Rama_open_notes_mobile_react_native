@@ -9,6 +9,7 @@ import { EdgeFadeOverlay } from "../components/EdgeFade";
 import { NOTE_COLORS } from "../lib/noteColors";
 import { Note } from "../lib/types";
 import { useSnackbar } from "../components/Snackbar";
+import { isPrivateNote, noteFolderForPublicSurface, notePreviewForPublicSurface } from "../lib/notePrivacy";
 
 function daysAgo(ts: number): string {
   const d = Math.floor((Date.now() - ts) / 86400_000);
@@ -18,7 +19,7 @@ function daysUntilPurge(ts: number): number {
   return Math.max(0, 30 - Math.floor((Date.now() - ts) / 86400_000));
 }
 function displayTitle(n: Note): string {
-  if (n.locked) return "Locked note";
+  if (isPrivateNote(n)) return "Private note";
   if (n.title.trim()) return n.title;
   const first = n.body.split("\n").map((l) => l.replace(/^[#>*\-\[\]\s]+/, "").trim()).find(Boolean);
   return first ? first.slice(0, 60) : "Untitled";
@@ -135,12 +136,12 @@ function TrashRow({ note, selected, onPress }: { note: Note; selected?: boolean;
         <Text style={{ color: NOTE_COLORS[note.color] === "#1E293B" ? "#F1F5F9" : t.text, fontWeight: "600" }} numberOfLines={1}>
           {title}
         </Text>
-        <Text style={{ color: t.sub, fontSize: 12 }} numberOfLines={1}>{note.locked ? "Unlock after restoring to view contents" : note.body}</Text>
+        <Text style={{ color: t.sub, fontSize: 12 }} numberOfLines={1}>{notePreviewForPublicSurface(note)}</Text>
         <Text style={{ color: t.sub, fontSize: 10, marginTop: 2 }}>
           Deleted {daysAgo(note.deletedAt ?? 0)} ago{(() => {
             const daysLeft = daysUntilPurge(note.deletedAt ?? 0);
             return daysLeft > 0 ? ` · auto-deletes in ${daysLeft}d` : " · purges on next launch";
-          })()}{note.folder ? " · " + note.folder : ""}
+          })()}{noteFolderForPublicSurface(note) ? " · " + noteFolderForPublicSurface(note) : ""}
         </Text>
       </View>
       {!selectionMode && (

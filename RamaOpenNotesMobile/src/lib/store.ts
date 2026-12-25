@@ -12,7 +12,7 @@ import { getDeviceBackupKey, legacyBackupKeys, rememberLegacyBackupKey } from ".
 import { recordDiagnostic } from "./diagnostics.ts";
 import { PersistenceQueue, settleAll } from "./persistenceQueue.ts";
 import { searchNotes } from "./search.ts";
-import { parseAdvancedSearch } from "./advancedSearch.ts";
+import { filterSearchCandidates, parseAdvancedSearch } from "./advancedSearch.ts";
 import { normalizeReviewSettings } from "./review.ts";
 import { normalizeTextScale } from "./textScale.ts";
 import { canonicalizeTag, normalizeTags, renameTagTree, removeTagTree } from "./tags.ts";
@@ -680,7 +680,7 @@ export class NoteStore {
     if (parsedSearch.folderProvided) folderFilter = parsedSearch.folder;
     if (parsedSearch.tag !== undefined) tagFilter = parsedSearch.tag;
     let q = parsedSearch.query;
-    if (parsedSearch.hasSearchInput) list = list.filter((note) => note.incognito !== true);
+    list = filterSearchCandidates(list, parsedSearch);
     if (folderFilter !== null && folderFilter !== undefined) {
       const family = this.folderFamily(folderFilter);
       list = list.filter((n) => family.has(n.folder));

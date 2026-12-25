@@ -46,3 +46,16 @@ test("empty search remains the normal unfiltered home feed", () => {
     query: "", hasSearchInput: false, folderProvided: false,
   });
 });
+
+
+test("incognito notes are excluded from text and token-only search candidates", async () => {
+  const { filterSearchCandidates } = await import("./advancedSearch.ts");
+  const notes = [
+    { id: "public", incognito: false },
+    { id: "private", incognito: true },
+  ];
+  assert.deepEqual(filterSearchCandidates(notes, parseAdvancedSearch("has:image")).map((note) => note.id), ["public"]);
+  assert.deepEqual(filterSearchCandidates(notes, parseAdvancedSearch("is:pinned")).map((note) => note.id), ["public"]);
+  assert.deepEqual(filterSearchCandidates(notes, parseAdvancedSearch("ordinary words")).map((note) => note.id), ["public"]);
+  assert.deepEqual(filterSearchCandidates(notes, parseAdvancedSearch("")).map((note) => note.id), ["public", "private"]);
+});

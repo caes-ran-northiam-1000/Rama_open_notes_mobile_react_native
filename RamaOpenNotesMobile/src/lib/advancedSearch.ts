@@ -53,3 +53,14 @@ export function parseAdvancedSearch(value: string): AdvancedSearchFilters {
   result.query = rest.join(" ");
   return result;
 }
+
+
+/** Apply the search privacy boundary to text and token-only queries alike. */
+export function filterSearchCandidates<T extends { incognito?: boolean }>(
+  notes: readonly T[],
+  filters: AdvancedSearchFilters,
+): T[] {
+  return filters.hasSearchInput
+    ? notes.filter((note) => note.incognito !== true)
+    : [...notes];
+}

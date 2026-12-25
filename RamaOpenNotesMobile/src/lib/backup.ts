@@ -345,7 +345,7 @@ function normalizePrefs(value: unknown): Preferences {
     };
   });
   const themes = arrayValue(raw.customThemes, "prefs.customThemes", 100).map((item, i) => {
-    const t = recordValue(item, \`prefs.customThemes[\${i}]\`);
+    const t = recordValue(item, "prefs.customThemes[" + i + "]");
     const rawColors = t.colors === undefined ? {} : recordValue(t.colors, "theme colors");
     const colorKeys = Object.keys(rawColors);
     if (colorKeys.length > 32) limit("theme color count");

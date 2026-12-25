@@ -9,16 +9,25 @@ import { useStore } from "../lib/useStore";
 import { useTheme } from "../lib/hooks";
 import { SnackbarProvider } from "../components/Snackbar";
 import { LockScreen } from "../components/LockScreen";
-import { scheduleReminder, scheduleJournalPrompt, onNotificationTap, consumeLastNotificationResponse, cancelReminder, setupReminderCategory, syncAmbientNotifications } from "../lib/notifications";
+import { reconcileNoteReminders, scheduleJournalPrompt, onNotificationTap, consumeLastNotificationResponse, cancelReminder, setupReminderCategory, syncAmbientNotifications } from "../lib/notifications";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useAppFonts, applyFontPatch } from "../lib/fonts";
 import { JOURNAL_FOLDER, JOURNAL_CARD_BODY, journalEntryFor, promptOfDay } from "../lib/journal";
 import { requestAutoBackup, syncBackgroundBackupRegistration } from "../lib/backgroundTasks";
 import { DiagnosticsBoundary } from "../components/DiagnosticsBoundary";
-import { reviewCandidates } from "../lib/review";
+
 import { normalizeTextScale } from "../lib/textScale";
 import { nowPlaying } from "../lib/nowPlaying";
 import { isNoteVisibleInAudioLibrary } from "../lib/notePrivacy";
+import { getRandomValues as expoGetRandomValues } from "expo-crypto";
+
+// Install a platform cryptographic random source before any backup/key operation.
+try {
+  const runtime = globalThis as any;
+  if (typeof runtime.crypto?.getRandomValues !== "function") {
+    runtime.crypto = { ...(runtime.crypto ?? {}), getRandomValues: expoGetRandomValues };
+  }
+} catch {}
 
 export default function RootLayout() {
   const t = useTheme();
@@ -54,9 +63,7 @@ export default function RootLayout() {
       setReady(true);
       void syncBackgroundBackupRegistration();
       void requestAutoBackup();
-      for (const n of store.notes) {
-        if (!n.deletedAt && n.remindAt && n.remindAt > Date.now()) await scheduleReminder(n);
-      }
+      await reconcileNoteReminders(store.notes);
       if (store.prefs.journalPrompt) await scheduleJournalPrompt(true);
       void setupReminderCategory(); void syncAmbientNotifications(store.prefs);
       if (store.prefs.dailyNoteAuto && !journalEntryFor(store.notes)) {
@@ -112,14 +119,7 @@ export default function RootLayout() {
       }
       if (data?.streakRisk) { router.push("/"); return; }
       if (data?.weeklyReport) { router.push("/settings"); return; }
-      if (data?.review) {
-        const candidates = reviewCandidates(store.notes, {
-          intervalDays: store.prefs.reviewIntervalDays,
-          minWords: store.prefs.reviewMinWords,
-        }, Date.now());
-        if (candidates.length) { const pick = candidates[Math.floor(Math.random() * candidates.length)]; router.push(`/note/${pick.id}`); return; }
-        router.push("/"); return;
-      }
+      if (data?.review) { router.push("/review"); return; }
       if (data?.noteId) { router.push(`/note/${data.noteId}`); return; }
       if (data?.journal) {
         const existing = journalEntryFor(store.notes);
@@ -207,6 +207,7 @@ export default function RootLayout() {
         <Stack.Screen name="graph" options={{ presentation: "card" }} />
         <Stack.Screen name="dupes" options={{ presentation: "card" }} />
         <Stack.Screen name="focus" options={{ presentation: "card" }} />
+        <Stack.Screen name="review" options={{ presentation: "card" }} />
         </Stack>
       )}
       </SnackbarProvider>

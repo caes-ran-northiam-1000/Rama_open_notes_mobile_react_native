@@ -94,6 +94,22 @@ export async function scheduleStreakRisk(): Promise<void> {
   }).catch(() => {});
 }
 
+/** Reconcile scheduled note reminders with the current persisted library. */
+export async function reconcileNoteReminders(notes: readonly Note[], now = Date.now()): Promise<void> {
+  const active = notes.filter((note) =>
+    note.deletedAt == null && note.remindAt != null && note.remindAt > now
+  );
+  const keep = new Set(active.map((note) => "note-" + note.id));
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+  for (const request of scheduled) {
+    const id = request.identifier;
+    if (typeof id === "string" && id.startsWith("note-") && !keep.has(id)) {
+      await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
+    }
+  }
+  for (const note of active) await scheduleReminder(note);
+}
+
 export async function cancelReminder(noteId: string): Promise<void> {
   await Notifications.cancelScheduledNotificationAsync(`note-${noteId}`).catch(() => {});
 }

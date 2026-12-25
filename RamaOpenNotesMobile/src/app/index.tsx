@@ -321,8 +321,9 @@ export default function HomeScreen() {
       <DrawerSection title="TOOLS">
         <DrawerItem icon="calendar-outline" label="Calendar" onPress={() => { closeDrawer(); router.push("/calendar"); }} />
         <DrawerItem icon="grid-outline" label="Board" onPress={() => { closeDrawer(); router.push("/kanban"); }} />
-        <DrawerItem icon="checkbox-outline" label={`Tasks (${store.activeNotes().reduce((a,n)=>a+n.body.split("\n").filter(l=>/^[-*+]\s+\[ \]/.test(l.trim())).length,0)})`} onPress={() => { closeDrawer(); router.push("/tasks"); }} />
+        <DrawerItem icon="checkbox-outline" label={`Tasks (${store.activeNotes().filter(n=>!n.locked&&!n.incognito).reduce((a,n)=>a+n.body.split("\n").filter(l=>/^[-*+]\s+\[ \]/.test(l.trim())).length,0)})`} onPress={() => { closeDrawer(); router.push("/tasks"); }} />
         <DrawerItem icon="timer-outline" label="Focus Timer" onPress={() => { closeDrawer(); router.push("/focus"); }} />
+        <DrawerItem icon="time-outline" label="Review Queue" onPress={() => { closeDrawer(); router.push("/review"); }} />
         <DrawerItem icon="copy-outline" label="Possible duplicates" onPress={() => { closeDrawer(); router.push("/dupes"); }} />
         <DrawerItem icon="flash-outline" label={STRINGS.quickSwitch} onPress={() => { setSwitcherOpen(true); setSwitcherQ(""); closeDrawer(); }} />
       </DrawerSection>

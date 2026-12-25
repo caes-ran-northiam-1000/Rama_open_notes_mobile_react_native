@@ -21,7 +21,9 @@ The app combines fast note capture with folders, tags, Markdown-style editing, a
 
 ### Media and capture
 - Image, document, PDF, and audio attachments.
-- Voice recording and in-app audio playback.
+- Voice recording and in-app audio playback, with private and trashed media excluded from the shared audio library.
+- Persistent focus sessions and a review queue with snooze/dismiss decisions.
+- An actionable task dashboard that completes checklist items in their source notes.
 - Share-sheet intake, deep-link quick capture, Android app shortcuts, and home-screen widgets.
 - Local reminders and optional ambient writing/review notifications.
 
@@ -85,6 +87,14 @@ This runs:
 5. Release configuration unit tests.
 
 The GitHub Actions workflow additionally audits production dependencies and bundles the Android JavaScript application. Run npx expo-doctor when changing Expo dependencies or native configuration.
+
+## Project documentation
+
+- Master run delivery summary: docs/MASTER_RUN_SUMMARY.md
+- Security and privacy boundaries: SECURITY.md
+- Release and device acceptance checklist: docs/RELEASE_CHECKLIST.md
+- Next expansion roadmap: docs/NEXT_RUN_ROADMAP.md
+- Archived November 2026 examinations: docs/archive/2026-11-28/README.md
 
 ## EAS builds
 

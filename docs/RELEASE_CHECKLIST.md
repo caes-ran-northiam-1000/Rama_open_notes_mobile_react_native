@@ -23,6 +23,11 @@ Run the applicable checks on at least one current supported Android device and o
 - [ ] Lock/unlock a note and verify title/body/revision behavior.
 - [ ] Verify incognito and locked notes do not leak through Trash, tasks, graph, search, voice/audio, widgets, notifications, exports, or diagnostics.
 - [ ] Create, play, pause, seek, background, resume, and stop an audio recording/playback session.
+- [ ] Verify the global audio player stops immediately if its source note is locked, made incognito, trashed, or deleted.
+- [ ] Run a focus timer across route changes, app backgrounding, and a full app restart; verify the absolute deadline and persisted remaining time.
+- [ ] Complete and reopen a task from the Tasks screen; verify the correct Markdown checkbox changes and the note revision updates.
+- [ ] Snooze and dismiss Review Queue items, restart the app, and verify decisions persist and expire as expected.
+- [ ] Trigger reminder reconciliation with restored, expired, deleted, locked, and incognito notes; verify only valid future reminders remain and private notification content stays generic.
 - [ ] Share text, a URL, one image, multiple files, unsupported types, and over-limit attachments into the app.
 - [ ] Exercise reminders, permission denial, repeat schedules, and notification cancellation.
 - [ ] Exercise backup, passphrase-protected export, backup inspection, merge restore, replace restore, wrong passphrase, corrupt archive, missing attachment, low-storage failure, and recovery.

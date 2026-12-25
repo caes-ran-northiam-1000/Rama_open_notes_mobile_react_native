@@ -67,6 +67,7 @@ const notificationsMock = String.raw`
     state.scheduled.push(request);
     return request.identifier;
   }
+  export async function getAllScheduledNotificationsAsync() { return state.scheduled; }
   export async function setNotificationCategoryAsync() {}
   export function addNotificationResponseReceivedListener(listener) {
     state.listener = listener;
@@ -226,4 +227,27 @@ test("response subscription forwards data and unsubscribes", async () => {
   unsubscribe();
   assert.equal(state.removed, true);
   assert.equal(state.listener, undefined);
+});
+
+
+test("reconciliation removes stale note reminders and keeps ambient notifications", async () => {
+  state.scheduled = [
+    { identifier: "note-existing", content: { title: "Old reminder" }, trigger: {} },
+    { identifier: "note-trashed", content: { title: "Trashed reminder" }, trigger: {} },
+    { identifier: "note-expired", content: { title: "Expired reminder" }, trigger: {} },
+    { identifier: "daily-review", content: { title: "Ambient review" }, trigger: {} },
+  ];
+  state.cancelled = [];
+  state.calls = [];
+  const now = Date.now();
+  await notifications.reconcileNoteReminders([
+    { ...note, id: "existing", remindAt: now + 60_000 },
+    { ...note, id: "trashed", deletedAt: now, remindAt: now + 60_000 },
+    { ...note, id: "expired", remindAt: now - 1 },
+  ], now);
+  assert.ok(state.cancelled.includes("note-trashed"));
+  assert.ok(state.cancelled.includes("note-expired"));
+  assert.ok(!state.cancelled.includes("daily-review"));
+  assert.ok(state.scheduled.some((request) => request.identifier === "note-existing"));
+  assert.ok(!state.calls.some(([name, id]) => name === "schedule" && id === "note-expired"));
 });

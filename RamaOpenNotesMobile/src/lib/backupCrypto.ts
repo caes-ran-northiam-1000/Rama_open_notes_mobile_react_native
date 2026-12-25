@@ -1,14 +1,5 @@
 import CryptoJS from "crypto-js";
 import { pbkdf2Hex } from "./cryptoNotes.ts";
-import { getRandomValues as expoGetRandomValues } from "expo-crypto";
-
-// Hermes has no WebCrypto — give CryptoJS a secure PRNG backed by expo-crypto.
-try {
-  const g = globalThis as any;
-  if (!g.crypto?.getRandomValues) {
-    g.crypto = { ...(g.crypto ?? {}), getRandomValues: expoGetRandomValues };
-  }
-} catch {}
 
 export const BACKUP_CIPHER = "aes-cbc-hmac-pbkdf2";
 export const BACKUP_PBKDF2_ITERATIONS = 100000;

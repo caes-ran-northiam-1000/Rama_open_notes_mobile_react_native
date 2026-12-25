@@ -1,0 +1,46 @@
+# Master run delivery summary
+
+Branch: master-run/first-10-app-hardening  
+Base: main at a50710ec42f32bc900ff92f115ae5124ff05d4c9
+
+## Application work delivered in this run
+
+### Privacy and security
+- Centralized rules for locked and incognito notes on secondary/public surfaces.
+- Masked private-note titles, bodies, previews, and folder names in Trash.
+- Excluded private and trashed note audio from the Voice library; stop the global player if its source note is locked, made incognito, trashed, or removed.
+- Hardened Markdown link and image URI validation for allowed schemes, malformed URLs, credential-bearing URLs, whitespace/control characters, and untrusted local URI authorities.
+- Kept crypto/backup primitives independent from Expo's native module graph so Node can exercise the cryptographic regression suite.
+- Installed Expo Crypto's secure random source from the app root on runtimes without WebCrypto, before app backup/key actions execute.
+
+### Productivity and connected workflows
+- Persisted focus timer sessions using absolute deadlines; pause/resume, app backgrounding, and app relaunch all restore the correct remaining time.
+- Added unit-tested focus-session normalization and transitions.
+- Made task checkboxes actionable in the cross-note task dashboard; each item toggles its original Markdown checkbox and uses a stable note/task key.
+- Added a persistent Review Queue with one-day snooze and 90-day dismissal, pruning expired/missing-note decisions and excluding locked/incognito/trashed/archived notes.
+- Wired the review notification and the home drawer to the Review Queue.
+- Reconciled scheduled note reminders at startup, cancelling stale/trashed/expired reminder IDs and restoring only future reminders for active notes.
+- Prevented private-note task counts from leaking into the home drawer count.
+- Kept private notes out of focus word-goal statistics.
+
+### Quality and release engineering
+- Restored the active GitHub Actions workflow at repository-root .github/workflows/.
+- Added npm run verify to run configuration checks, TypeScript, lint, all library tests, and configuration regression tests.
+- Added release/EAS configuration unit tests.
+- Added production dependency auditing and Android JavaScript bundle export to CI.
+- Added security boundaries and Android/iOS device acceptance documentation.
+- Archived the November 2026 historical audit and patch artifacts under docs/archive/2026-11-28/, and removed the duplicate root-level app icon.
+
+## Verification state
+
+GitHub Actions was enabled and executed during the run. The first runs exposed a Node/Expo Crypto module-resolution issue in backup and PIN tests. The source now separates the native secure-random bootstrap from pure cryptographic functions; the next CI execution is the required confirmation. Do not treat source edits or a queued Actions run as a passing build.
+
+The CI workflow does not certify signed EAS builds, App Store/Play Store submissions, physical-device behavior, or accessibility acceptance. Those remain release checklist items because they require real platform credentials and devices.
+
+## Preserved existing capabilities
+
+This run did not replace the local-first SQLite/AsyncStorage store, backup archive format, encrypted backup envelopes, ZIP validation, share-sheet intake, widgets, quick capture, reminders, notifications, search ranking, tags/folders, graph, calendar, journal, voice recording, revisions, or note editor. It builds on their existing modules and contracts.
+
+## Further expansion backlog
+
+See NEXT_RUN_ROADMAP.md for the next level of product expansion beyond this master run. Multi-device sync, multi-vault isolation, full native-device acceptance, large-library profiling, and editor/document-model redesign remain separate substantial projects rather than being represented as completed by this source-level pass.

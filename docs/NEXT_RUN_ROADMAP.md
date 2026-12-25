@@ -1,33 +1,33 @@
-# Next master run — remaining 10 substantial improvements
+# Next-run roadmap — expansion beyond the current master run
 
-This is the reserved second batch. Items 1–10 from the 20-point examination are delivered in the current hardening branch; do not treat the items below as implemented until their own tests and platform evidence are committed.
+The original hardening/productivity batch is recorded in MASTER_RUN_SUMMARY.md. This document now contains the next tier of substantial platform expansion, not unfinished work silently carried over from that batch.
 
-## 11. Native iOS and Android acceptance matrix
-Build real EAS artifacts and exercise upgrades, deep links, notification cold starts, widgets, shortcuts, share extensions, recorder lifecycle, lock behavior, and app backgrounding on physical devices.
+## 1. End-to-end encrypted multi-device synchronization
+Turn the current transport-neutral sync primitives into an opt-in service with authenticated transport, device identity and key management, durable inbox/outbox, cursor persistence, conflict review, deletion/restore semantics, and offline recovery.
 
-## 12. End-to-end encrypted multi-device synchronization
-Turn the transport-neutral sync primitives into an opt-in transport with authenticated encryption, device identity/key management, durable outbox/inbox, cursor persistence, conflict review, deletion/restore semantics, and offline recovery. Do not ship a partial sync path that can silently lose or expose notes.
+## 2. Native Android and iOS acceptance matrix
+Build signed EAS artifacts and validate upgrades, share extensions, widgets, shortcuts, notification cold starts, recorder lifecycle, secure locking, restore, and background behavior on physical devices.
 
-## 13. Markdown document model and editor architecture
-Introduce a tested Markdown AST shared by editing, preview, search, and export. Cover nested lists, tables, code fences, block quotes, links, embeds, malformed input, cursor/selection mapping, and round-trip fidelity.
+## 3. Markdown document model and editor architecture
+Introduce a tested Markdown AST shared by editor, preview, search, and export; cover nested lists, tables, code blocks, block quotes, embeds, malformed input, cursor mapping, and round-trip fidelity.
 
-## 14. Large-library storage and rendering performance
-Profile 500, 2,000, and 10,000-note libraries; move toward per-note/indexed persistence where useful; add selector-based subscriptions and list virtualization; measure p50/p95 search, open, save, and scroll performance.
+## 4. Large-library storage and rendering performance
+Profile 500, 2,000, and 10,000-note libraries; add indexed/per-note persistence where appropriate, selector-based subscriptions, list virtualization, and p50/p95 performance budgets.
 
-## 15. Full accessibility and adaptive layout
-Complete TalkBack and VoiceOver testing, focus order, roles/states/hints, dynamic text scaling, reduced motion, contrast, keyboard navigation, tablet split-view, and non-gesture alternatives for essential operations.
+## 5. Full accessibility and adaptive layout
+Complete TalkBack/VoiceOver acceptance, focus order, roles/states/hints, dynamic type, reduced motion, contrast, keyboard navigation, tablet layouts, and non-gesture alternatives.
 
-## 16. Backup/restore transaction and disaster recovery
-Stage attachments and database state, validate every asset, commit with rollback/recovery markers, and inject filesystem/database failures. Add a restore preview with explicit replace/merge consequences and orphan cleanup.
+## 6. Transactional restore and disaster recovery
+Stage all attachment/database changes, validate each asset, commit using rollback/recovery markers, inject filesystem/database failures, and provide a clear replace/merge preview with orphan cleanup.
 
-## 17. Backup-key recovery and cryptographic lifecycle
-Design a user-facing recovery flow for device-key loss, rotation and migration for backup keys, passphrase strength guidance, export verification, and secure key deletion. Preserve compatibility with existing archive versions.
+## 7. Backup-key recovery and cryptographic lifecycle
+Add user-facing recovery guidance for device-key loss, key rotation/migration, passphrase strength checks, portable export verification, and secure key deletion without breaking existing archive versions.
 
-## 18. Release engineering and OTA governance
-Add EAS build profiles and credential checks, signed artifact provenance, OTA compatibility guardrails, staged rollout/rollback instructions, store metadata validation, and reproducible release records.
+## 8. Release and OTA governance
+Add EAS credential checks, artifact provenance, OTA/native-runtime compatibility guards, staged rollout and rollback procedures, store metadata validation, and reproducible release evidence.
 
-## 19. Localization and right-to-left support
-Extract remaining strings, add locale/pluralization infrastructure, date/number formatting, fallback behavior, and RTL layout validation. Start with English plus one fully verified additional locale.
+## 9. Localization and right-to-left support
+Extract all remaining strings, add pluralization and locale formatting, and validate layout in English plus at least one additional locale and RTL mode.
 
-## 20. Multi-vault workspaces and stable organization IDs
-Replace folder-name identity with stable IDs and migration; introduce isolated workspaces/vaults with independent preferences, PIN/backup boundaries, import/export, and safe switching without cross-vault leakage.
+## 10. Multi-vault workspaces and stable organization IDs
+Migrate folder identity from mutable names to stable IDs; add isolated workspaces with independent preferences, PIN/backup boundaries, import/export, and safe switching.

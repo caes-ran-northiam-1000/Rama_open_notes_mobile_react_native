@@ -76,3 +76,34 @@ test("normalizes invalid settings to safe defaults and bounds", () => {
   assert.equal(reviewCandidates([note({ body: words(49) })], { intervalDays: 1, minWords: 0 }, now).length, 1);
   assert.equal(reviewCandidates([note()], { intervalDays: 999, minWords: 0 }, now).length, 0);
 });
+
+
+test("review queue snoozes and dismisses without mutating notes", async () => {
+  const { decideReviewNote, availableReviewCandidates, normalizeReviewQueue } = await import("./review.ts");
+  const candidates = [{ ...note(), id: "a" }, { ...note(), id: "b" }];
+  const initial = normalizeReviewQueue(null);
+  const snoozed = decideReviewNote(initial, "a", "snooze", now, 1);
+  assert.deepEqual(availableReviewCandidates(candidates, snoozed, now).map((item) => item.id), ["b"]);
+  assert.deepEqual(availableReviewCandidates(candidates, snoozed, now + DAY_MS).map((item) => item.id), ["a", "b"]);
+  const dismissed = decideReviewNote(snoozed, "b", "dismiss", now, 90);
+  assert.deepEqual(availableReviewCandidates(candidates, dismissed, now).map((item) => item.id), []);
+});
+
+test("review queue normalization rejects malformed and mismatched records", async () => {
+  const { normalizeReviewQueue, pruneReviewQueue } = await import("./review.ts");
+  const normalized = normalizeReviewQueue({
+    a: { noteId: "a", kind: "snooze", until: now + DAY_MS, updatedAt: now },
+    b: { noteId: "wrong", kind: "dismiss", until: now + DAY_MS, updatedAt: now },
+    c: { noteId: "c", kind: "unknown", until: now + DAY_MS, updatedAt: now },
+    d: null,
+  });
+  assert.deepEqual(Object.keys(normalized), ["a"]);
+  assert.deepEqual(pruneReviewQueue(normalized, new Set(), now), {});
+});
+
+test("review decisions are bounded and reject empty identifiers", async () => {
+  const { decideReviewNote } = await import("./review.ts");
+  const state = {};
+  assert.equal(decideReviewNote(state, "", "snooze", now), state);
+  assert.equal(decideReviewNote(state, "a", "snooze", now, 999).a.until, now + 365 * DAY_MS);
+});

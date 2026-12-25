@@ -308,7 +308,8 @@ export default function SettingsScreen() {
               {/* writing-activity heatmap: last 12 weeks, words written per day (est.) */}
               {(() => {
                 const perDay = new Map<string, number>();
-                const nowTs = Date.now();
+                const now = new Date();
+                const nowTs = now.getTime();
                 for (const n of store.notes) {
                   if (!isNoteVisibleInInsights(n) || !Number.isFinite(n.updatedAt) || n.updatedAt > nowTs) continue;
                   const d = new Date(n.updatedAt); d.setHours(0,0,0,0);
@@ -316,7 +317,7 @@ export default function SettingsScreen() {
                   perDay.set(k, (perDay.get(k) ?? 0) + (n.body.trim() ? n.body.trim().split(/\s+/).length : 0));
                 }
                 const weeks: { label: string; cells: { k: string; v: number }[] }[] = [];
-                const today = new Date(); today.setHours(0,0,0,0);
+                const today = new Date(now); today.setHours(0,0,0,0);
                 const start = new Date(today); start.setDate(start.getDate() - 7 * 11 - today.getDay());
                 const max = Math.max(1, ...perDay.values());
                 for (let w = 0; w < 12; w++) {

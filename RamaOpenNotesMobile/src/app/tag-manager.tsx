@@ -25,7 +25,7 @@ export default function TagManagerScreen() {
     return [...counts.entries()]
       .filter(([tag]) => !q || tag.toLocaleLowerCase().includes(q))
       .sort((a, b) => a[0].localeCompare(b[0]));
-  }, [store.rev, query]);
+  }, [store, store.rev, query]);
 
   const beginRename = (tag: string) => {
     setEditingTag(tag);

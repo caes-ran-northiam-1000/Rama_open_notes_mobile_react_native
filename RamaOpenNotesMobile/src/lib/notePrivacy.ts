@@ -23,9 +23,16 @@ export function noteFolderForPublicSurface(note: Pick<Note, "locked" | "incognit
   return isPrivateNote(note) ? "" : note.folder;
 }
 
+/** Secondary aggregates must never reveal activity from private, archived, or trashed notes. */
+export function isNoteVisibleInInsights(
+  note: Pick<Note, "locked" | "incognito" | "deletedAt" | "archivedAt">,
+): boolean {
+  return note.deletedAt == null && note.archivedAt == null && !isPrivateNote(note);
+}
+
 /** Audio indexes must not surface private or trashed note attachments. */
 export function isNoteVisibleInAudioLibrary(note: Pick<Note, "locked" | "incognito" | "deletedAt" | "archivedAt">): boolean {
-  return note.deletedAt == null && note.archivedAt == null && !isPrivateNote(note);
+  return isNoteVisibleInInsights(note);
 }
 
 

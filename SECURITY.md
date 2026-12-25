@@ -24,6 +24,7 @@ Include the affected app version, platform and OS version, impact, reproduction 
 - Treat imported JSON, ZIP entries, shared files, URLs, and attachment metadata as untrusted input.
 - Keep URL scheme validation and archive size/path validation in place.
 - Do not add telemetry containing note text, attachment paths, URLs, PINs, hashes, recovery phrases, or backup keys.
+- Keep pull-request CI read-only: dependency installation and verification must not receive repository write permission or push commits to the branch being tested. Dependabot updates should arrive as separate reviewable pull requests.
 - Run the complete verification gate and the device checklist for changes to storage, encryption, restore, authentication, notifications, or native integrations.
 
 ## Release and disclosure

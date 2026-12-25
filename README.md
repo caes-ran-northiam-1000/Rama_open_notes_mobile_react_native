@@ -86,7 +86,7 @@ This runs:
 4. The complete src/lib/*.test.ts suite.
 5. Release configuration unit tests.
 
-The GitHub Actions workflow additionally audits production dependencies and bundles the Android JavaScript application. Run npx expo-doctor when changing Expo dependencies or native configuration.
+The root GitHub Actions workflow installs strictly from the committed lockfile, runs the full verification gate, audits dependencies, and exports both Android and iOS JavaScript bundles. It has read-only repository permissions and does not push changes during verification. Dependabot opens separate weekly pull requests for npm dependencies and GitHub Actions updates; review and merge those updates like any other code change. Run npx expo-doctor when changing Expo dependencies or native configuration.
 
 ## Project documentation
 

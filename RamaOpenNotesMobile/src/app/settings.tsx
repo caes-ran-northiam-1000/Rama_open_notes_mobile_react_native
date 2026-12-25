@@ -23,6 +23,7 @@ import { calculateWritingStats } from "../lib/analytics";
 import { BackupError, type InspectedBackup } from "../lib/backup";
 import { clearDiagnostics, exportDiagnostics, snapshotDiagnostics } from "../lib/diagnostics";
 import { REVIEW_INTERVAL_OPTIONS, REVIEW_MIN_WORD_OPTIONS } from "../lib/review";
+import { isNoteVisibleInInsights } from "../lib/notePrivacy";
 
 function Section({ title, t, children }: any) {
   return (
@@ -77,8 +78,12 @@ export default function SettingsScreen() {
   const moodStats = React.useMemo(() => {
     const moods = new Map<string, number>();
     // eslint-disable-next-line react-hooks/purity -- cutoff is render-stable enough for stats
-    const cutoff = Date.now() - 30 * 86400_000;
-    store.notes.forEach((n) => { if (n.deletedAt || n.incognito || n.updatedAt < cutoff) return; n.tags.filter((tg) => tg.startsWith("mood:")).forEach((tg) => moods.set(tg, (moods.get(tg) ?? 0) + 1)); });
+    const now = Date.now();
+    const cutoff = now - 30 * 86400_000;
+    store.notes.forEach((n) => {
+      if (!isNoteVisibleInInsights(n) || !Number.isFinite(n.updatedAt) || n.updatedAt < cutoff || n.updatedAt > now) return;
+      n.tags.filter((tg) => tg.startsWith("mood:")).forEach((tg) => moods.set(tg, (moods.get(tg) ?? 0) + 1));
+    });
     return [...moods.entries()].sort((a, b) => b[1] - a[1]);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- store.rev is the change signal; store.notes mutates in place
   }, [store.rev]);
@@ -277,8 +282,13 @@ export default function SettingsScreen() {
               )}
               {(() => {
                 const dayKey = (value: Date) => `${value.getFullYear()}-${value.getMonth()}-${value.getDate()}`;
-                const days = new Set(store.notes.filter((n) => n.folder === JOURNAL_FOLDER && !n.deletedAt).map((n) => dayKey(new Date(n.createdAt))));
-                const now = new Date(); const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+                const now = new Date();
+                const nowTs = now.getTime();
+                const days = new Set(store.notes
+                  .filter((n) => isNoteVisibleInInsights(n) && n.folder === JOURNAL_FOLDER &&
+                    Number.isFinite(n.createdAt) && n.createdAt <= nowTs)
+                  .map((n) => dayKey(new Date(n.createdAt))));
+                const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
                 const first = new Date(now.getFullYear(), now.getMonth(), 1).getDay();
                 return (
                   <Row label={`Journal · ${now.toLocaleString(undefined, { month: "long" })}`} t={t}>
@@ -298,8 +308,9 @@ export default function SettingsScreen() {
               {/* writing-activity heatmap: last 12 weeks, words written per day (est.) */}
               {(() => {
                 const perDay = new Map<string, number>();
+                const nowTs = Date.now();
                 for (const n of store.notes) {
-                  if (n.deletedAt || n.incognito) continue;
+                  if (!isNoteVisibleInInsights(n) || !Number.isFinite(n.updatedAt) || n.updatedAt > nowTs) continue;
                   const d = new Date(n.updatedAt); d.setHours(0,0,0,0);
                   const k = d.toDateString();
                   perDay.set(k, (perDay.get(k) ?? 0) + (n.body.trim() ? n.body.trim().split(/\s+/).length : 0));

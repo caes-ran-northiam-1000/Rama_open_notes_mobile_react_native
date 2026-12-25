@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   isNoteVisibleInAudioLibrary,
+  isNoteVisibleInInsights,
   isPrivateNote,
   noteFolderForPublicSurface,
   notePreviewForPublicSurface,
@@ -55,4 +56,12 @@ test("duplicating an incognito note preserves its private visibility state", asy
   const { duplicateNotePrivacy } = await import("./notePrivacy.ts");
   assert.deepEqual(duplicateNotePrivacy({ incognito: true }), { incognito: true });
   assert.deepEqual(duplicateNotePrivacy({ incognito: false }), { incognito: false });
+});
+
+test("insight aggregates exclude private, archived, and trashed notes", () => {
+  assert.equal(isNoteVisibleInInsights(note()), true);
+  assert.equal(isNoteVisibleInInsights(note({ locked: true })), false);
+  assert.equal(isNoteVisibleInInsights(note({ incognito: true })), false);
+  assert.equal(isNoteVisibleInInsights(note({ archivedAt: 123 })), false);
+  assert.equal(isNoteVisibleInInsights(note({ deletedAt: 123 })), false);
 });

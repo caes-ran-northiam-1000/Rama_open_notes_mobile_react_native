@@ -7,8 +7,9 @@ Use this checklist for every release candidate. Record the app version, Git comm
 - [ ] Install dependencies with npm ci.
 - [ ] Run npm run verify from the RamaOpenNotesMobile directory.
 - [ ] Confirm the root-level GitHub Actions workflow passes.
-- [ ] Confirm production dependency audit passes at the configured severity.
-- [ ] Confirm Android JavaScript export completes.
+- [ ] Confirm the full dependency audit passes at the configured severity.
+- [ ] Confirm Android and iOS JavaScript exports complete.
+- [ ] Confirm pull-request CI is read-only and dependency updates are reviewed as separate PRs.
 - [ ] Run Expo Doctor after any Expo/native dependency update.
 - [ ] Inspect the release diff for secrets, note content, generated native output, and unrelated changes.
 

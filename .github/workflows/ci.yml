@@ -2,11 +2,10 @@ name: Rama Open Notes CI
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -31,12 +30,26 @@ jobs:
       - name: Resolve patched transitive dependencies in the lockfile
         continue-on-error: true
         run: npm audit fix --package-lock-only --ignore-scripts --no-fund
+      - name: Commit refreshed dependency lockfile on this repository PR
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          BRANCH_NAME: ${{ github.head_ref }}
+        run: |
+          if git diff --quiet -- package-lock.json; then
+            echo "Dependency lockfile is already current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+users.noreply.github.com"
+          git add package-lock.json
+          git commit -m "fix(deps): lock patched transitive packages"
+          git push origin "HEAD:${BRANCH_NAME}"
       - name: Install dependencies from the refreshed lockfile
         run: npm ci
       - name: Run release validation, typecheck, lint, and all tests
         run: npm run verify
-      - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+      - name: Audit all dependencies
+        run: npm audit --audit-level=high
       - name: Bundle Android JavaScript
         run: npx expo export --platform android --output-dir "$RUNNER_TEMP/rama-open-notes-android-export"
       - name: Bundle iOS JavaScript

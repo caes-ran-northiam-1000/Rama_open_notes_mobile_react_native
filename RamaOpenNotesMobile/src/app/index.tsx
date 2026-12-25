@@ -1244,7 +1244,7 @@ export default function HomeScreen() {
         { text: "Cancel", style: "cancel" as const },
       ]) },
       { text: "Add tag", onPress: () => {
-        const tags = [...new Set(store.notes.flatMap((note) => note.tags))].sort();
+        const tags = [...new Set(store.activeNotes().filter((note) => !isPrivateNote(note)).flatMap((note) => note.tags))].sort();
         if (!tags.length) { snack.show("Create a tag on a note first"); return; }
         Alert.alert("Add tag", undefined, [
           ...tags.map((tag) => ({ text: tag, onPress: () => finishBulk(store.bulkAddTag(ids, tag)) })),

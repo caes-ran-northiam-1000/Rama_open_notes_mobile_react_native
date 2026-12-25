@@ -7,6 +7,7 @@ import { useStore } from "../lib/useStore";
 import { useTheme, useHeaderInset } from "../lib/hooks";
 import { isAudioKind, isImageKind, isTextKind, isVideoKind, kindOf } from "../lib/fileNotes";
 import { nowPlaying } from "../lib/nowPlaying";
+import { visibleFileSources } from "../lib/fileLibrary";
 
 interface FileItem { uri: string; name: string; kind: string; noteId: string; noteTitle: string; cat: string }
 
@@ -35,8 +36,7 @@ export default function AllFiles() {
   const [menu, setMenu] = useState<FileItem | null>(null);
 
   const items: FileItem[] = [];
-  for (const n of store.notes) {
-    if (n.deletedAt) continue;
+  for (const n of visibleFileSources(store.notes)) {
     for (const img of n.images ?? []) {
       const kind = kindOf(img);
       items.push({ uri: img, name: img.split("/").pop() ?? "image", kind, noteId: n.id, noteTitle: n.title || "Untitled", cat: "images" });

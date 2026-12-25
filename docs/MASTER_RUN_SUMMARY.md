@@ -33,7 +33,9 @@ Base: main at a50710ec42f32bc900ff92f115ae5124ff05d4c9
 
 ## Verification state
 
-GitHub Actions was enabled and executed during the run. The first runs exposed a Node/Expo Crypto module-resolution issue in backup and PIN tests. The source now separates the native secure-random bootstrap from pure cryptographic functions; the next CI execution is the required confirmation. Do not treat source edits or a queued Actions run as a passing build.
+GitHub Actions completed successfully on the run that regenerated and committed the audited dependency lockfile to this PR branch (run 51786373950). The runner reinstalled from that committed lockfile and passed release configuration validation, strict TypeScript, lint, the complete library/configuration test suite, the full dependency audit at the high-severity threshold, Android JavaScript export, and iOS JavaScript export.
+
+The lockfile now resolves the patched transitive versions used by the successful run, including cross-spawn 7.1.2, css-select 7.0.0, css-what 8.1.0, domutils 4.1.2, minimatch 11.0.23, and node-forge 1.4.5. The audit gate is configured to fail on high and critical findings; passing it is not a claim that no low- or moderate-severity advisories exist.
 
 The CI workflow does not certify signed EAS builds, App Store/Play Store submissions, physical-device behavior, or accessibility acceptance. Those remain release checklist items because they require real platform credentials and devices.
 

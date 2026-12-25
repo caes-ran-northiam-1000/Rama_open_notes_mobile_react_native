@@ -12,6 +12,7 @@ import { getDeviceBackupKey, legacyBackupKeys, rememberLegacyBackupKey } from ".
 import { recordDiagnostic } from "./diagnostics.ts";
 import { PersistenceQueue, settleAll } from "./persistenceQueue.ts";
 import { searchNotes } from "./search.ts";
+import { parseAdvancedSearch } from "./advancedSearch.ts";
 import { normalizeReviewSettings } from "./review.ts";
 import { normalizeTextScale } from "./textScale.ts";
 import { canonicalizeTag, normalizeTags, renameTagTree, removeTagTree } from "./tags.ts";
@@ -673,39 +674,24 @@ export class NoteStore {
   // MARK: query
   query(filter: { folder?: string | null; search?: string; trashed?: boolean; archived?: boolean; tag?: string } = {}): Note[] {
     let list = filter.trashed ? this.trashedNotes() : filter.archived ? this.archivedNotes() : this.activeNotes();
-    // advanced search tokens: "in:folder" "tag:name" "has:image" "has:file" "is:locked" "is:pinned" "before:YYYY-MM-DD" "after:YYYY-MM-DD"
+    const parsedSearch = parseAdvancedSearch(filter.search ?? "");
     let folderFilter = filter.folder ?? null;
     let tagFilter = filter.tag;
-    let hasImage: boolean | undefined, hasFile: boolean | undefined, isLocked: boolean | undefined, isPinned: boolean | undefined;
-    let beforeTs: number | undefined, afterTs: number | undefined;
-    let q = (filter.search ?? "").trim().toLowerCase();
-    if (q) {
-      const tokens = q.split(/\s+/);
-      const rest: string[] = [];
-      for (const tok of tokens) {
-        if (tok.startsWith("in:")) folderFilter = tok.slice(3);
-        else if (tok.startsWith("tag:")) tagFilter = tok.slice(4);
-        else if (tok === "has:image") hasImage = true;
-        else if (tok === "has:file") hasFile = true;
-        else if (tok === "is:locked") isLocked = true;
-        else if (tok === "is:pinned") isPinned = true;
-        else if (tok.startsWith("before:")) { const t = Date.parse(tok.slice(7)); if (!isNaN(t)) beforeTs = t; }
-        else if (tok.startsWith("after:")) { const t = Date.parse(tok.slice(6)); if (!isNaN(t)) afterTs = t; }
-        else rest.push(tok);
-      }
-      q = rest.join(" ");
-    }
+    if (parsedSearch.folderProvided) folderFilter = parsedSearch.folder;
+    if (parsedSearch.tag !== undefined) tagFilter = parsedSearch.tag;
+    let q = parsedSearch.query;
+    if (parsedSearch.hasSearchInput) list = list.filter((note) => note.incognito !== true);
     if (folderFilter !== null && folderFilter !== undefined) {
       const family = this.folderFamily(folderFilter);
       list = list.filter((n) => family.has(n.folder));
     }
     if (tagFilter) list = list.filter((n) => n.tags.some((tg) => tg === tagFilter || tg.startsWith(tagFilter + "/")));
-    if (hasImage !== undefined) list = list.filter((n) => (n.images.length > 0) === hasImage);
-    if (hasFile !== undefined) list = list.filter((n) => (n.files.length > 0 || !!n.fileName) === hasFile);
-    if (isLocked !== undefined) list = list.filter((n) => n.locked === isLocked);
-    if (isPinned !== undefined) list = list.filter((n) => n.pinned === isPinned);
-    if (beforeTs !== undefined) list = list.filter((n) => n.updatedAt < beforeTs!);
-    if (afterTs !== undefined) list = list.filter((n) => n.updatedAt > afterTs!);
+    if (parsedSearch.hasImage !== undefined) list = list.filter((n) => (n.images.length > 0) === parsedSearch.hasImage);
+    if (parsedSearch.hasFile !== undefined) list = list.filter((n) => (n.files.length > 0 || !!n.fileName) === parsedSearch.hasFile);
+    if (parsedSearch.isLocked !== undefined) list = list.filter((n) => n.locked === parsedSearch.isLocked);
+    if (parsedSearch.isPinned !== undefined) list = list.filter((n) => n.pinned === parsedSearch.isPinned);
+    if (parsedSearch.beforeTs !== undefined) list = list.filter((n) => n.updatedAt < parsedSearch.beforeTs!);
+    if (parsedSearch.afterTs !== undefined) list = list.filter((n) => n.updatedAt > parsedSearch.afterTs!);
     const { sortBy, sortAsc, pinnedFirst } = this.prefs;
     if (q && !filter.trashed) {
       return searchNotes(list, q, {

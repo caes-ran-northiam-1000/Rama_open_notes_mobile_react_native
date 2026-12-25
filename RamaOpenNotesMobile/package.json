@@ -64,8 +64,12 @@
   },
   "overrides": {
     "@expo/fingerprint": {
-      "minimatch": "^11.0.1"
-    }
+      "minimatch": "^11.0.10"
+    },
+    "cross-spawn": "^7.1.2",
+    "node-forge": "^1.4.4",
+    "css-select": "^7.0.0",
+    "css-what": "^8.1.0"
   },
   "scripts": {
     "start": "expo start",
@@ -73,7 +77,11 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "test": "node --test src/lib/*.test.ts"
+    "test": "node --test src/lib/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "validate:config": "node scripts/validate-config.cjs",
+    "test:config": "node --test scripts/*.test.cjs",
+    "verify": "npm run validate:config && npm run typecheck && npm run lint && npm test && npm run test:config"
   },
   "private": true
 }

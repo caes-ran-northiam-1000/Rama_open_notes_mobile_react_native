@@ -55,7 +55,7 @@ export const BUILTIN_TEMPLATES: NoteTemplate[] = [
     category: "Personal",
     title: "Journal — ",
     body: `## Today's Date
-${new Date().toLocaleDateString()}
+{{date}}
 
 ## Mood
 😊 😐 😔
@@ -83,7 +83,7 @@ ${new Date().toLocaleDateString()}
     category: "Productivity",
     title: "Weekly Review — ",
     body: `## Week of
-${new Date().toLocaleDateString()}
+{{date}}
 
 ## Accomplishments
 - 
@@ -315,6 +315,15 @@ What did I learn?
     description: "Track your learning progress",
   },
   {
+    id: "voice-memo",
+    name: "Voice Memo",
+    icon: "mic-outline",
+    category: "Media",
+    title: "Voice memo — ",
+    body: "",
+    description: "Start a recording and attach it to a note",
+  },
+  {
     id: "decision-matrix",
     name: "Decision Matrix",
     icon: "grid-outline",
@@ -372,4 +381,54 @@ export function searchTemplates(query: string): NoteTemplate[] {
       t.description?.toLowerCase().includes(q) ||
       t.category.toLowerCase().includes(q)
   );
+}
+
+
+export interface CustomNoteTemplate {
+  name: string;
+  body: string;
+}
+
+export const MAX_CUSTOM_TEMPLATES = 50;
+export const MAX_TEMPLATE_NAME_LENGTH = 60;
+export const MAX_TEMPLATE_BODY_LENGTH = 30_000;
+
+/** Validate custom templates before they enter durable preferences. */
+export function normalizeCustomTemplates(value: unknown): CustomNoteTemplate[] {
+  if (!Array.isArray(value)) return [];
+  const output: CustomNoteTemplate[] = [];
+  const names = new Set<string>();
+  for (const item of value.slice(0, MAX_CUSTOM_TEMPLATES * 2)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const raw = item as Record<string, unknown>;
+    if (typeof raw.name !== "string" || typeof raw.body !== "string") continue;
+    const name = raw.name.trim();
+    if (!name || name.length > MAX_TEMPLATE_NAME_LENGTH || raw.body.length > MAX_TEMPLATE_BODY_LENGTH) continue;
+    const key = name.toLocaleLowerCase();
+    if (names.has(key)) continue;
+    names.add(key);
+    output.push({ name, body: raw.body });
+    if (output.length >= MAX_CUSTOM_TEMPLATES) break;
+  }
+  return output;
+}
+
+export function searchTemplateList<T extends NoteTemplate>(
+  templates: readonly T[],
+  query: string,
+  category = "All",
+): T[] {
+  const q = query.trim().toLocaleLowerCase();
+  return templates.filter((template) => {
+    if (category !== "All" && template.category !== category) return false;
+    if (!q) return true;
+    return template.name.toLocaleLowerCase().includes(q) ||
+      template.category.toLocaleLowerCase().includes(q) ||
+      (template.description ?? "").toLocaleLowerCase().includes(q) ||
+      template.body.toLocaleLowerCase().includes(q);
+  });
+}
+
+export function getAllTemplateCategories(customTemplates: readonly CustomNoteTemplate[] = []): string[] {
+  return ["All", ...getTemplateCategories(), ...(customTemplates.length ? ["Custom"] : [])];
 }

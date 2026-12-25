@@ -139,6 +139,61 @@ function validateConfig({ packageJson, appJson, easJson }) {
   return errors;
 }
 
+function validateWorkflowPolicy({ workflow, dependabot }) {
+  const errors = [];
+  if (!/^\s*permissions:\s*\r?\n\s+contents:\s*read\s*$/m.test(workflow)) {
+    errors.push("GitHub Actions workflow must explicitly use contents: read permissions");
+  }
+  if (/^\s*contents:\s*write\s*$/m.test(workflow) || /permissions:\s*write-all/i.test(workflow)) {
+    errors.push("GitHub Actions workflow must not grant repository write permissions");
+  }
+  if (!/persist-credentials:\s*false/.test(workflow)) {
+    errors.push("GitHub Actions checkout must not persist repository credentials");
+  }
+  if (!/\bnpm ci\b/.test(workflow) || /npm audit fix/i.test(workflow) || /\bgit push\b/i.test(workflow)) {
+    errors.push("CI must install from the committed lockfile and must not mutate or push repository changes");
+  }
+  if (!/npm audit --audit-level=high/.test(workflow)) {
+    errors.push("CI must run the high-severity dependency audit");
+  }
+  if (!/expo export --platform android/.test(workflow) || !/expo export --platform ios/.test(workflow)) {
+    errors.push("CI must export both Android and iOS JavaScript bundles");
+  }
+
+  const actionRefs = [...workflow.matchAll(/^\s*uses:\s*([^\s#]+)\s*(?:#.*)?$/gm)].map((match) => match[1]);
+  const requiredActions = ["actions/checkout", "actions/setup-node", "actions/upload-artifact"];
+  for (const action of requiredActions) {
+    const reference = actionRefs.find((value) => value.startsWith(action + "@"));
+    if (!reference) {
+      errors.push(`CI is missing required action ${action}`);
+    } else {
+      const revision = reference.slice(reference.lastIndexOf("@") + 1);
+      if (!/^[0-9a-f]{40}$/i.test(revision)) {
+        errors.push(`CI action ${action} must be pinned to a full commit SHA`);
+      }
+    }
+  }
+  for (const reference of actionRefs) {
+    if (!reference.includes("@")) {
+      errors.push(`CI action reference is not versioned: ${reference}`);
+      continue;
+    }
+    const revision = reference.slice(reference.lastIndexOf("@") + 1);
+    if (!/^[0-9a-f]{40}$/i.test(revision)) {
+      errors.push(`CI action reference must use an immutable 40-character SHA: ${reference}`);
+    }
+  }
+
+  if (!/package-ecosystem:\s*npm/.test(dependabot) ||
+      !/directory:\s*\/RamaOpenNotesMobile/.test(dependabot) ||
+      !/package-ecosystem:\s*github-actions/.test(dependabot) ||
+      !/directory:\s*\//.test(dependabot) ||
+      !/interval:\s*weekly/.test(dependabot)) {
+    errors.push("Dependabot must check npm and GitHub Actions dependencies weekly");
+  }
+  return errors;
+}
+
 function readFile(filename) {
   try {
     return fs.readFileSync(filename, "utf8");
@@ -153,11 +208,18 @@ function main() {
     : path.resolve(__dirname, "..");
 
   try {
-    const errors = validateConfig({
-      packageJson: readFile(path.join(appDirectory, "package.json")),
-      appJson: readFile(path.join(appDirectory, "app.json")),
-      easJson: readFile(path.join(appDirectory, "eas.json")),
-    });
+    const repositoryDirectory = path.resolve(appDirectory, "..");
+    const errors = [
+      ...validateConfig({
+        packageJson: readFile(path.join(appDirectory, "package.json")),
+        appJson: readFile(path.join(appDirectory, "app.json")),
+        easJson: readFile(path.join(appDirectory, "eas.json")),
+      }),
+      ...validateWorkflowPolicy({
+        workflow: readFile(path.join(repositoryDirectory, ".github", "workflows", "ci.yml")),
+        dependabot: readFile(path.join(repositoryDirectory, ".github", "dependabot.yml")),
+      }),
+    ];
 
     if (errors.length > 0) {
       console.error(`Release configuration validation failed:\n${errors.map((error) => `- ${error}`).join("\n")}`);
@@ -165,7 +227,7 @@ function main() {
       return;
     }
 
-    console.log("Release configuration validation passed.");
+    console.log("Release and CI configuration validation passed.");
   } catch (error) {
     console.error(`Release configuration validation failed: ${error.message}`);
     process.exitCode = 1;
@@ -176,4 +238,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { validateConfig };
+module.exports = { validateConfig, validateWorkflowPolicy };

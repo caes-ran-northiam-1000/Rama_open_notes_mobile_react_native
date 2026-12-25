@@ -1,3 +1,4 @@
+import type { CustomShellTheme } from "./shellTheme.ts";
 import type { SmartCollection } from "./smartCollections";
 
 export interface Note {
@@ -71,7 +72,7 @@ export interface Preferences {
   haptics: boolean;
   lastExportAt: number; // epoch ms of last JSON export
   customTemplates: { name: string; body: string }[];
-  customThemes: { id: string; name: string; mode: string; colors: Record<string, string> }[];
+  customThemes: CustomShellTheme[];
   savedSearches: SavedSearch[];
   translucency: number; // 0-100
   highContrast: boolean;

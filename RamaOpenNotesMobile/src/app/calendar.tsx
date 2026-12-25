@@ -17,8 +17,8 @@ export default function CalendarScreen() {
   const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() }; });
   const [selected, setSelected] = useState<Date | null>(null);
 
-  const days = useMemo(() => getMonthCalendar(store.notes.filter((n) => !n.deletedAt && !n.incognito), cursor.y, cursor.m), [store.rev, cursor]); // eslint-disable-line react-hooks/exhaustive-deps
-  const monthNotes = useMemo(() => getNotesForDate(store.notes.filter((n) => !n.deletedAt && !n.incognito && !n.locked), selected ?? new Date(NaN)), [store.rev, selected]); // eslint-disable-line react-hooks/exhaustive-deps
+  const days = useMemo(() => getMonthCalendar(store.notes, cursor.y, cursor.m), [store.rev, cursor]); // eslint-disable-line react-hooks/exhaustive-deps
+  const monthNotes = useMemo(() => getNotesForDate(store.notes, selected ?? new Date(NaN)), [store.rev, selected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const shift = (delta: number) => setCursor((c) => { const d = new Date(c.y, c.m + delta, 1); return { y: d.getFullYear(), m: d.getMonth() }; });
   const today = new Date();

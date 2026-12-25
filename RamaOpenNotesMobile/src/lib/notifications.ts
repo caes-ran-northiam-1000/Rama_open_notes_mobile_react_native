@@ -53,7 +53,7 @@ export async function setupReminderCategory(): Promise<void> {
 export async function scheduleReminder(note: Note): Promise<void> {
   const id = `note-${note.id}`;
   await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
-  if (!note.remindAt || note.remindAt <= Date.now()) return;
+  if (note.deletedAt != null || note.archivedAt != null || !note.remindAt || note.remindAt <= Date.now()) return;
   if (!(await ensurePermission())) return;
   const d = new Date(note.remindAt);
   const repeat = note.remindRepeat ?? null;
@@ -92,6 +92,53 @@ export async function scheduleStreakRisk(): Promise<void> {
     content: { title: "Don't break your streak", body: "No note written yet today — a quick line keeps it alive", data: { streakRisk: true } },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: 21, minute: 0, channelId: CHANNEL_ID },
   }).catch(() => {});
+}
+
+/** Reconcile scheduled note reminders with the current persisted library. */
+export async function reconcileNoteReminders(notes: readonly Note[], now = Date.now()): Promise<void> {
+  const active = notes.filter((note) =>
+    note.deletedAt == null && note.archivedAt == null && note.remindAt != null && note.remindAt > now
+  );
+  const keep = new Set(active.map((note) => "note-" + note.id));
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+  for (const request of scheduled) {
+    const id = request.identifier;
+    if (typeof id === "string" && id.startsWith("note-") && !keep.has(id)) {
+      await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
+    }
+  }
+  for (const note of active) await scheduleReminder(note);
+}
+
+/** Schedule a generic local completion alert without prompting for permission. */
+export async function scheduleFocusCompletion(deadlineAt: number): Promise<boolean> {
+  await cancelFocusCompletion();
+  if (!Number.isFinite(deadlineAt) || deadlineAt <= Date.now()) return false;
+  try {
+    await ensureChannel();
+    const permission = await Notifications.getPermissionsAsync();
+    if (permission.status !== "granted") return false;
+    await Notifications.scheduleNotificationAsync({
+      identifier: "focus-session",
+      content: {
+        title: "Focus session complete",
+        body: "Your focus sprint is complete.",
+        data: { focusSession: true },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: new Date(deadlineAt),
+        channelId: SILENT_CHANNEL_ID,
+      },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function cancelFocusCompletion(): Promise<void> {
+  await Notifications.cancelScheduledNotificationAsync("focus-session").catch(() => {});
 }
 
 export async function cancelReminder(noteId: string): Promise<void> {

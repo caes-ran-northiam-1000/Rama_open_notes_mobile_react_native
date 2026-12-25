@@ -83,10 +83,11 @@ export async function hashPasscode(pin: string, salt: string, signal?: AbortSign
 }
 
 async function sha256Hex(value: string, signal?: AbortSignal): Promise<string> {
+  // Keep legacy verification on the same audited JS crypto provider as the
+  // current PBKDF2 and encryption paths. This avoids loading Expo's native
+  // module graph in Node-based crypto/backup regression tests.
   throwIfAborted(signal);
-  const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
-  throwIfAborted(signal);
-  const digest = await digestStringAsync(CryptoDigestAlgorithm.SHA256, value);
+  const digest = CryptoJS.SHA256(value).toString();
   throwIfAborted(signal);
   return digest;
 }

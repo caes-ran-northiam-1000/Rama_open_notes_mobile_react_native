@@ -1,0 +1,52 @@
+name: Rama Open Notes CI
+
+on:
+  push:
+  pull_request:
+
+# Verification must never need to write to the repository. Dependency updates
+# arrive as separate, reviewable Dependabot pull requests.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify application
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: RamaOpenNotesMobile
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: RamaOpenNotesMobile/package-lock.json
+      - name: Install dependencies from the committed lockfile
+        run: npm ci
+      - name: Run release validation, typecheck, lint, and all tests
+        run: npm run verify
+      - name: Audit all dependencies
+        run: npm audit --audit-level=high
+      - name: Bundle Android JavaScript
+        run: npx expo export --platform android --output-dir "$RUNNER_TEMP/rama-open-notes-android-export"
+      - name: Bundle iOS JavaScript
+        run: npx expo export --platform ios --output-dir "$RUNNER_TEMP/rama-open-notes-ios-export"
+      - name: Upload audited dependency lockfile
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: audited-package-lock
+          path: RamaOpenNotesMobile/package-lock.json
+          if-no-files-found: error
+          retention-days: 7

@@ -5,9 +5,9 @@ import { Ionicons } from "@expo/vector-icons";
 import { useStore } from "../lib/useStore";
 import { useTheme, useHeaderInset } from "../lib/hooks";
 import { STRINGS } from "../lib/strings";
-import { extractTasks } from "../lib/tasks";
+import { extractTasks, toggleTaskCompletion } from "../lib/tasks";
 
-interface TaskItem { text: string; noteId: string; noteTitle: string; done: boolean }
+interface TaskItem { text: string; noteId: string; noteTitle: string; done: boolean; taskIndex: number }
 
 /** Aggregates every markdown checkbox across all notes. */
 export default function TasksScreen() {
@@ -19,29 +19,44 @@ export default function TasksScreen() {
     for (const n of store.activeNotes()) {
       if (n.locked || n.fileName || n.incognito) continue;
       const title = n.title || "Untitled";
-      for (const task of extractTasks(n)) {
-        (task.completed ? d : o).push({ text: task.text, noteId: n.id, noteTitle: title, done: task.completed });
-      }
+      extractTasks(n).forEach((task, taskIndex) => {
+        (task.completed ? d : o).push({ text: task.text, noteId: n.id, noteTitle: title, done: task.completed, taskIndex });
+      });
     }
     return { open: o, done: d };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store.rev]);
 
   const renderItem = ({ item }: { item: TaskItem }) => (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${item.done ? "Completed" : "Open"} task: ${item.text}. From ${item.noteTitle}`}
-      accessibilityHint="Opens the note to edit this task"
-      onPress={() => router.push(`/note/${item.noteId}`)}
-      style={[styles.row, { backgroundColor: t.card, borderColor: t.border }]}
-    >
-      <Ionicons name={item.done ? "checkbox" : "square-outline"} size={16} color={item.done ? t.accent : t.sub} />
-      <View style={{ flex: 1 }}>
+    <View style={[styles.row, { backgroundColor: t.card, borderColor: t.border }]}>
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityLabel={(item.done ? "Mark incomplete: " : "Mark complete: ") + item.text}
+        accessibilityHint="Updates the checkbox in the source note"
+        accessibilityState={{ checked: item.done }}
+        onPress={() => {
+          const note = store.note(item.noteId);
+          if (!note) return;
+          const next = toggleTaskCompletion(note, item.taskIndex);
+          if (next.body !== note.body) store.updateNote(note.id, { body: next.body });
+        }}
+        hitSlop={8}
+        style={{ minWidth: 32, minHeight: 32, alignItems: "center", justifyContent: "center" }}
+      >
+        <Ionicons name={item.done ? "checkbox" : "square-outline"} size={20} color={item.done ? t.accent : t.sub} />
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={"Open task: " + item.text + ". From " + item.noteTitle}
+        accessibilityHint="Opens the note containing this task"
+        onPress={() => router.push("/note/" + item.noteId)}
+        style={{ flex: 1 }}
+      >
         <Text style={{ color: item.done ? t.sub : t.text, fontSize: 14, textDecorationLine: item.done ? "line-through" : "none" }}>{item.text}</Text>
         <Text style={{ color: t.sub, fontSize: 11, marginTop: 2 }}>{item.noteTitle}</Text>
-      </View>
+      </Pressable>
       <Ionicons name="chevron-forward" size={14} color={t.sub} />
-    </Pressable>
+    </View>
   );
 
   return (
@@ -53,7 +68,7 @@ export default function TasksScreen() {
       </View>
       <FlatList
         data={[...open, ...done]}
-        keyExtractor={(_, i) => String(i)}
+        keyExtractor={(item) => item.noteId + ":" + item.taskIndex}
         renderItem={renderItem}
         contentContainerStyle={{ padding: 16, gap: 8 }}
         ListEmptyComponent={<Text style={{ color: t.sub, textAlign: "center", marginTop: 40 }}>{STRINGS.tasksEmpty}</Text>}

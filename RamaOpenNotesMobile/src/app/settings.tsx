@@ -8,7 +8,7 @@ import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useStore } from "../lib/useStore";
 import { useTheme, useHeaderInset } from "../lib/hooks";
-import { SHELL_THEMES } from "../lib/shellTheme";
+import { SHELL_THEMES, normalizeCustomTheme } from "../lib/shellTheme";
 import { SortOption } from "../lib/types";
 import { useSnackbar } from "../components/Snackbar";
 import { EdgeFadeOverlay } from "../components/EdgeFade";
@@ -23,6 +23,7 @@ import { calculateWritingStats } from "../lib/analytics";
 import { BackupError, type InspectedBackup } from "../lib/backup";
 import { clearDiagnostics, exportDiagnostics, snapshotDiagnostics } from "../lib/diagnostics";
 import { REVIEW_INTERVAL_OPTIONS, REVIEW_MIN_WORD_OPTIONS } from "../lib/review";
+import { isNoteVisibleInInsights } from "../lib/notePrivacy";
 
 function Section({ title, t, children }: any) {
   return (
@@ -77,8 +78,12 @@ export default function SettingsScreen() {
   const moodStats = React.useMemo(() => {
     const moods = new Map<string, number>();
     // eslint-disable-next-line react-hooks/purity -- cutoff is render-stable enough for stats
-    const cutoff = Date.now() - 30 * 86400_000;
-    store.notes.forEach((n) => { if (n.deletedAt || n.incognito || n.updatedAt < cutoff) return; n.tags.filter((tg) => tg.startsWith("mood:")).forEach((tg) => moods.set(tg, (moods.get(tg) ?? 0) + 1)); });
+    const now = Date.now();
+    const cutoff = now - 30 * 86400_000;
+    store.notes.forEach((n) => {
+      if (!isNoteVisibleInInsights(n) || !Number.isFinite(n.updatedAt) || n.updatedAt < cutoff || n.updatedAt > now) return;
+      n.tags.filter((tg) => tg.startsWith("mood:")).forEach((tg) => moods.set(tg, (moods.get(tg) ?? 0) + 1));
+    });
     return [...moods.entries()].sort((a, b) => b[1] - a[1]);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- store.rev is the change signal; store.notes mutates in place
   }, [store.rev]);
@@ -277,8 +282,13 @@ export default function SettingsScreen() {
               )}
               {(() => {
                 const dayKey = (value: Date) => `${value.getFullYear()}-${value.getMonth()}-${value.getDate()}`;
-                const days = new Set(store.notes.filter((n) => n.folder === JOURNAL_FOLDER && !n.deletedAt).map((n) => dayKey(new Date(n.createdAt))));
-                const now = new Date(); const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+                const now = new Date();
+                const nowTs = now.getTime();
+                const days = new Set(store.notes
+                  .filter((n) => isNoteVisibleInInsights(n) && n.folder === JOURNAL_FOLDER &&
+                    Number.isFinite(n.createdAt) && n.createdAt <= nowTs)
+                  .map((n) => dayKey(new Date(n.createdAt))));
+                const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
                 const first = new Date(now.getFullYear(), now.getMonth(), 1).getDay();
                 return (
                   <Row label={`Journal · ${now.toLocaleString(undefined, { month: "long" })}`} t={t}>
@@ -298,14 +308,16 @@ export default function SettingsScreen() {
               {/* writing-activity heatmap: last 12 weeks, words written per day (est.) */}
               {(() => {
                 const perDay = new Map<string, number>();
+                const now = new Date();
+                const nowTs = now.getTime();
                 for (const n of store.notes) {
-                  if (n.deletedAt || n.incognito) continue;
+                  if (!isNoteVisibleInInsights(n) || !Number.isFinite(n.updatedAt) || n.updatedAt > nowTs) continue;
                   const d = new Date(n.updatedAt); d.setHours(0,0,0,0);
                   const k = d.toDateString();
                   perDay.set(k, (perDay.get(k) ?? 0) + (n.body.trim() ? n.body.trim().split(/\s+/).length : 0));
                 }
                 const weeks: { label: string; cells: { k: string; v: number }[] }[] = [];
-                const today = new Date(); today.setHours(0,0,0,0);
+                const today = new Date(now); today.setHours(0,0,0,0);
                 const start = new Date(today); start.setDate(start.getDate() - 7 * 11 - today.getDay());
                 const max = Math.max(1, ...perDay.values());
                 for (let w = 0; w < 12; w++) {
@@ -347,7 +359,7 @@ export default function SettingsScreen() {
 
         <Section title={STRINGS.themePacks} t={t}>
           <Pressable accessibilityRole="button" style={styles.actionRow} onPress={async () => {
-            const th = SHELL_THEMES.find((x) => x.id === store.prefs.themeId) ?? SHELL_THEMES[0];
+            const th = store.prefs.customThemes.find((x) => x.id === store.prefs.themeId) ?? SHELL_THEMES.find((x) => x.id === store.prefs.themeId) ?? SHELL_THEMES[0];
             const pack = { name: th.name, mode: th.mode, colors: th.colors, exportedAt: new Date().toISOString() };
             try { await Share.share({ message: JSON.stringify(pack, null, 2) }); } catch {}
           }}>
@@ -362,18 +374,41 @@ export default function SettingsScreen() {
               const pack = JSON.parse(await fs.readAsStringAsync(res.assets[0].uri));
               if (!pack?.colors?.accent || !pack?.name) throw new Error("bad pack");
               const id = `pack:${uid()}`;
-              store.setPrefs({ customThemes: [...store.prefs.customThemes, { id, name: pack.name, mode: pack.mode === "dark" ? "dark" : "light", colors: pack.colors }] });
-              store.setPrefs({ themeId: id });
-              snack.show(`Theme "${pack.name}" imported`); success();
+              const importedTheme = normalizeCustomTheme({ id, name: pack.name, mode: pack.mode, colors: pack.colors });
+              if (!importedTheme) throw new Error("invalid theme schema");
+              if (store.prefs.customThemes.length >= 24) throw new Error("theme limit reached");
+              store.setPrefs({ customThemes: [...store.prefs.customThemes, importedTheme], themeId: id });
+              snack.show(`Theme "${importedTheme.name}" imported`); success();
             } catch { snack.show("Invalid theme pack"); }
           }}>
             <Ionicons name="color-wand-outline" size={18} color={t.accent} />
             <Text style={{ color: t.text, fontSize: 15 }}>Import theme pack (.json)</Text>
           </Pressable>
           {store.prefs.customThemes.length > 0 && (
-            <Row label="Imported themes" t={t}>
-              <Text style={{ color: t.sub, fontSize: 13 }}>{store.prefs.customThemes.map((x) => x.name).join(", ")}</Text>
-            </Row>
+            <View style={{ paddingVertical: 8 }}>
+              <Text style={{ color: t.sub, fontSize: 12, fontWeight: "600", marginBottom: 7 }}>Imported themes</Text>
+              {store.prefs.customThemes.map((theme) => (
+                <View key={theme.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}>
+                  <View style={{ width: 30, height: 24, flexDirection: "row", overflow: "hidden", borderRadius: 5, borderWidth: 1, borderColor: t.border }}>
+                    <View style={{ flex: 1, backgroundColor: theme.colors.window }} />
+                    <View style={{ flex: 1, backgroundColor: theme.colors.accent }} />
+                  </View>
+                  <Text style={{ color: t.text, flex: 1, fontSize: 13 }}>{theme.name}</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel={"Apply " + theme.name} onPress={() => { store.setPrefs({ themeId: theme.id }); success(); }} style={{ minHeight: 34, paddingHorizontal: 9, justifyContent: "center" }}>
+                    <Text style={{ color: store.prefs.themeId === theme.id ? t.accent : t.sub, fontWeight: "600", fontSize: 12 }}>{store.prefs.themeId === theme.id ? "Applied" : "Apply"}</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel={"Delete " + theme.name} onPress={() => Alert.alert("Delete imported theme?", "This only removes the theme pack, not your notes.", [
+                    { text: "Cancel", style: "cancel" },
+                    { text: "Delete", style: "destructive", onPress: () => store.setPrefs({
+                      customThemes: store.prefs.customThemes.filter((item) => item.id !== theme.id),
+                      ...(store.prefs.themeId === theme.id ? { themeId: "daylight" } : {}),
+                    }) },
+                  ])} hitSlop={8} style={{ paddingHorizontal: 7, minHeight: 34, justifyContent: "center" }}>
+                    <Ionicons name="trash-outline" size={16} color={t.danger} />
+                  </Pressable>
+                </View>
+              ))}
+            </View>
           )}
         </Section>
 
@@ -394,7 +429,7 @@ export default function SettingsScreen() {
 
         <Section title={STRINGS.privacy} t={t}>
           <Text style={{ color: t.sub, fontSize: 13, lineHeight: 19 }}>
-            Rama Open Notes stores everything on-device in app-private storage. No accounts, no analytics, no network calls — your notes never leave your phone unless you export or share them yourself.
+            Core notes and attachments are stored in app-private on-device storage; no hosted notes account or notes service is required. The app may use network access for platform integrations and app updates. Notes leave the device only through an action you initiate, such as export, share, or a configured backup destination. Scheduled local backups are device-key encrypted.
           </Text>
         </Section>
 

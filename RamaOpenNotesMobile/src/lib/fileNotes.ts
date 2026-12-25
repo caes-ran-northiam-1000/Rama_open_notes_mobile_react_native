@@ -74,7 +74,12 @@ export async function saveImageToDisk(base64: string, ext = "jpg"): Promise<stri
   const dir = `${FileSystem.documentDirectory}images/`;
   await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
   const dest = `${dir}${uid()}_${Date.now()}.${ext}`;
-  await FileSystem.writeAsStringAsync(dest, base64, { encoding: FileSystem.EncodingType.Base64 });
+  try {
+    await FileSystem.writeAsStringAsync(dest, base64, { encoding: FileSystem.EncodingType.Base64 });
+  } catch (error) {
+    await FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});
+    throw error;
+  }
   idx[hash] = dest;
   const keys = Object.keys(idx);
   if (keys.length > 500) for (const k of keys.slice(0, keys.length - 500)) delete idx[k];

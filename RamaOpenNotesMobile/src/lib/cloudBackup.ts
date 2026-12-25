@@ -341,6 +341,9 @@ export async function applyInspectedBackup(
   const opened = await openBackup(inspected, opts.passphrase);
   const { payload } = opened;
 
+  // Hold a revision token so edits during attachment preparation cannot be lost.
+  const expectedRevision = store.rev;
+  const snapshot = store.snapshotState();
   const plan = planRestore(
     { notes: store.notes, folders: store.folders, revisions: store.revisionsMap },
     payload,
@@ -352,7 +355,6 @@ export async function applyInspectedBackup(
     files: note.files.map((file) => ({ ...file })),
   }));
   const requiredKeys = referencedAssetKeys({ ...payload, notes: plan.notes });
-  const snapshot = store.snapshotState();
   const created: string[] = [];
   let attemptedCommit = false;
   let committed = false;
@@ -362,6 +364,7 @@ export async function applyInspectedBackup(
     attemptedCommit = true;
     const added = await store.applyBackup(
       plan, opts.mode, opts.mode === "replace" ? sanitizePrefs(payload.prefs) : undefined,
+      expectedRevision,
     );
     committed = true;
 
@@ -376,7 +379,8 @@ export async function applyInspectedBackup(
   } catch (error) {
     if (!committed) {
       const rollbackErrors: string[] = [];
-      if (attemptedCommit) {
+      const revisionConflict = error instanceof BackupError && error.code === "restore-conflict";
+      if (attemptedCommit && !revisionConflict) {
         try { await store.restoreState(snapshot); }
         catch (rollbackError) {
           rollbackErrors.push(`store rollback failed: ${rollbackError instanceof Error ? rollbackError.message : "unknown error"}`);

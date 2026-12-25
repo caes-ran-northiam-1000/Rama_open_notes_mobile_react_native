@@ -6,15 +6,20 @@ import { Note, Folder, NoteRevision, Preferences, SortOption } from "./types";
 import { uid } from "./id";
 import CryptoJS from "crypto-js";
 import { encryptField, decryptField, newPinSalt } from "./cryptoNotes.ts";
-import { BackupError, parseBackupPayload, sanitizePrefs, type BackupPayload } from "./backup.ts";
+import { BackupError, parseBackupPayload, planRestore, sanitizePrefs, type BackupPayload } from "./backup.ts";
 import { BACKUP_CIPHER, decryptBackupValue, deriveBackupKey, encryptBackupValue } from "./backupCrypto.ts";
 import { getDeviceBackupKey, legacyBackupKeys, rememberLegacyBackupKey } from "./backupKeys.ts";
 import { recordDiagnostic } from "./diagnostics.ts";
 import { PersistenceQueue, settleAll } from "./persistenceQueue.ts";
 import { searchNotes } from "./search.ts";
+import { filterSearchCandidates, parseAdvancedSearch } from "./advancedSearch.ts";
 import { normalizeReviewSettings } from "./review.ts";
 import { normalizeTextScale } from "./textScale.ts";
-import { canonicalizeTag, normalizeTags } from "./tags.ts";
+import { canonicalizeTag, normalizeTags, renameTagTree, removeTagTree } from "./tags.ts";
+import { normalizeSmartCollections } from "./smartCollections.ts";
+import { normalizeCustomThemes } from "./shellTheme.ts";
+import { normalizeCustomTemplates } from "./templates.ts";
+import { normalizeSavedSearches } from "./savedSearches.ts";
 import {
   createSQLitePersistence,
   NOTE_STORE_KEYS,
@@ -156,7 +161,15 @@ export class NoteStore {
         const textScale = normalizeTextScale(this.prefs.textScale);
         if (review.intervalDays !== this.prefs.reviewIntervalDays || review.minWords !== this.prefs.reviewMinWords
           || textScale !== this.prefs.textScale) prefsMigrated = true;
-        this.prefs = { ...this.prefs, reviewIntervalDays: review.intervalDays, reviewMinWords: review.minWords, textScale };
+        const smartCollections = normalizeSmartCollections(this.prefs.smartCollections);
+        if (JSON.stringify(smartCollections) !== JSON.stringify(this.prefs.smartCollections)) prefsMigrated = true;
+        const customTemplates = normalizeCustomTemplates(this.prefs.customTemplates);
+        if (JSON.stringify(customTemplates) !== JSON.stringify(this.prefs.customTemplates)) prefsMigrated = true;
+        const customThemes = normalizeCustomThemes(this.prefs.customThemes);
+        if (JSON.stringify(customThemes) !== JSON.stringify(this.prefs.customThemes)) prefsMigrated = true;
+        const savedSearches = normalizeSavedSearches(this.prefs.savedSearches);
+        if (JSON.stringify(savedSearches) !== JSON.stringify(this.prefs.savedSearches)) prefsMigrated = true;
+        this.prefs = { ...this.prefs, reviewIntervalDays: review.intervalDays, reviewMinWords: review.minWords, textScale, smartCollections, customTemplates, customThemes, savedSearches };
       }
       // ensure a PIN salt exists once a passcode is set
       if (this.prefs.passcodeHash && !this.prefs.pinSalt) {
@@ -284,7 +297,7 @@ export class NoteStore {
   }
 
   setPrefs(patch: Partial<Preferences>) {
-    this.prefs = { ...this.prefs, ...patch };
+    this.prefs = { ...this.prefs, ...patch, ...(patch.smartCollections !== undefined ? { smartCollections: normalizeSmartCollections(patch.smartCollections) } : {}), ...(patch.customTemplates !== undefined ? { customTemplates: normalizeCustomTemplates(patch.customTemplates) } : {}), ...(patch.customThemes !== undefined ? { customThemes: normalizeCustomThemes(patch.customThemes) } : {}), ...(patch.savedSearches !== undefined ? { savedSearches: normalizeSavedSearches(patch.savedSearches) } : {}) };
     this.persist(); this.emit();
   }
 
@@ -378,16 +391,33 @@ export class NoteStore {
     this.notes[i] = { ...this.notes[i], archivedAt: on ? Date.now() : null, updatedAt: this.notes[i].updatedAt };
     this.persist(); this.emit();
   }
-  renameTag(oldTag: string, newTag: string) {
-    const nt = canonicalizeTag(newTag);
-    if (!nt || nt === oldTag) return;
-    let changed = false;
-    this.notes = this.notes.map((n) => {
-      if (!n.tags.includes(oldTag)) return n;
-      const tags = [...new Set(n.tags.map((t) => (t === oldTag ? nt : t)))].filter(Boolean);
-      changed = true; return { ...n, tags };
+  renameTag(oldTag: string, newTag: string): number {
+    const source = canonicalizeTag(oldTag);
+    const target = canonicalizeTag(newTag);
+    if (!source || !target || source === target) return 0;
+    let changed = 0;
+    this.notes = this.notes.map((note) => {
+      const tags = renameTagTree(note.tags, source, target);
+      if (tags.length === note.tags.length && tags.every((tag, index) => tag === note.tags[index])) return note;
+      changed += 1;
+      return { ...note, tags };
     });
     if (changed) { this.persist(); this.emit(); }
+    return changed;
+  }
+
+  deleteTag(tag: string): number {
+    const target = canonicalizeTag(tag);
+    if (!target) return 0;
+    let changed = 0;
+    this.notes = this.notes.map((note) => {
+      const tags = removeTagTree(note.tags, target);
+      if (tags.length === note.tags.length && tags.every((value, index) => value === note.tags[index])) return note;
+      changed += 1;
+      return { ...note, tags };
+    });
+    if (changed) { this.persist(); this.emit(); }
+    return changed;
   }
   moveNoteTo(id: string, toIndex: number) {
     const i = this.notes.findIndex((n) => n.id === id); if (i < 0) return;
@@ -644,39 +674,24 @@ export class NoteStore {
   // MARK: query
   query(filter: { folder?: string | null; search?: string; trashed?: boolean; archived?: boolean; tag?: string } = {}): Note[] {
     let list = filter.trashed ? this.trashedNotes() : filter.archived ? this.archivedNotes() : this.activeNotes();
-    // advanced search tokens: "in:folder" "tag:name" "has:image" "has:file" "is:locked" "is:pinned" "before:YYYY-MM-DD" "after:YYYY-MM-DD"
+    const parsedSearch = parseAdvancedSearch(filter.search ?? "");
     let folderFilter = filter.folder ?? null;
     let tagFilter = filter.tag;
-    let hasImage: boolean | undefined, hasFile: boolean | undefined, isLocked: boolean | undefined, isPinned: boolean | undefined;
-    let beforeTs: number | undefined, afterTs: number | undefined;
-    let q = (filter.search ?? "").trim().toLowerCase();
-    if (q) {
-      const tokens = q.split(/\s+/);
-      const rest: string[] = [];
-      for (const tok of tokens) {
-        if (tok.startsWith("in:")) folderFilter = tok.slice(3);
-        else if (tok.startsWith("tag:")) tagFilter = tok.slice(4);
-        else if (tok === "has:image") hasImage = true;
-        else if (tok === "has:file") hasFile = true;
-        else if (tok === "is:locked") isLocked = true;
-        else if (tok === "is:pinned") isPinned = true;
-        else if (tok.startsWith("before:")) { const t = Date.parse(tok.slice(7)); if (!isNaN(t)) beforeTs = t; }
-        else if (tok.startsWith("after:")) { const t = Date.parse(tok.slice(6)); if (!isNaN(t)) afterTs = t; }
-        else rest.push(tok);
-      }
-      q = rest.join(" ");
-    }
-    if (folderFilter) {
+    if (parsedSearch.folderProvided) folderFilter = parsedSearch.folder ?? "";
+    if (parsedSearch.tag !== undefined) tagFilter = parsedSearch.tag;
+    let q = parsedSearch.query;
+    list = filterSearchCandidates(list, parsedSearch);
+    if (folderFilter !== null && folderFilter !== undefined) {
       const family = this.folderFamily(folderFilter);
       list = list.filter((n) => family.has(n.folder));
     }
     if (tagFilter) list = list.filter((n) => n.tags.some((tg) => tg === tagFilter || tg.startsWith(tagFilter + "/")));
-    if (hasImage !== undefined) list = list.filter((n) => (n.images.length > 0) === hasImage);
-    if (hasFile !== undefined) list = list.filter((n) => (n.files.length > 0 || !!n.fileName) === hasFile);
-    if (isLocked !== undefined) list = list.filter((n) => n.locked === isLocked);
-    if (isPinned !== undefined) list = list.filter((n) => n.pinned === isPinned);
-    if (beforeTs !== undefined) list = list.filter((n) => n.updatedAt < beforeTs!);
-    if (afterTs !== undefined) list = list.filter((n) => n.updatedAt > afterTs!);
+    if (parsedSearch.hasImage !== undefined) list = list.filter((n) => (n.images.length > 0) === parsedSearch.hasImage);
+    if (parsedSearch.hasFile !== undefined) list = list.filter((n) => (n.files.length > 0 || !!n.fileName) === parsedSearch.hasFile);
+    if (parsedSearch.isLocked !== undefined) list = list.filter((n) => n.locked === parsedSearch.isLocked);
+    if (parsedSearch.isPinned !== undefined) list = list.filter((n) => n.pinned === parsedSearch.isPinned);
+    if (parsedSearch.beforeTs !== undefined) list = list.filter((n) => n.updatedAt < parsedSearch.beforeTs!);
+    if (parsedSearch.afterTs !== undefined) list = list.filter((n) => n.updatedAt > parsedSearch.afterTs!);
     const { sortBy, sortAsc, pinnedFirst } = this.prefs;
     if (q && !filter.trashed) {
       return searchNotes(list, q, {
@@ -821,34 +836,49 @@ export class NoteStore {
 
   /** Restore a snapshotState() capture (rollback path). */
   async restoreState(snap: ReturnType<NoteStore["snapshotState"]>) {
-    for (const n of this.notes) cancelReminder(n.id);
+    const previousNotes = this.notes;
     this.notes = snap.notes;
     this.folders = snap.folders;
     this.prefs = snap.prefs;
     this.revisionsMap = snap.revisions;
-    for (const n of this.notes) {
-      if (!n.deletedAt && n.remindAt && n.remindAt > Date.now()) void scheduleReminder(n);
-    }
     this.markDirty(NOTES_KEY); this.markDirty(FOLDERS_KEY); this.markDirty(PREFS_KEY); this.markDirty(REVISIONS_KEY);
     await this.flushPersist();
+
+    // Reminder changes are external side effects; reconcile only after storage commits.
+    await Promise.allSettled(previousNotes.map((note) => cancelReminder(note.id)));
+    const now = Date.now();
+    for (const note of this.notes) {
+      if (!note.deletedAt && note.remindAt && note.remindAt > now) {
+        void scheduleReminder(note).catch(() => {});
+      }
+    }
     this.emit();
   }
 
   /** Apply a planned backup restore (merge or replace). Returns number of notes added. */
-  async applyBackup(plan: { notes: Note[]; folders: Folder[]; revisions: Record<string, NoteRevision[]>; added: number }, mode: "merge" | "replace", prefs?: Partial<Preferences>): Promise<number> {
+  async applyBackup(plan: { notes: Note[]; folders: Folder[]; revisions: Record<string, NoteRevision[]>; added: number }, mode: "merge" | "replace", prefs?: Partial<Preferences>, expectedRevision?: number): Promise<number> {
+    if (expectedRevision !== undefined && this.rev !== expectedRevision) {
+      throw new BackupError("restore-conflict", "Your notes changed while the restore was being prepared. No changes were applied; start the restore again.");
+    }
+    const previousNotes = this.notes;
     if (prefs) this.prefs = { ...this.prefs, ...prefs };
     const before = new Set(this.notes.map((n) => n.id));
-    if (mode === "replace") for (const n of this.notes) cancelReminder(n.id);
     this.notes = plan.notes;
     this.folders = plan.folders;
     this.revisionsMap = plan.revisions;
     const touched = mode === "replace" ? this.notes : this.notes.filter((n) => !before.has(n.id));
-    for (const n of touched) {
-      if (!n.deletedAt && n.remindAt && n.remindAt > Date.now()) void scheduleReminder(n);
-    }
     this.markDirty(NOTES_KEY); this.markDirty(FOLDERS_KEY); this.markDirty(REVISIONS_KEY);
     if (prefs) this.markDirty(PREFS_KEY);
     await this.flushPersist();
+
+    // Keep reminder state aligned with the durable library, never with a failed write.
+    if (mode === "replace") await Promise.allSettled(previousNotes.map((note) => cancelReminder(note.id)));
+    const now = Date.now();
+    for (const note of touched) {
+      if (!note.deletedAt && note.remindAt && note.remindAt > now) {
+        void scheduleReminder(note).catch(() => {});
+      }
+    }
     this.emit();
     return plan.added;
   }
@@ -869,49 +899,103 @@ export class NoteStore {
         if (raw && typeof raw.id === "string" && Array.isArray(raw.revisions)) data.revisions[raw.id] = raw.revisions;
       }
     }
+
     const payload: BackupPayload = await parseBackupPayload(JSON.stringify(data));
     payload.notes = payload.notes.map((note) => ({ ...note, locked: false, pinHash: "", pinSalt: undefined }));
-    const ids = new Set(this.notes.map((note) => note.id));
-    let added = 0;
-    const imported: Note[] = [];
-    for (const note of payload.notes) {
-      if (ids.has(note.id)) continue;
-      this.notes.push(note);
-      imported.push(note);
-      ids.add(note.id);
-      added++;
-      const revisions = payload.revisions[note.id];
-      if (revisions?.length && !this.revisionsMap[note.id]) this.revisionsMap[note.id] = revisions;
-    }
+
+    // Share the same id/folder merge rules as the ZIP restore path, but stage every
+    // mutation and attachment before exposing the new state to the running app.
+    const baseRevision = this.rev;
+    const plan = planRestore(
+      { notes: this.notes, folders: this.folders, revisions: this.revisionsMap },
+      payload,
+      "merge",
+    );
+    // Legacy JSON imports historically retained orphaned revision sets when absent
+    // locally. Preserve that compatibility while still validating the full payload.
     for (const [id, revisions] of Object.entries(payload.revisions)) {
-      if (revisions.length && !this.revisionsMap[id]) this.revisionsMap[id] = revisions;
+      if (revisions.length && !plan.revisions[id]) plan.revisions[id] = revisions;
     }
-    for (const folder of payload.folders) {
-      if (!this.folders.some((existing) => existing.name === folder.name && existing.parent === folder.parent)) {
-        this.folders.push(folder);
-      }
-    }
-    for (const note of imported) {
-      if (note.images?.length) {
-        const nextImages: string[] = [];
-        for (const uri of note.images) {
-          if (uri.startsWith("data:image")) {
-            try {
-              const base64 = uri.split(",")[1] ?? "";
+
+    // The current notes are copied too, so data-URI conversion cannot mutate store state.
+    plan.notes = plan.notes.map((note) => ({
+      ...note,
+      images: [...(note.images ?? [])],
+      files: (note.files ?? []).map((file) => ({ ...file })),
+    }));
+    const imported = plan.notes.slice(this.notes.length);
+    const createdAssets: string[] = [];
+    const snapshot = this.snapshotState();
+    let stateChanged = false;
+
+    try {
+      for (const note of imported) {
+        if (note.images.length) {
+          const nextImages: string[] = [];
+          for (const uri of note.images) {
+            if (uri.startsWith("data:image")) {
+              const comma = uri.indexOf(",");
+              if (comma < 0) {
+                nextImages.push(uri);
+                continue;
+              }
+              const base64 = uri.slice(comma + 1);
               const ext = uri.includes("png") ? "png" : uri.includes("webp") ? "webp" : uri.includes("gif") ? "gif" : "jpg";
-              nextImages.push(await saveImageToDisk(base64, ext));
-            } catch { nextImages.push(uri); }
-          } else nextImages.push(uri);
+              try {
+                const path = await saveImageToDisk(base64, ext);
+                createdAssets.push(path);
+                nextImages.push(path);
+              } catch {
+                // Retain the original data URI rather than discard the user's image.
+                nextImages.push(uri);
+              }
+            } else {
+              nextImages.push(uri);
+            }
+          }
+          note.images = nextImages;
         }
-        note.images = nextImages;
       }
-      if (!note.deletedAt && note.remindAt && note.remindAt > Date.now()) await scheduleReminder(note);
+
+      if (this.rev !== baseRevision) {
+        throw new BackupError("restore-conflict", "Your notes changed while the JSON import was being prepared. No changes were applied; start the import again.");
+      }
+      stateChanged = true;
+      this.notes = plan.notes;
+      this.folders = plan.folders;
+      this.revisionsMap = plan.revisions;
+      this.prefs = { ...this.prefs, lastManualRestoreAt: Date.now(), lastBackupError: undefined };
+      this.markDirty(NOTES_KEY);
+      this.markDirty(FOLDERS_KEY);
+      this.markDirty(PREFS_KEY);
+      this.markDirty(REVISIONS_KEY);
+      await this.flushPersist();
+      this.emit();
+
+      // Reminder scheduling is a recoverable side effect: it must not turn an
+      // already-persisted import into a reported failure or trigger data rollback.
+      for (const note of imported) {
+        if (!note.deletedAt && note.remindAt && note.remindAt > Date.now()) {
+          void scheduleReminder(note).catch(() => {});
+        }
+      }
+      return plan.added;
+    } catch (error) {
+      let rollbackError: unknown = null;
+      if (stateChanged) {
+        try {
+          await this.restoreState(snapshot);
+        } catch (failure) {
+          rollbackError = failure;
+        }
+      }
+      await this.releaseArtifacts(createdAssets);
+      if (rollbackError) {
+        const detail = rollbackError instanceof Error ? rollbackError.message : "unknown storage error";
+        throw new BackupError("rollback-failed", `JSON import failed and rollback could not be confirmed: ${detail}`);
+      }
+      throw error;
     }
-    this.prefs = { ...this.prefs, lastManualRestoreAt: Date.now(), lastBackupError: undefined };
-    this.persistRevisions();
-    await this.flushPersist();
-    this.emit();
-    return added;
   }
 }
 

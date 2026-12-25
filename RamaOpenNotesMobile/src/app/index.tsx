@@ -20,7 +20,10 @@ import { EdgeFadeOverlay } from "../components/EdgeFade";
 import { useShareIntent } from "expo-share-intent";
 import { JOURNAL_FOLDER, promptOfDay, journalEntryFor, onThisDay, JOURNAL_CARD_BODY } from "../lib/journal";
 import { expandTemplate } from "../lib/template";
+import { BUILTIN_TEMPLATES, getAllTemplateCategories, normalizeCustomTemplates, searchTemplateList } from "../lib/templates";
 import { STRINGS } from "../lib/strings";
+import { isPrivateNote, duplicateNotePrivacy } from "../lib/notePrivacy";
+import { BUILTIN_COLLECTIONS, matchesCollection } from "../lib/smartCollections";
 import { success, warn } from "../lib/haptics";
 import * as FileSystem from "expo-file-system/legacy";
 import { uid } from "../lib/id";
@@ -41,14 +44,6 @@ function noteAccessibilityLabel(n: Note): string {
   return `${displayTitle(n)}${states.length ? `, ${states.join(", ")}` : ""}`;
 }
 
-const TEMPLATES: { name: string; icon: string; title: string; body: string }[] = [
-  { name: "Blank", icon: "document-outline", title: "", body: "" },
-  { name: "Meeting Notes", icon: "people-outline", title: "Meeting — ", body: "## Agenda\n- \n\n## Notes\n- \n\n## Action Items\n- [ ] \n" },
-  { name: "Journal", icon: "journal-outline", title: "Journal — ", body: "## Today\n\nHow did today go?\n\n## Tomorrow\n- \n" },
-  { name: "Todo List", icon: "checkbox-outline", title: "Todos", body: "- [ ] \n- [ ] \n- [ ] \n" },
-  { name: "Reading Notes", icon: "book-outline", title: "Reading — ", body: "## Summary\n\n## Key Ideas\n- \n\n## Quotes\n> \n" },
-  { name: "Voice Memo", icon: "mic-outline", title: "Voice memo — ", body: "" },
-];
 
 function needsLightText(hex: string): boolean {
   const h = (NOTE_COLORS[hex] ?? "").replace("#", "");
@@ -63,6 +58,10 @@ const COLLECTION_PREDS: Record<string, (n: Note) => boolean> = {
   stale: (n) => !!n && Date.now() - n.updatedAt > 30 * 86400_000,
   fav: (n) => !!n?.favorite,
 };
+
+function addRecentDateSearchToken(): string {
+  return "after:" + new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+}
 
 export default function HomeScreen() {
   const store = useStore();
@@ -163,11 +162,68 @@ export default function HomeScreen() {
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [templateModal, setTemplateModal] = useState(false);
+  const [templateSearch, setTemplateSearch] = useState("");
+  const [templateCategory, setTemplateCategory] = useState("All");
+  const [customTemplateEditor, setCustomTemplateEditor] = useState(false);
+  const [customTemplateName, setCustomTemplateName] = useState("");
+  const [customTemplateBody, setCustomTemplateBody] = useState("");
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherQ, setSwitcherQ] = useState("");
   const [renameModal, setRenameModal] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
 
+  const templateOptions = useMemo(() => {
+    const builtins = BUILTIN_TEMPLATES.map((template) => ({ ...template, customIndex: -1 }));
+    const custom = store.prefs.customTemplates.map((template, index) => ({
+      id: "custom-" + index + "-" + template.name,
+      name: template.name,
+      icon: "star-outline",
+      category: "Custom",
+      title: "",
+      body: template.body,
+      description: "Your saved template",
+      customIndex: index,
+    }));
+    return searchTemplateList([...builtins, ...custom], templateSearch, templateCategory);
+  }, [store.prefs.customTemplates, templateSearch, templateCategory]);
+  const templateCategories = getAllTemplateCategories(store.prefs.customTemplates);
+  const saveCustomTemplate = () => {
+    const name = customTemplateName.trim();
+    if (!name || !customTemplateBody.trim()) {
+      snack.show("Add a template name and some content");
+      warn();
+      return;
+    }
+    const normalized = normalizeCustomTemplates([...store.prefs.customTemplates, { name, body: customTemplateBody }]);
+    if (normalized.length !== store.prefs.customTemplates.length + 1) {
+      snack.show("That template name is already used or the template limit was reached");
+      warn();
+      return;
+    }
+    store.setPrefs({ customTemplates: normalized });
+    setCustomTemplateName("");
+    setCustomTemplateBody("");
+    setCustomTemplateEditor(false);
+    setTemplateCategory("Custom");
+    success();
+    snack.show("Custom template saved");
+  };
+  const deleteCustomTemplate = (index: number) => {
+    const next = store.prefs.customTemplates.filter((_, itemIndex) => itemIndex !== index);
+    store.setPrefs({ customTemplates: next });
+    success();
+    snack.show("Custom template deleted");
+  };
+
+  const addSearchToken = (token: string) => {
+    setSearch((current) => {
+      const parts = current.trim().split(/\s+/).filter(Boolean);
+      return parts.includes(token) ? current : [...parts, token].join(" ");
+    });
+  };
+  const addRecentSearchToken = () => {
+    addSearchToken(addRecentDateSearchToken());
+  };
   const notes = useMemo(
     () => {
       const q = store.query({ archived: archivedMode, folder: folder ?? undefined, search, tag: tagFilter ?? undefined });
@@ -219,13 +275,14 @@ export default function HomeScreen() {
     }
     return rows;
   }, [notes]);
-  const allTags = [...new Set(store.activeNotes().flatMap((n) => n.tags))].sort();
+  const tagVisibleNotes = store.activeNotes().filter((note) => !isPrivateNote(note));
+  const allTags = [...new Set(tagVisibleNotes.flatMap((note) => note.tags))].sort();
   const trashCount = store.notes.filter((n) => n.deletedAt !== null).length;
 
   const countFor = (f: string | null) => {
-    if (f === null) return store.activeNotes().length;
+    if (f === null) return tagVisibleNotes.length;
     const names = store.folderFamily(f);
-    return store.activeNotes().filter((n) => names.has(n.folder)).length;
+    return tagVisibleNotes.filter((note) => names.has(note.folder)).length;
   };
 
 
@@ -301,12 +358,16 @@ export default function HomeScreen() {
   useEffect(() => {
     const c = params.collection;
     if (!c) return;
-    const pred = COLLECTION_PREDS[c];
+    const custom = store.prefs.smartCollections.find((item) => item.id === c);
+    const builtIn = BUILTIN_COLLECTIONS.find((item) => item.id === c);
+    const pred = custom || builtIn
+      ? (note: Note) => matchesCollection(note, custom ?? builtIn!)
+      : COLLECTION_PREDS[c];
     if (!pred) return;
     (pred as any).colKey = c;
-    const id = setTimeout(() => { setSmart(pred); setFolder(null); setFileMode(false); setTagFilter(null); setArchivedMode(false); }, 0);
+    const id = setTimeout(() => { setSmart(() => pred); setFolder(null); setFileMode(false); setTagFilter(null); setArchivedMode(false); }, 0);
     return () => clearTimeout(id);
-  }, [params.collection]);
+  }, [params.collection, store.rev, store.prefs.smartCollections]);
 
   const drawer = (
     <>
@@ -318,11 +379,30 @@ export default function HomeScreen() {
       <DrawerSection title="FOLDERS">
         <DrawerItem icon="folder-open-outline" label="All Folders" onPress={() => { closeDrawer(); router.push("/folders"); }} />
       </DrawerSection>
+      <DrawerSection title="SMART VIEWS">
+        {BUILTIN_COLLECTIONS.map((collection) => (
+          <DrawerItem key={collection.id} icon="albums-outline" label={collection.name} active={(smart as any)?.colKey === collection.id} onPress={() => {
+            const predicate = (note: Note) => matchesCollection(note, collection);
+            (predicate as any).colKey = collection.id;
+            setSmart(() => predicate); setFolder(null); setFileMode(false); setTagFilter(null); setArchivedMode(false); closeDrawer();
+          }} />
+        ))}
+        {store.prefs.smartCollections.map((collection) => (
+          <DrawerItem key={collection.id} icon="albums-outline" label={collection.name} active={(smart as any)?.colKey === collection.id} onPress={() => {
+            const predicate = (note: Note) => matchesCollection(note, collection);
+            (predicate as any).colKey = collection.id;
+            setSmart(() => predicate); setFolder(null); setFileMode(false); setTagFilter(null); setArchivedMode(false); closeDrawer();
+          }} />
+        ))}
+        <DrawerItem icon="options-outline" label="Manage Smart Collections" onPress={() => { closeDrawer(); router.push("/collections"); }} />
+      </DrawerSection>
       <DrawerSection title="TOOLS">
         <DrawerItem icon="calendar-outline" label="Calendar" onPress={() => { closeDrawer(); router.push("/calendar"); }} />
         <DrawerItem icon="grid-outline" label="Board" onPress={() => { closeDrawer(); router.push("/kanban"); }} />
-        <DrawerItem icon="checkbox-outline" label={`Tasks (${store.activeNotes().reduce((a,n)=>a+n.body.split("\n").filter(l=>/^[-*+]\s+\[ \]/.test(l.trim())).length,0)})`} onPress={() => { closeDrawer(); router.push("/tasks"); }} />
+        <DrawerItem icon="checkbox-outline" label={`Tasks (${store.activeNotes().filter(n=>!n.locked&&!n.incognito).reduce((a,n)=>a+n.body.split("\n").filter(l=>/^[-*+]\s+\[ \]/.test(l.trim())).length,0)})`} onPress={() => { closeDrawer(); router.push("/tasks"); }} />
         <DrawerItem icon="timer-outline" label="Focus Timer" onPress={() => { closeDrawer(); router.push("/focus"); }} />
+        <DrawerItem icon="time-outline" label="Review Queue" onPress={() => { closeDrawer(); router.push("/review"); }} />
+        <DrawerItem icon="stats-chart-outline" label="Writing Insights" onPress={() => { closeDrawer(); router.push("/insights"); }} />
         <DrawerItem icon="copy-outline" label="Possible duplicates" onPress={() => { closeDrawer(); router.push("/dupes"); }} />
         <DrawerItem icon="flash-outline" label={STRINGS.quickSwitch} onPress={() => { setSwitcherOpen(true); setSwitcherQ(""); closeDrawer(); }} />
       </DrawerSection>
@@ -330,10 +410,9 @@ export default function HomeScreen() {
         <DrawerItem icon="folder-open-outline" label="All Files" onPress={() => { closeDrawer(); router.push("/files"); }} />
         <DrawerItem icon="play-circle-outline" label="Voice Memos" onPress={() => { closeDrawer(); router.push("/voice"); }} />
       </DrawerSection>
-      {allTags.length > 0 && (
       <DrawerSection title="TAGS">
           {allTags.map((tag) => {
-            const cnt = store.activeNotes().filter((n) => n.tags.some((tg) => tg === tag || tg.startsWith(tag + "/"))).length;
+            const cnt = tagVisibleNotes.filter((n) => n.tags.some((tg) => tg === tag || tg.startsWith(tag + "/"))).length;
             return (
               <DrawerItem key={tag} icon="pricetag-outline" label={`${tag} (${cnt})`} active={tagFilter === tag}
                 onPress={() => { setTagFilter(tagFilter === tag ? null : tag); setFileMode(false); closeDrawer(); }}
@@ -341,8 +420,8 @@ export default function HomeScreen() {
                 longPressLabel={`Rename tag ${tag}`} />
             );
           })}
+          <DrawerItem icon="options-outline" label="Manage tags" onPress={() => { closeDrawer(); router.push("/tag-manager"); }} />
         </DrawerSection>
-      )}
       <DrawerSection title="JOURNAL">
         <DrawerItem icon="journal-outline" label="Today's Entry" onPress={() => {
           const existing = journalEntryFor(store.notes);
@@ -357,7 +436,7 @@ export default function HomeScreen() {
 
   return (
     <Shell
-      title={smart ? "Smart filter" : fileMode ? "File Notes" : archivedMode ? "Archived" : tagFilter ? `#${tagFilter}` : folder ?? "Rama Notes"}
+      title={smart ? ("Smart: " + (store.prefs.smartCollections.find((item) => item.id === (smart as any).colKey)?.name ?? BUILTIN_COLLECTIONS.find((item) => item.id === (smart as any).colKey)?.name ?? (smart as any).colKey ?? "filter")) : fileMode ? "File Notes" : archivedMode ? "Archived" : tagFilter ? `#${tagFilter}` : folder ?? "Rama Notes"}
       closeSignal={drawerClose}
       drawer={drawer}
       drawerFooter={
@@ -493,6 +572,19 @@ export default function HomeScreen() {
               <Ionicons name="bookmark-outline" size={20} color={t.accent} />
             </Pressable>
           </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, paddingHorizontal: 14, paddingVertical: 8 }}>
+            {[
+              { label: "Images", token: "has:image" },
+              { label: "Files", token: "has:file" },
+              { label: "Pinned", token: "is:pinned" },
+              { label: "Locked", token: "is:locked" },
+              { label: "Updated in 7 days", token: null },
+            ].map((item) => (
+              <Pressable key={item.token ?? item.label} accessibilityRole="button" accessibilityLabel={"Add search filter " + item.label} onPress={() => item.token ? addSearchToken(item.token) : addRecentSearchToken()} style={{ borderWidth: 1, borderColor: t.border, borderRadius: 16, minHeight: 32, paddingHorizontal: 10, justifyContent: "center", backgroundColor: t.card }}>
+                <Text style={{ color: t.sub, fontSize: 11 }}>{item.label}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
           {!!store.prefs.savedSearches.length && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 14, paddingVertical: 8 }}>
               {store.prefs.savedSearches.map((saved) => (
@@ -978,35 +1070,65 @@ export default function HomeScreen() {
       {/* template chooser */}
       <Modal visible={templateModal} transparent animationType={reduceMotion ? "none" : "fade"} onRequestClose={() => setTemplateModal(false)}>
         <Pressable accessibilityRole="button" accessibilityLabel="Close template chooser" style={styles.modalBg} onPress={() => setTemplateModal(false)}>
-          <Pressable
-            accessible={false}
-            accessibilityViewIsModal
-            style={[styles.modalCard, { backgroundColor: t.card, borderColor: t.border }]}
-            onPress={(e) => e.stopPropagation()}
-          >
-            <Text accessibilityRole="header" style={{ color: t.text, fontSize: 16, fontWeight: "600", marginBottom: 12 }}>New Note</Text>
-            {[...TEMPLATES, ...store.prefs.customTemplates.map((ct) => ({ name: ct.name, icon: "star-outline", title: "", body: ct.body }))].map((tp) => (
-              <PressableScale
-                key={tp.name}
-                accessibilityRole="button"
-                accessibilityLabel={`Create note from ${tp.name} template`}
-                accessibilityHint="Creates and opens a new note using this template"
-                onPress={() => {
-                setTemplateModal(false);
-                const n = store.createNote({ folder: folder ?? store.prefs.defaultFolder, title: tp.title, body: expandTemplate(tp.body) }); success();
-                router.push(`/note/${n.id}${tp.name === "Voice Memo" ? "?record=1" : ""}`);
-              }} style={[styles.tplRow, { borderBottomColor: t.border, flexDirection: "column", alignItems: "flex-start" }]}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
-                  <Ionicons name={tp.icon as any} size={18} color={t.accent} />
-                  <Text style={{ color: t.text, fontSize: 15, flex: 1 }}>{tp.name}</Text>
+          <Pressable accessible={false} accessibilityViewIsModal style={[styles.modalCard, { backgroundColor: t.card, borderColor: t.border, maxHeight: "90%" }]} onPress={(e) => e.stopPropagation()}>
+            <Text accessibilityRole="header" style={{ color: t.text, fontSize: 16, fontWeight: "700", marginBottom: 10 }}>New Note</Text>
+            <TextInput accessibilityLabel="Search templates" placeholder="Search templates…" placeholderTextColor={t.sub} value={templateSearch} onChangeText={setTemplateSearch} style={[styles.modalInput, { color: t.text, borderColor: t.border, marginBottom: 10 }]} />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, paddingBottom: 10 }}>
+              {templateCategories.map((category) => (
+                <Pressable key={category} accessibilityRole="button" accessibilityState={{ selected: templateCategory === category }} onPress={() => setTemplateCategory(category)} style={{ borderWidth: 1, borderColor: templateCategory === category ? t.accent : t.border, borderRadius: 16, paddingHorizontal: 11, minHeight: 34, justifyContent: "center", backgroundColor: templateCategory === category ? t.accent + "18" : "transparent" }}>
+                  <Text style={{ color: templateCategory === category ? t.accent : t.text, fontSize: 12 }}>{category}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <ScrollView style={{ maxHeight: 330 }} keyboardShouldPersistTaps="handled">
+              {templateOptions.map((tp) => (
+                <View key={tp.id} style={{ flexDirection: "row", alignItems: "center", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}>
+                  <PressableScale
+                    style={{ flex: 1, paddingVertical: 11, flexDirection: "column", alignItems: "flex-start" }}
+                    accessibilityRole="button"
+                    accessibilityLabel={"Create note from " + tp.name + " template"}
+                    accessibilityHint="Creates and opens a note using this template"
+                    onPress={() => {
+                      setTemplateModal(false);
+                      const n = store.createNote({ folder: folder ?? store.prefs.defaultFolder, title: tp.title, body: expandTemplate(tp.body) });
+                      success();
+                      router.push("/note/" + n.id + (tp.id === "voice-memo" ? "?record=1" : ""));
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
+                      <Ionicons name={tp.icon as any} size={18} color={t.accent} />
+                      <Text style={{ color: t.text, fontSize: 14, flex: 1, fontWeight: "600" }}>{tp.name}</Text>
+                      <Text style={{ color: t.sub, fontSize: 10 }}>{tp.category}</Text>
+                    </View>
+                    {!!tp.body && <Text style={{ color: t.sub, fontSize: 12, marginTop: 4, marginLeft: 26 }} numberOfLines={2}>{tp.body}</Text>}
+                  </PressableScale>
+                  {tp.customIndex >= 0 && (
+                    <Pressable accessibilityRole="button" accessibilityLabel={"Delete custom template " + tp.name} onPress={() => deleteCustomTemplate(tp.customIndex)} hitSlop={8} style={{ padding: 10 }}>
+                      <Ionicons name="trash-outline" size={16} color={t.danger} />
+                    </Pressable>
+                  )}
                 </View>
-                {!!tp.body && <Text style={{ color: t.sub, fontSize: 12, marginTop: 4, marginLeft: 26 }} numberOfLines={2}>{tp.body}</Text>}
-              </PressableScale>
-            ))}
+              ))}
+              {!templateOptions.length && <Text style={{ color: t.sub, paddingVertical: 20, textAlign: "center" }}>No templates match this search.</Text>}
+            </ScrollView>
+            <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.border, paddingTop: 10, marginTop: 10, gap: 9 }}>
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: customTemplateEditor }} onPress={() => setCustomTemplateEditor((value) => !value)} style={{ minHeight: 40, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 }}>
+                <Ionicons name={customTemplateEditor ? "chevron-up" : "add-circle-outline"} size={18} color={t.accent} />
+                <Text style={{ color: t.accent, fontWeight: "700" }}>{customTemplateEditor ? "Close custom template editor" : "Create custom template"}</Text>
+              </Pressable>
+              {customTemplateEditor && (
+                <View style={{ gap: 8 }}>
+                  <TextInput accessibilityLabel="Custom template name" placeholder="Template name" placeholderTextColor={t.sub} value={customTemplateName} onChangeText={setCustomTemplateName} maxLength={60} style={[styles.modalInput, { color: t.text, borderColor: t.border }]} />
+                  <TextInput accessibilityLabel="Custom template content" placeholder="Template content… (use {{date}}, {{time}}, or {{weekday}})" placeholderTextColor={t.sub} value={customTemplateBody} onChangeText={setCustomTemplateBody} multiline textAlignVertical="top" style={[styles.modalInput, { color: t.text, borderColor: t.border, minHeight: 110, maxHeight: 180 }]} />
+                  <Pressable accessibilityRole="button" accessibilityState={{ disabled: !customTemplateName.trim() || !customTemplateBody.trim() }} disabled={!customTemplateName.trim() || !customTemplateBody.trim()} onPress={saveCustomTemplate} style={{ minHeight: 42, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: t.accent, opacity: !customTemplateName.trim() || !customTemplateBody.trim() ? 0.45 : 1 }}>
+                    <Text style={{ color: "#fff", fontWeight: "700" }}>Save custom template</Text>
+                  </Pressable>
+                </View>
+              )}
+            </View>
           </Pressable>
         </Pressable>
       </Modal>
-
       {/* rename folder modal */}
       <Modal visible={renameModal !== null} transparent animationType={reduceMotion ? "none" : "fade"} onRequestClose={() => setRenameModal(null)}>
         <Pressable accessibilityRole="button" accessibilityLabel="Close rename folder dialog" style={styles.modalBg} onPress={() => setRenameModal(null)}>
@@ -1122,7 +1244,7 @@ export default function HomeScreen() {
         { text: "Cancel", style: "cancel" as const },
       ]) },
       { text: "Add tag", onPress: () => {
-        const tags = [...new Set(store.notes.flatMap((note) => note.tags))].sort();
+        const tags = [...new Set(store.activeNotes().filter((note) => !isPrivateNote(note)).flatMap((note) => note.tags))].sort();
         if (!tags.length) { snack.show("Create a tag on a note first"); return; }
         Alert.alert("Add tag", undefined, [
           ...tags.map((tag) => ({ text: tag, onPress: () => finishBulk(store.bulkAddTag(ids, tag)) })),
@@ -1405,7 +1527,7 @@ async function duplicateNoteWithAssets(src: Note): Promise<boolean> {
     if (filePath && ![...images, ...files.map((f) => f.path)].includes(filePath)) {
       filePath = await copyAsset(filePath, src.fileName || "file");
     }
-    appStore.createNote({ title: (src.title || "Untitled") + " copy", body: src.body, folder: src.folder, tags: src.tags, color: src.color, images, files, fileName: src.fileName, filePath, fileKind: src.fileKind });
+    appStore.createNote({ title: (src.title || "Untitled") + " copy", body: src.body, folder: src.folder, tags: src.tags, color: src.color, ...duplicateNotePrivacy(src), images, files, fileName: src.fileName, filePath, fileKind: src.fileKind });
     return true;
   } catch {
     await Promise.all(copied.map((p) => FileSystem.deleteAsync(p, { idempotent: true }).catch(() => {})));

@@ -484,3 +484,47 @@ test("asset references must resolve and cleanup retains shared or foreign paths"
   const next = [mkNote({ id: "new", images: [shared] })];
   assert.deepEqual(planArtifactCleanup(previous, next, root), [obsolete, obsoleteFile]);
 });
+
+
+test("sanitizePrefs validates custom themes, templates, collections and saved searches", () => {
+  const validTheme = {
+    id: "pack:ocean", name: "Ocean", mode: "dark",
+    colors: {
+      window: "#101820", sidebar: "#0b1117", card: "#17232d",
+      border: "#30404d", text: "#eff6ff", muted: "#9ca3af", accent: "#38bdf8",
+    },
+  };
+  const validCollection = {
+    id: "collection-work", name: "Work > 10 words", icon: "albums-outline",
+    rules: [{ type: "folder", operator: "equals", value: "Work" }],
+  };
+  const clean = sanitizePrefs({
+    ...prefs,
+    themeId: "pack:ocean",
+    customThemes: [validTheme, validTheme, { ...validTheme, id: "invalid", colors: { accent: "url(javascript:1)" } }],
+    customTemplates: [
+      { name: "Daily", body: "# {{date}}" },
+      { name: " daily ", body: "duplicate name" },
+      { name: "", body: "invalid" },
+    ],
+    savedSearches: [
+      { id: "folder-only", name: "Work folder", query: "", folder: "Work", tag: null, archived: false },
+      { id: "empty", name: "Empty", query: "", folder: null, tag: null, archived: false },
+    ],
+    smartCollections: [validCollection, validCollection, { id: "bad", name: "Bad", rules: [{ type: "nope", operator: "equals", value: "x" }] }],
+  } as Preferences);
+  assert.equal(clean.themeId, "pack:ocean");
+  assert.equal(clean.customThemes.length, 1);
+  assert.equal(clean.customTemplates.length, 1);
+  assert.deepEqual(clean.savedSearches.map((item) => item.id), ["folder-only"]);
+  assert.equal(clean.smartCollections.length, 1);
+});
+
+test("sanitizePrefs resets missing or invalid custom theme references to a built-in theme", () => {
+  const clean = sanitizePrefs({
+    ...prefs,
+    themeId: "pack:missing",
+    customThemes: [],
+  } as Preferences);
+  assert.equal(clean.themeId, "daylight");
+});

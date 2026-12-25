@@ -85,3 +85,33 @@ test("digest excludes locked, incognito, archived and trashed notes from every s
   assert.doesNotMatch(body, /Secret locked entry|Hidden entry|Archived entry|Trashed entry/);
   assert.doesNotMatch(body, new RegExp(MOODS[1]));
 });
+
+
+test("journalEntryFor never returns trashed, archived, locked or incognito entries", () => {
+  const d = new Date(2026, 10, 19, 12);
+  const createdAt = d.getTime();
+  const eligible = mkNote({ id: "eligible", folder: JOURNAL_FOLDER, createdAt });
+  const privateNotes = [
+    mkNote({ id: "trash", folder: JOURNAL_FOLDER, createdAt, deletedAt: createdAt }),
+    mkNote({ id: "archived", folder: JOURNAL_FOLDER, createdAt, archivedAt: createdAt }),
+    mkNote({ id: "locked", folder: JOURNAL_FOLDER, createdAt, locked: true }),
+    mkNote({ id: "incognito", folder: JOURNAL_FOLDER, createdAt, incognito: true }),
+  ];
+  assert.equal(journalEntryFor([...privateNotes, eligible], d)?.id, "eligible");
+  assert.equal(journalEntryFor(privateNotes, d), undefined);
+});
+
+test("writing streak excludes private, archived and trashed notes", () => {
+  const now = Date.now();
+  const notes = [
+    mkNote({ id: "active", updatedAt: now }),
+    mkNote({ id: "locked", updatedAt: now, locked: true }),
+    mkNote({ id: "incognito", updatedAt: now, incognito: true }),
+    mkNote({ id: "archived", updatedAt: now, archivedAt: now }),
+    mkNote({ id: "trashed", updatedAt: now, deletedAt: now }),
+  ];
+  const result = writingStreak(notes);
+  assert.equal(result.totalDays, 1);
+  assert.equal(result.current, 1);
+  assert.equal(result.best, 1);
+});

@@ -59,14 +59,18 @@ export function timeTemplate(): { name: string; icon: string; body: string } {
 
 export function journalEntryFor(notes: Note[], d = new Date()): Note | undefined {
   const ds = d.toDateString();
-  return notes.find((n) => n.folder === JOURNAL_FOLDER && new Date(n.createdAt).toDateString() === ds)
-    ?? notes.find((n) => new Date(n.createdAt).toDateString() === ds && (n.title || "").toLowerCase().includes("journal"));
+  const visible = notes.filter((note) =>
+    note.deletedAt == null && note.archivedAt == null &&
+    note.locked !== true && note.incognito !== true
+  );
+  return visible.find((note) => note.folder === JOURNAL_FOLDER && new Date(note.createdAt).toDateString() === ds)
+    ?? visible.find((note) => new Date(note.createdAt).toDateString() === ds && (note.title || "").toLowerCase().includes("journal"));
 }
 
 export function writingStreak(notes: Note[], freeze = false): { current: number; best: number; totalDays: number } {
   const days = new Set<number>();
   for (const n of notes) {
-    if (n.deletedAt) continue;
+    if (n.deletedAt != null || n.archivedAt != null || n.locked || n.incognito) continue;
     days.add(new Date(n.updatedAt).toDateString() as unknown as number);
   }
   const sorted = [...days].map((d) => new Date(d as unknown as string).getTime()).sort((a, b) => b - a);

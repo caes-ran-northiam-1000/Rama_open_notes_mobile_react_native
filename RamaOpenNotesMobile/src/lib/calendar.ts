@@ -1,4 +1,15 @@
-import { Note } from "./types";
+import type { Note } from "./types.ts";
+
+export function isVisibleCalendarNote(note: Note): boolean {
+  return note.deletedAt == null &&
+    note.archivedAt == null &&
+    note.locked !== true &&
+    note.incognito !== true;
+}
+
+export function visibleCalendarNotes(notes: readonly Note[]): Note[] {
+  return notes.filter(isVisibleCalendarNote);
+}
 
 export interface CalendarDay {
   date: Date;
@@ -13,7 +24,7 @@ export function getNotesForDate(notes: Note[], date: Date): Note[] {
   const startOfDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
   const endOfDay = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
 
-  return notes.filter((n) => {
+  return visibleCalendarNotes(notes).filter((n) => {
     const noteDate = new Date(n.updatedAt);
     return noteDate >= startOfDay && noteDate < endOfDay;
   });
@@ -65,7 +76,7 @@ export function getWeekCalendar(notes: Note[], startDate: Date): CalendarDay[] {
 export function getMostProductiveDays(notes: Note[], limit: number = 5): CalendarDay[] {
   const dateMap = new Map<string, Note[]>();
 
-  for (const note of notes) {
+  for (const note of visibleCalendarNotes(notes)) {
     const dateKey = new Date(note.updatedAt).toDateString();
     if (!dateMap.has(dateKey)) {
       dateMap.set(dateKey, []);

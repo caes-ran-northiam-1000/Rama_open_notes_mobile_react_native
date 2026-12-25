@@ -280,9 +280,9 @@ export default function HomeScreen() {
   const trashCount = store.notes.filter((n) => n.deletedAt !== null).length;
 
   const countFor = (f: string | null) => {
-    if (f === null) return store.activeNotes().length;
+    if (f === null) return tagVisibleNotes.length;
     const names = store.folderFamily(f);
-    return store.activeNotes().filter((n) => names.has(n.folder)).length;
+    return tagVisibleNotes.filter((note) => names.has(note.folder)).length;
   };
 
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeTags, renameTagTree, removeTagTree } from "./tags.ts";
+import { renameTagTree, removeTagTree } from "./tags.ts";
 
 test("tag rename cascades through child paths and deduplicates destination collisions", () => {
   const result = renameTagTree(

@@ -234,6 +234,7 @@ test("reconciliation removes stale note reminders and keeps ambient notification
   state.scheduled = [
     { identifier: "note-existing", content: { title: "Old reminder" }, trigger: {} },
     { identifier: "note-trashed", content: { title: "Trashed reminder" }, trigger: {} },
+    { identifier: "note-archived", content: { title: "Archived reminder" }, trigger: {} },
     { identifier: "note-expired", content: { title: "Expired reminder" }, trigger: {} },
     { identifier: "daily-review", content: { title: "Ambient review" }, trigger: {} },
   ];

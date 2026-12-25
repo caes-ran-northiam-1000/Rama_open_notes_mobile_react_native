@@ -6,7 +6,7 @@ import { Note, Folder, NoteRevision, Preferences, SortOption } from "./types";
 import { uid } from "./id";
 import CryptoJS from "crypto-js";
 import { encryptField, decryptField, newPinSalt } from "./cryptoNotes.ts";
-import { BackupError, parseBackupPayload, sanitizePrefs, type BackupPayload } from "./backup.ts";
+import { BackupError, parseBackupPayload, planRestore, sanitizePrefs, type BackupPayload } from "./backup.ts";
 import { BACKUP_CIPHER, decryptBackupValue, deriveBackupKey, encryptBackupValue } from "./backupCrypto.ts";
 import { getDeviceBackupKey, legacyBackupKeys, rememberLegacyBackupKey } from "./backupKeys.ts";
 import { recordDiagnostic } from "./diagnostics.ts";
@@ -884,49 +884,99 @@ export class NoteStore {
         if (raw && typeof raw.id === "string" && Array.isArray(raw.revisions)) data.revisions[raw.id] = raw.revisions;
       }
     }
+
     const payload: BackupPayload = await parseBackupPayload(JSON.stringify(data));
     payload.notes = payload.notes.map((note) => ({ ...note, locked: false, pinHash: "", pinSalt: undefined }));
-    const ids = new Set(this.notes.map((note) => note.id));
-    let added = 0;
-    const imported: Note[] = [];
-    for (const note of payload.notes) {
-      if (ids.has(note.id)) continue;
-      this.notes.push(note);
-      imported.push(note);
-      ids.add(note.id);
-      added++;
-      const revisions = payload.revisions[note.id];
-      if (revisions?.length && !this.revisionsMap[note.id]) this.revisionsMap[note.id] = revisions;
-    }
+
+    // Share the same id/folder merge rules as the ZIP restore path, but stage every
+    // mutation and attachment before exposing the new state to the running app.
+    const plan = planRestore(
+      { notes: this.notes, folders: this.folders, revisions: this.revisionsMap },
+      payload,
+      "merge",
+    );
+    // Legacy JSON imports historically retained orphaned revision sets when absent
+    // locally. Preserve that compatibility while still validating the full payload.
     for (const [id, revisions] of Object.entries(payload.revisions)) {
-      if (revisions.length && !this.revisionsMap[id]) this.revisionsMap[id] = revisions;
+      if (revisions.length && !plan.revisions[id]) plan.revisions[id] = revisions;
     }
-    for (const folder of payload.folders) {
-      if (!this.folders.some((existing) => existing.name === folder.name && existing.parent === folder.parent)) {
-        this.folders.push(folder);
-      }
-    }
-    for (const note of imported) {
-      if (note.images?.length) {
-        const nextImages: string[] = [];
-        for (const uri of note.images) {
-          if (uri.startsWith("data:image")) {
-            try {
-              const base64 = uri.split(",")[1] ?? "";
+
+    // The current notes are copied too, so data-URI conversion cannot mutate store state.
+    plan.notes = plan.notes.map((note) => ({
+      ...note,
+      images: [...(note.images ?? [])],
+      files: (note.files ?? []).map((file) => ({ ...file })),
+    }));
+    const imported = plan.notes.slice(this.notes.length);
+    const createdAssets: string[] = [];
+    const snapshot = this.snapshotState();
+    let stateChanged = false;
+
+    try {
+      for (const note of imported) {
+        if (note.images.length) {
+          const nextImages: string[] = [];
+          for (const uri of note.images) {
+            if (uri.startsWith("data:image")) {
+              const comma = uri.indexOf(",");
+              if (comma < 0) {
+                nextImages.push(uri);
+                continue;
+              }
+              const base64 = uri.slice(comma + 1);
               const ext = uri.includes("png") ? "png" : uri.includes("webp") ? "webp" : uri.includes("gif") ? "gif" : "jpg";
-              nextImages.push(await saveImageToDisk(base64, ext));
-            } catch { nextImages.push(uri); }
-          } else nextImages.push(uri);
+              try {
+                const path = await saveImageToDisk(base64, ext);
+                createdAssets.push(path);
+                nextImages.push(path);
+              } catch {
+                // Retain the original data URI rather than discard the user's image.
+                nextImages.push(uri);
+              }
+            } else {
+              nextImages.push(uri);
+            }
+          }
+          note.images = nextImages;
         }
-        note.images = nextImages;
       }
-      if (!note.deletedAt && note.remindAt && note.remindAt > Date.now()) await scheduleReminder(note);
+
+      stateChanged = true;
+      this.notes = plan.notes;
+      this.folders = plan.folders;
+      this.revisionsMap = plan.revisions;
+      this.prefs = { ...this.prefs, lastManualRestoreAt: Date.now(), lastBackupError: undefined };
+      this.markDirty(NOTES_KEY);
+      this.markDirty(FOLDERS_KEY);
+      this.markDirty(PREFS_KEY);
+      this.markDirty(REVISIONS_KEY);
+      await this.flushPersist();
+      this.emit();
+
+      // Reminder scheduling is a recoverable side effect: it must not turn an
+      // already-persisted import into a reported failure or trigger data rollback.
+      for (const note of imported) {
+        if (!note.deletedAt && note.remindAt && note.remindAt > Date.now()) {
+          void scheduleReminder(note).catch(() => {});
+        }
+      }
+      return plan.added;
+    } catch (error) {
+      let rollbackError: unknown = null;
+      if (stateChanged) {
+        try {
+          await this.restoreState(snapshot);
+        } catch (failure) {
+          rollbackError = failure;
+        }
+      }
+      await this.releaseArtifacts(createdAssets);
+      if (rollbackError) {
+        const detail = rollbackError instanceof Error ? rollbackError.message : "unknown storage error";
+        throw new BackupError("rollback-failed", `JSON import failed and rollback could not be confirmed: ${detail}`);
+      }
+      throw error;
     }
-    this.prefs = { ...this.prefs, lastManualRestoreAt: Date.now(), lastBackupError: undefined };
-    this.persistRevisions();
-    await this.flushPersist();
-    this.emit();
-    return added;
   }
 }
 

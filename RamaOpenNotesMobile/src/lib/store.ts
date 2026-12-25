@@ -677,7 +677,7 @@ export class NoteStore {
     const parsedSearch = parseAdvancedSearch(filter.search ?? "");
     let folderFilter = filter.folder ?? null;
     let tagFilter = filter.tag;
-    if (parsedSearch.folderProvided) folderFilter = parsedSearch.folder;
+    if (parsedSearch.folderProvided) folderFilter = parsedSearch.folder ?? "";
     if (parsedSearch.tag !== undefined) tagFilter = parsedSearch.tag;
     let q = parsedSearch.query;
     list = filterSearchCandidates(list, parsedSearch);

@@ -12,6 +12,7 @@ import {
 import type { Folder, Note, NoteRevision, Preferences } from "./types.ts";
 import type { SmartCollection } from "./smartCollections.ts";
 import { normalizeTags } from "./tags.ts";
+import { normalizeCustomTheme } from "./shellTheme.ts";
 
 export const BACKUP_APP_NAME = "Rama Open Notes";
 export const BACKUP_FORMAT = "rama-open-notes-backup";
@@ -333,7 +334,7 @@ function normalizePrefs(value: unknown): Preferences {
     };
   });
   const themes = arrayValue(raw.customThemes, "prefs.customThemes", 100).map((item, i) => {
-    const t = recordValue(item, `prefs.customThemes[${i}]`);
+    const t = recordValue(item, \`prefs.customThemes[\${i}]\`);
     const rawColors = t.colors === undefined ? {} : recordValue(t.colors, "theme colors");
     const colorKeys = Object.keys(rawColors);
     if (colorKeys.length > 32) limit("theme color count");
@@ -342,12 +343,14 @@ function normalizePrefs(value: unknown): Preferences {
       if (!validId(key) || byteLength(key) > 80) invalid("theme color key");
       colors[key] = stringValue(rawColors[key], "theme color", 100);
     }
-    return {
+    const normalized = normalizeCustomTheme({
       id: stringValue(t.id, "theme id", 120),
       name: stringValue(t.name, "theme name", 200),
       mode: stringValue(t.mode, "theme mode", 40),
       colors,
-    };
+    });
+    if (!normalized) invalid("custom theme");
+    return normalized;
   });
 
   const savedSearches = arrayValue(raw.savedSearches, "prefs.savedSearches", 30).map((item, i) => {

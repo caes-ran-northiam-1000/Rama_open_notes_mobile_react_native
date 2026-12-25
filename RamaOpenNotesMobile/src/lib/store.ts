@@ -18,6 +18,7 @@ import { canonicalizeTag, normalizeTags } from "./tags.ts";
 import { normalizeSmartCollections } from "./smartCollections.ts";
 import { normalizeCustomThemes } from "./shellTheme.ts";
 import { normalizeCustomTemplates } from "./templates.ts";
+import { normalizeSavedSearches } from "./savedSearches.ts";
 import {
   createSQLitePersistence,
   NOTE_STORE_KEYS,
@@ -165,7 +166,9 @@ export class NoteStore {
         if (JSON.stringify(customTemplates) !== JSON.stringify(this.prefs.customTemplates)) prefsMigrated = true;
         const customThemes = normalizeCustomThemes(this.prefs.customThemes);
         if (JSON.stringify(customThemes) !== JSON.stringify(this.prefs.customThemes)) prefsMigrated = true;
-        this.prefs = { ...this.prefs, reviewIntervalDays: review.intervalDays, reviewMinWords: review.minWords, textScale, smartCollections, customTemplates, customThemes };
+        const savedSearches = normalizeSavedSearches(this.prefs.savedSearches);
+        if (JSON.stringify(savedSearches) !== JSON.stringify(this.prefs.savedSearches)) prefsMigrated = true;
+        this.prefs = { ...this.prefs, reviewIntervalDays: review.intervalDays, reviewMinWords: review.minWords, textScale, smartCollections, customTemplates, customThemes, savedSearches };
       }
       // ensure a PIN salt exists once a passcode is set
       if (this.prefs.passcodeHash && !this.prefs.pinSalt) {
@@ -293,7 +296,7 @@ export class NoteStore {
   }
 
   setPrefs(patch: Partial<Preferences>) {
-    this.prefs = { ...this.prefs, ...patch, ...(patch.smartCollections !== undefined ? { smartCollections: normalizeSmartCollections(patch.smartCollections) } : {}), ...(patch.customTemplates !== undefined ? { customTemplates: normalizeCustomTemplates(patch.customTemplates) } : {}), ...(patch.customThemes !== undefined ? { customThemes: normalizeCustomThemes(patch.customThemes) } : {}) };
+    this.prefs = { ...this.prefs, ...patch, ...(patch.smartCollections !== undefined ? { smartCollections: normalizeSmartCollections(patch.smartCollections) } : {}), ...(patch.customTemplates !== undefined ? { customTemplates: normalizeCustomTemplates(patch.customTemplates) } : {}), ...(patch.customThemes !== undefined ? { customThemes: normalizeCustomThemes(patch.customThemes) } : {}), ...(patch.savedSearches !== undefined ? { savedSearches: normalizeSavedSearches(patch.savedSearches) } : {}) };
     this.persist(); this.emit();
   }
 

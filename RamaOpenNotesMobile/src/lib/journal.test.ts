@@ -68,3 +68,20 @@ test("timeTemplate returns a body with mood slot", () => {
   assert.ok(tpl.body.includes("**Mood:**"));
   assert.ok(["Morning pages", "Midday check-in", "Evening reflection"].includes(tpl.name));
 });
+
+
+test("digest excludes locked, incognito, archived and trashed notes from every statistic", () => {
+  const notes = [
+    mkNote({ id: "visible", title: "Visible entry", body: "one two", tags: [moodTag(MOODS[0])] }),
+    mkNote({ id: "locked", title: "Secret locked entry", body: "secret longest content", locked: true, tags: [moodTag(MOODS[1])] }),
+    mkNote({ id: "incognito", title: "Hidden entry", body: "hidden words", incognito: true }),
+    mkNote({ id: "archived", title: "Archived entry", body: "archived words", archivedAt: Date.now() }),
+    mkNote({ id: "trashed", title: "Trashed entry", body: "trashed words", deletedAt: Date.now() }),
+  ];
+  const body = digestNoteBody(notes);
+  assert.match(body, /Notes: 1/);
+  assert.match(body, /Total words: 2/);
+  assert.match(body, /Visible entry/);
+  assert.doesNotMatch(body, /Secret locked entry|Hidden entry|Archived entry|Trashed entry/);
+  assert.doesNotMatch(body, new RegExp(MOODS[1]));
+});

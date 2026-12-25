@@ -109,7 +109,7 @@ export function onThisDay(notes: Note[], d = new Date()): Note[] {
 }
 
 export function digestNoteBody(notes: Note[]): string {
-  const act = notes.filter((n) => !n.deletedAt && !n.incognito);
+  const act = notes.filter((n) => n.deletedAt == null && n.archivedAt == null && !n.locked && !n.incognito);
   const words = act.reduce((a, n) => a + (n.body.trim() ? n.body.trim().split(/\s+/).length : 0), 0);
   const streak = writingStreak(act, true);
   const moods = new Map<string, number>();

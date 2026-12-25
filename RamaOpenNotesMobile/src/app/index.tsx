@@ -20,6 +20,7 @@ import { EdgeFadeOverlay } from "../components/EdgeFade";
 import { useShareIntent } from "expo-share-intent";
 import { JOURNAL_FOLDER, promptOfDay, journalEntryFor, onThisDay, JOURNAL_CARD_BODY } from "../lib/journal";
 import { expandTemplate } from "../lib/template";
+import { BUILTIN_TEMPLATES, getAllTemplateCategories, normalizeCustomTemplates, searchTemplateList } from "../lib/templates";
 import { STRINGS } from "../lib/strings";
 import { BUILTIN_COLLECTIONS, matchesCollection } from "../lib/smartCollections";
 import { success, warn } from "../lib/haptics";
@@ -42,14 +43,6 @@ function noteAccessibilityLabel(n: Note): string {
   return `${displayTitle(n)}${states.length ? `, ${states.join(", ")}` : ""}`;
 }
 
-const TEMPLATES: { name: string; icon: string; title: string; body: string }[] = [
-  { name: "Blank", icon: "document-outline", title: "", body: "" },
-  { name: "Meeting Notes", icon: "people-outline", title: "Meeting — ", body: "## Agenda\n- \n\n## Notes\n- \n\n## Action Items\n- [ ] \n" },
-  { name: "Journal", icon: "journal-outline", title: "Journal — ", body: "## Today\n\nHow did today go?\n\n## Tomorrow\n- \n" },
-  { name: "Todo List", icon: "checkbox-outline", title: "Todos", body: "- [ ] \n- [ ] \n- [ ] \n" },
-  { name: "Reading Notes", icon: "book-outline", title: "Reading — ", body: "## Summary\n\n## Key Ideas\n- \n\n## Quotes\n> \n" },
-  { name: "Voice Memo", icon: "mic-outline", title: "Voice memo — ", body: "" },
-];
 
 function needsLightText(hex: string): boolean {
   const h = (NOTE_COLORS[hex] ?? "").replace("#", "");
@@ -164,10 +157,58 @@ export default function HomeScreen() {
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [templateModal, setTemplateModal] = useState(false);
+  const [templateSearch, setTemplateSearch] = useState("");
+  const [templateCategory, setTemplateCategory] = useState("All");
+  const [customTemplateEditor, setCustomTemplateEditor] = useState(false);
+  const [customTemplateName, setCustomTemplateName] = useState("");
+  const [customTemplateBody, setCustomTemplateBody] = useState("");
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherQ, setSwitcherQ] = useState("");
   const [renameModal, setRenameModal] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+
+  const templateOptions = useMemo(() => {
+    const builtins = BUILTIN_TEMPLATES.map((template) => ({ ...template, customIndex: -1 }));
+    const custom = store.prefs.customTemplates.map((template, index) => ({
+      id: "custom-" + index + "-" + template.name,
+      name: template.name,
+      icon: "star-outline",
+      category: "Custom",
+      title: "",
+      body: template.body,
+      description: "Your saved template",
+      customIndex: index,
+    }));
+    return searchTemplateList([...builtins, ...custom], templateSearch, templateCategory);
+  }, [store.rev, store.prefs.customTemplates, templateSearch, templateCategory]);
+  const templateCategories = getAllTemplateCategories(store.prefs.customTemplates);
+  const saveCustomTemplate = () => {
+    const name = customTemplateName.trim();
+    if (!name || !customTemplateBody.trim()) {
+      snack.show("Add a template name and some content");
+      warn();
+      return;
+    }
+    const normalized = normalizeCustomTemplates([...store.prefs.customTemplates, { name, body: customTemplateBody }]);
+    if (normalized.length !== store.prefs.customTemplates.length + 1) {
+      snack.show("That template name is already used or the template limit was reached");
+      warn();
+      return;
+    }
+    store.setPrefs({ customTemplates: normalized });
+    setCustomTemplateName("");
+    setCustomTemplateBody("");
+    setCustomTemplateEditor(false);
+    setTemplateCategory("Custom");
+    success();
+    snack.show("Custom template saved");
+  };
+  const deleteCustomTemplate = (index: number) => {
+    const next = store.prefs.customTemplates.filter((_, itemIndex) => itemIndex !== index);
+    store.setPrefs({ customTemplates: next });
+    success();
+    snack.show("Custom template deleted");
+  };
 
   const notes = useMemo(
     () => {
@@ -1002,35 +1043,65 @@ export default function HomeScreen() {
       {/* template chooser */}
       <Modal visible={templateModal} transparent animationType={reduceMotion ? "none" : "fade"} onRequestClose={() => setTemplateModal(false)}>
         <Pressable accessibilityRole="button" accessibilityLabel="Close template chooser" style={styles.modalBg} onPress={() => setTemplateModal(false)}>
-          <Pressable
-            accessible={false}
-            accessibilityViewIsModal
-            style={[styles.modalCard, { backgroundColor: t.card, borderColor: t.border }]}
-            onPress={(e) => e.stopPropagation()}
-          >
-            <Text accessibilityRole="header" style={{ color: t.text, fontSize: 16, fontWeight: "600", marginBottom: 12 }}>New Note</Text>
-            {[...TEMPLATES, ...store.prefs.customTemplates.map((ct) => ({ name: ct.name, icon: "star-outline", title: "", body: ct.body }))].map((tp) => (
-              <PressableScale
-                key={tp.name}
-                accessibilityRole="button"
-                accessibilityLabel={`Create note from ${tp.name} template`}
-                accessibilityHint="Creates and opens a new note using this template"
-                onPress={() => {
-                setTemplateModal(false);
-                const n = store.createNote({ folder: folder ?? store.prefs.defaultFolder, title: tp.title, body: expandTemplate(tp.body) }); success();
-                router.push(`/note/${n.id}${tp.name === "Voice Memo" ? "?record=1" : ""}`);
-              }} style={[styles.tplRow, { borderBottomColor: t.border, flexDirection: "column", alignItems: "flex-start" }]}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
-                  <Ionicons name={tp.icon as any} size={18} color={t.accent} />
-                  <Text style={{ color: t.text, fontSize: 15, flex: 1 }}>{tp.name}</Text>
+          <Pressable accessible={false} accessibilityViewIsModal style={[styles.modalCard, { backgroundColor: t.card, borderColor: t.border, maxHeight: "90%" }]} onPress={(e) => e.stopPropagation()}>
+            <Text accessibilityRole="header" style={{ color: t.text, fontSize: 16, fontWeight: "700", marginBottom: 10 }}>New Note</Text>
+            <TextInput accessibilityLabel="Search templates" placeholder="Search templates…" placeholderTextColor={t.sub} value={templateSearch} onChangeText={setTemplateSearch} style={[styles.modalInput, { color: t.text, borderColor: t.border, marginBottom: 10 }]} />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, paddingBottom: 10 }}>
+              {templateCategories.map((category) => (
+                <Pressable key={category} accessibilityRole="button" accessibilityState={{ selected: templateCategory === category }} onPress={() => setTemplateCategory(category)} style={{ borderWidth: 1, borderColor: templateCategory === category ? t.accent : t.border, borderRadius: 16, paddingHorizontal: 11, minHeight: 34, justifyContent: "center", backgroundColor: templateCategory === category ? t.accent + "18" : "transparent" }}>
+                  <Text style={{ color: templateCategory === category ? t.accent : t.text, fontSize: 12 }}>{category}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <ScrollView style={{ maxHeight: 330 }} keyboardShouldPersistTaps="handled">
+              {templateOptions.map((tp) => (
+                <View key={tp.id} style={{ flexDirection: "row", alignItems: "center", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}>
+                  <PressableScale
+                    style={{ flex: 1, paddingVertical: 11, flexDirection: "column", alignItems: "flex-start" }}
+                    accessibilityRole="button"
+                    accessibilityLabel={"Create note from " + tp.name + " template"}
+                    accessibilityHint="Creates and opens a note using this template"
+                    onPress={() => {
+                      setTemplateModal(false);
+                      const n = store.createNote({ folder: folder ?? store.prefs.defaultFolder, title: tp.title, body: expandTemplate(tp.body) });
+                      success();
+                      router.push("/note/" + n.id + (tp.id === "voice-memo" ? "?record=1" : ""));
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
+                      <Ionicons name={tp.icon as any} size={18} color={t.accent} />
+                      <Text style={{ color: t.text, fontSize: 14, flex: 1, fontWeight: "600" }}>{tp.name}</Text>
+                      <Text style={{ color: t.sub, fontSize: 10 }}>{tp.category}</Text>
+                    </View>
+                    {!!tp.body && <Text style={{ color: t.sub, fontSize: 12, marginTop: 4, marginLeft: 26 }} numberOfLines={2}>{tp.body}</Text>}
+                  </PressableScale>
+                  {tp.customIndex >= 0 && (
+                    <Pressable accessibilityRole="button" accessibilityLabel={"Delete custom template " + tp.name} onPress={() => deleteCustomTemplate(tp.customIndex)} hitSlop={8} style={{ padding: 10 }}>
+                      <Ionicons name="trash-outline" size={16} color={t.danger} />
+                    </Pressable>
+                  )}
                 </View>
-                {!!tp.body && <Text style={{ color: t.sub, fontSize: 12, marginTop: 4, marginLeft: 26 }} numberOfLines={2}>{tp.body}</Text>}
-              </PressableScale>
-            ))}
+              ))}
+              {!templateOptions.length && <Text style={{ color: t.sub, paddingVertical: 20, textAlign: "center" }}>No templates match this search.</Text>}
+            </ScrollView>
+            <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.border, paddingTop: 10, marginTop: 10, gap: 9 }}>
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: customTemplateEditor }} onPress={() => setCustomTemplateEditor((value) => !value)} style={{ minHeight: 40, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 }}>
+                <Ionicons name={customTemplateEditor ? "chevron-up" : "add-circle-outline"} size={18} color={t.accent} />
+                <Text style={{ color: t.accent, fontWeight: "700" }}>{customTemplateEditor ? "Close custom template editor" : "Create custom template"}</Text>
+              </Pressable>
+              {customTemplateEditor && (
+                <View style={{ gap: 8 }}>
+                  <TextInput accessibilityLabel="Custom template name" placeholder="Template name" placeholderTextColor={t.sub} value={customTemplateName} onChangeText={setCustomTemplateName} maxLength={60} style={[styles.modalInput, { color: t.text, borderColor: t.border }]} />
+                  <TextInput accessibilityLabel="Custom template content" placeholder="Template content… (use {{date}}, {{time}}, or {{weekday}})" placeholderTextColor={t.sub} value={customTemplateBody} onChangeText={setCustomTemplateBody} multiline textAlignVertical="top" style={[styles.modalInput, { color: t.text, borderColor: t.border, minHeight: 110, maxHeight: 180 }]} />
+                  <Pressable accessibilityRole="button" accessibilityState={{ disabled: !customTemplateName.trim() || !customTemplateBody.trim() }} disabled={!customTemplateName.trim() || !customTemplateBody.trim()} onPress={saveCustomTemplate} style={{ minHeight: 42, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: t.accent, opacity: !customTemplateName.trim() || !customTemplateBody.trim() ? 0.45 : 1 }}>
+                    <Text style={{ color: "#fff", fontWeight: "700" }}>Save custom template</Text>
+                  </Pressable>
+                </View>
+              )}
+            </View>
           </Pressable>
         </Pressable>
       </Modal>
-
       {/* rename folder modal */}
       <Modal visible={renameModal !== null} transparent animationType={reduceMotion ? "none" : "fade"} onRequestClose={() => setRenameModal(null)}>
         <Pressable accessibilityRole="button" accessibilityLabel="Close rename folder dialog" style={styles.modalBg} onPress={() => setRenameModal(null)}>

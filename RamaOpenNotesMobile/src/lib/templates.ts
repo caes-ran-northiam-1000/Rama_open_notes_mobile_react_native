@@ -315,6 +315,15 @@ What did I learn?
     description: "Track your learning progress",
   },
   {
+    id: "voice-memo",
+    name: "Voice Memo",
+    icon: "mic-outline",
+    category: "Media",
+    title: "Voice memo — ",
+    body: "",
+    description: "Start a recording and attach it to a note",
+  },
+  {
     id: "decision-matrix",
     name: "Decision Matrix",
     icon: "grid-outline",

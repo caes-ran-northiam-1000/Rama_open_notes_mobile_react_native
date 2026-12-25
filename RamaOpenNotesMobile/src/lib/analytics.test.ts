@@ -16,7 +16,7 @@ function localDate(year: number, month: number, day: number, hour = 12): number 
 }
 
 test("writing stats count real words and empty bodies as zero", () => {
-  const now = localDate(2026, 11, 19);
+  const now = localDate(2026, 10, 19);
   const stats = calculateWritingStats([
     note({ id: "a", body: "  alpha   beta\n gamma ", updatedAt: now }),
     note({ id: "b", body: "   ", updatedAt: now }),
@@ -28,7 +28,7 @@ test("writing stats count real words and empty bodies as zero", () => {
 });
 
 test("locked, incognito, archived and trashed notes never enter metrics", () => {
-  const now = localDate(2026, 11, 19);
+  const now = localDate(2026, 10, 19);
   const stats = calculateWritingStats([
     note({ id: "active", body: "safe", updatedAt: now }),
     note({ id: "locked", locked: true, body: "secret one two", updatedAt: now }),
@@ -42,12 +42,12 @@ test("locked, incognito, archived and trashed notes never enter metrics", () => 
 });
 
 test("current streak is distinct from the longest historical streak", () => {
-  const now = localDate(2026, 11, 19);
+  const now = localDate(2026, 10, 19);
   const stats = calculateWritingStats([
-    note({ id: "1", updatedAt: localDate(2026, 11, 1) }),
-    note({ id: "2", updatedAt: localDate(2026, 11, 2) }),
-    note({ id: "3", updatedAt: localDate(2026, 11, 3) }),
-    note({ id: "4", updatedAt: localDate(2026, 11, 18) }),
+    note({ id: "1", updatedAt: localDate(2026, 10, 1) }),
+    note({ id: "2", updatedAt: localDate(2026, 10, 2) }),
+    note({ id: "3", updatedAt: localDate(2026, 10, 3) }),
+    note({ id: "4", updatedAt: localDate(2026, 10, 18) }),
   ], now);
   assert.equal(stats.currentStreakDays, 1);
   assert.equal(stats.streakDays, 1);
@@ -55,19 +55,19 @@ test("current streak is distinct from the longest historical streak", () => {
 });
 
 test("calendar-day streaks remain correct across DST boundaries", () => {
-  const now = localDate(2026, 3, 9, 9);
+  const now = localDate(2026, 2, 9, 9);
   const stats = calculateWritingStats([
-    note({ id: "yesterday", updatedAt: localDate(2026, 3, 8, 23) }),
+    note({ id: "yesterday", updatedAt: localDate(2026, 2, 8, 23) }),
     note({ id: "today", updatedAt: now }),
   ], now);
   assert.equal(stats.currentStreakDays, 2);
 });
 
 test("weekly activity always contains seven local calendar days in order", () => {
-  const now = localDate(2026, 11, 19);
+  const now = localDate(2026, 10, 19);
   const stats = calculateWritingStats([
-    note({ id: "old", updatedAt: localDate(2026, 11, 10) }),
-    note({ id: "week", updatedAt: localDate(2026, 11, 15) }),
+    note({ id: "old", updatedAt: localDate(2026, 10, 10) }),
+    note({ id: "week", updatedAt: localDate(2026, 10, 15) }),
     note({ id: "today", updatedAt: now }),
   ], now);
   assert.equal(stats.weeklyActivity.length, 7);
@@ -80,7 +80,7 @@ test("invalid timestamps and empty libraries produce safe zero metrics", () => {
   const stats = calculateWritingStats([
     note({ updatedAt: Number.NaN }),
     note({ updatedAt: Number.POSITIVE_INFINITY }),
-  ], localDate(2026, 11, 19));
+  ], localDate(2026, 10, 19));
   assert.equal(stats.totalNotes, 0);
   assert.equal(stats.totalWords, 0);
   assert.equal(stats.currentStreakDays, 0);

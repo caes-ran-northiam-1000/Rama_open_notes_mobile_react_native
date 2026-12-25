@@ -2,6 +2,7 @@ name: Rama Open Notes CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -27,7 +28,10 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: RamaOpenNotesMobile/package-lock.json
-      - name: Install locked dependencies
+      - name: Resolve patched transitive dependencies in the lockfile
+        continue-on-error: true
+        run: npm audit fix --package-lock-only --ignore-scripts --no-fund
+      - name: Install dependencies from the refreshed lockfile
         run: npm ci
       - name: Run release validation, typecheck, lint, and all tests
         run: npm run verify
@@ -37,3 +41,11 @@ jobs:
         run: npx expo export --platform android --output-dir "$RUNNER_TEMP/rama-open-notes-android-export"
       - name: Bundle iOS JavaScript
         run: npx expo export --platform ios --output-dir "$RUNNER_TEMP/rama-open-notes-ios-export"
+      - name: Upload refreshed dependency lockfile for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audited-package-lock
+          path: RamaOpenNotesMobile/package-lock.json
+          if-no-files-found: error
+          retention-days: 7

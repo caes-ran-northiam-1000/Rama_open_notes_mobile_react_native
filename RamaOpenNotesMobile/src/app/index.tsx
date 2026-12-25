@@ -212,9 +212,13 @@ export default function HomeScreen() {
 
   const addSearchToken = (token: string) => {
     setSearch((current) => {
-      const parts = current.trim().split(/\\s+/).filter(Boolean);
+      const parts = current.trim().split(/\s+/).filter(Boolean);
       return parts.includes(token) ? current : [...parts, token].join(" ");
     });
+  };
+  const addRecentSearchToken = () => {
+    const cutoff = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+    addSearchToken("after:" + cutoff);
   };
   const notes = useMemo(
     () => {
@@ -570,9 +574,9 @@ export default function HomeScreen() {
               { label: "Files", token: "has:file" },
               { label: "Pinned", token: "is:pinned" },
               { label: "Locked", token: "is:locked" },
-              { label: "Updated in 7 days", token: "after:" + new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10) },
+              { label: "Updated in 7 days", token: null },
             ].map((item) => (
-              <Pressable key={item.token} accessibilityRole="button" accessibilityLabel={"Add search filter " + item.label} onPress={() => addSearchToken(item.token)} style={{ borderWidth: 1, borderColor: t.border, borderRadius: 16, minHeight: 32, paddingHorizontal: 10, justifyContent: "center", backgroundColor: t.card }}>
+              <Pressable key={item.token ?? item.label} accessibilityRole="button" accessibilityLabel={"Add search filter " + item.label} onPress={() => item.token ? addSearchToken(item.token) : addRecentSearchToken()} style={{ borderWidth: 1, borderColor: t.border, borderRadius: 16, minHeight: 32, paddingHorizontal: 10, justifyContent: "center", backgroundColor: t.card }}>
                 <Text style={{ color: t.sub, fontSize: 11 }}>{item.label}</Text>
               </Pressable>
             ))}

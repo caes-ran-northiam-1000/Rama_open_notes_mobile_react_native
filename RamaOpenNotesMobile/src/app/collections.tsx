@@ -7,14 +7,15 @@ import { useTheme, useHeaderInset } from "../lib/hooks";
 import { createSmartCollection, type CollectionRule, type CollectionRuleOperator, type CollectionRuleType } from "../lib/smartCollections";
 
 const TYPES: { value: CollectionRuleType; label: string }[] = [
-  { value: "tag", label: "Tag" }, { value: "folder", label: "Folder" }, { value: "wordCount", label: "Word count" },
+  { value: "tag", label: "Tag" }, { value: "folder", label: "Folder" }, { value: "wordCount", label: "Word count" }, { value: "date", label: "Updated date" },
   { value: "hasImages", label: "Has image" }, { value: "hasFiles", label: "Has file" }, { value: "pinned", label: "Pinned" },
   { value: "locked", label: "Locked" }, { value: "color", label: "Colour" },
 ];
 const boolRule = (type: CollectionRuleType) => ["hasImages", "hasFiles", "pinned", "locked"].includes(type);
 const ops = (type: CollectionRuleType): CollectionRuleOperator[] =>
   type === "tag" || type === "folder" ? ["equals", "notEquals", "contains", "notContains"]
-  : type === "wordCount" ? ["equals", "notEquals", "greaterThan", "lessThan"] : ["equals", "notEquals"];
+  : type === "wordCount" ? ["equals", "notEquals", "greaterThan", "lessThan"]
+  : type === "date" ? ["after", "before"] : ["equals", "notEquals"];
 const ruleLabel = (rule: CollectionRule) => rule.type + " " + rule.operator + " " + String(rule.value);
 
 export default function CollectionsScreen() {
@@ -63,7 +64,7 @@ export default function CollectionsScreen() {
           <TextInput value={name} onChangeText={setName} placeholder="Collection name" placeholderTextColor={t.sub} accessibilityLabel="Collection name" style={{ minHeight: 44, borderWidth: 1, borderColor: t.border, borderRadius: 9, paddingHorizontal: 12, color: t.text }} />
           <Text style={{ color: t.sub, fontSize: 12 }}>Rule type</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
-            {TYPES.map((item) => <Pressable key={item.value} accessibilityRole="button" accessibilityState={{ selected: type === item.value }} onPress={() => { setType(item.value); setOperator(ops(item.value)[0]); setValue(item.value === "wordCount" ? "100" : ""); }} style={{ minHeight: 36, paddingHorizontal: 11, borderRadius: 18, borderWidth: 1, borderColor: type === item.value ? t.accent : t.border, justifyContent: "center" }}><Text style={{ color: type === item.value ? t.accent : t.text, fontSize: 12 }}>{item.label}</Text></Pressable>)}
+            {TYPES.map((item) => <Pressable key={item.value} accessibilityRole="button" accessibilityState={{ selected: type === item.value }} onPress={() => { setType(item.value); setOperator(ops(item.value)[0]); setValue(item.value === "wordCount" ? "100" : item.value === "date" ? "__last_7_days__" : ""); }} style={{ minHeight: 36, paddingHorizontal: 11, borderRadius: 18, borderWidth: 1, borderColor: type === item.value ? t.accent : t.border, justifyContent: "center" }}><Text style={{ color: type === item.value ? t.accent : t.text, fontSize: 12 }}>{item.label}</Text></Pressable>)}
           </View>
           <Text style={{ color: t.sub, fontSize: 12 }}>Operator</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
@@ -71,6 +72,17 @@ export default function CollectionsScreen() {
           </View>
           {boolRule(type) ? (
             <Pressable accessibilityRole="switch" accessibilityLabel="Rule value" accessibilityState={{ checked: booleanValue }} onPress={() => setBooleanValue((v) => !v)} style={{ minHeight: 42, justifyContent: "center" }}><Text style={{ color: booleanValue ? t.accent : t.sub, fontWeight: "600" }}>{booleanValue ? "True" : "False"}</Text></Pressable>
+          ) : type === "date" ? (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
+              {[
+                { value: "__last_7_days__", operator: "after" as const, label: "Updated in last 7 days" },
+                { value: "__older_than_30_days__", operator: "before" as const, label: "Not updated in 30 days" },
+              ].map((preset) => (
+                <Pressable key={preset.value} accessibilityRole="button" accessibilityState={{ selected: value === preset.value }} onPress={() => { setValue(preset.value); setOperator(preset.operator); }} style={{ minHeight: 36, paddingHorizontal: 10, borderRadius: 9, borderWidth: 1, borderColor: value === preset.value ? t.accent : t.border, justifyContent: "center" }}>
+                  <Text style={{ color: value === preset.value ? t.accent : t.text, fontSize: 12 }}>{preset.label}</Text>
+                </Pressable>
+              ))}
+            </View>
           ) : (
             <TextInput value={value} onChangeText={setValue} placeholder={type === "wordCount" ? "e.g. 100" : "Rule value"} placeholderTextColor={t.sub} accessibilityLabel="Rule value" keyboardType={type === "wordCount" ? "number-pad" : "default"} style={{ minHeight: 42, borderWidth: 1, borderColor: t.border, borderRadius: 9, paddingHorizontal: 12, color: t.text }} />
           )}

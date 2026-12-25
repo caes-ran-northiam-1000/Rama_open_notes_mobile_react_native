@@ -15,6 +15,8 @@ import {
 const DURATIONS = [15, 25, 45, 60];
 const FOCUS_SESSION_KEY = "@rama/focus-session/v1";
 
+function currentTimeMs(): number { return Date.now(); }
+
 function storeFocusSession(session: FocusSession): void {
   void AsyncStorage.setItem(FOCUS_SESSION_KEY, JSON.stringify(session)).catch(() => {});
 }
@@ -35,6 +37,7 @@ export default function FocusScreen() {
   const [wordsToday, setWordsToday] = useState(0);
   useEffect(() => {
     const now = Date.now();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- derived metric follows the external notes store
     setWordsToday(store.notes.filter((n) =>
       !n.deletedAt && !n.locked && !n.incognito && now - n.updatedAt < 86400_000)
       .reduce((a, n) => a + (n.body.trim() ? n.body.trim().split(/\s+/).length : 0), 0));
@@ -151,7 +154,7 @@ export default function FocusScreen() {
     setMins(duration);
     setSecs(duration * 60);
     setDone(false);
-    storeFocusSession(createFocusSession(duration * 60, Date.now()));
+    storeFocusSession(createFocusSession(duration * 60, currentTimeMs()));
   };
 
   const mm = String(Math.floor(secs / 60)).padStart(2, "0");

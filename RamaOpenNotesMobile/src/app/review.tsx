@@ -13,6 +13,8 @@ import {
 
 const REVIEW_QUEUE_KEY = "@rama/review-queue/v1";
 
+function currentTimeMs(): number { return Date.now(); }
+
 export default function ReviewScreen() {
   const store = useStore();
   const t = useTheme();
@@ -36,10 +38,10 @@ export default function ReviewScreen() {
       minWords: store.prefs.reviewMinWords,
     }, now);
     return availableReviewCandidates(due, queue, now);
-  }, [store.rev, store.prefs.reviewIntervalDays, store.prefs.reviewMinWords, queue, now]);
+  }, [store.rev, store.notes, store.prefs.reviewIntervalDays, store.prefs.reviewMinWords, queue, now]);
 
   const decide = (noteId: string, kind: ReviewDecisionKind) => {
-    const next = decideReviewNote(queue, noteId, kind, Date.now(), kind === "snooze" ? 1 : 90);
+    const next = decideReviewNote(queue, noteId, kind, currentTimeMs(), kind === "snooze" ? 1 : 90);
     setQueue(next);
     void AsyncStorage.setItem(REVIEW_QUEUE_KEY, JSON.stringify(next)).catch(() => {});
   };

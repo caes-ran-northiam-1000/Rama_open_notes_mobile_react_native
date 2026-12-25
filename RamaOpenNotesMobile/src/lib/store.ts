@@ -16,6 +16,7 @@ import { normalizeReviewSettings } from "./review.ts";
 import { normalizeTextScale } from "./textScale.ts";
 import { canonicalizeTag, normalizeTags } from "./tags.ts";
 import { normalizeSmartCollections } from "./smartCollections.ts";
+import { normalizeCustomTemplates } from "./templates.ts";
 import {
   createSQLitePersistence,
   NOTE_STORE_KEYS,
@@ -159,7 +160,9 @@ export class NoteStore {
           || textScale !== this.prefs.textScale) prefsMigrated = true;
         const smartCollections = normalizeSmartCollections(this.prefs.smartCollections);
         if (JSON.stringify(smartCollections) !== JSON.stringify(this.prefs.smartCollections)) prefsMigrated = true;
-        this.prefs = { ...this.prefs, reviewIntervalDays: review.intervalDays, reviewMinWords: review.minWords, textScale, smartCollections };
+        const customTemplates = normalizeCustomTemplates(this.prefs.customTemplates);
+        if (JSON.stringify(customTemplates) !== JSON.stringify(this.prefs.customTemplates)) prefsMigrated = true;
+        this.prefs = { ...this.prefs, reviewIntervalDays: review.intervalDays, reviewMinWords: review.minWords, textScale, smartCollections, customTemplates };
       }
       // ensure a PIN salt exists once a passcode is set
       if (this.prefs.passcodeHash && !this.prefs.pinSalt) {
@@ -287,7 +290,7 @@ export class NoteStore {
   }
 
   setPrefs(patch: Partial<Preferences>) {
-    this.prefs = { ...this.prefs, ...patch, ...(patch.smartCollections !== undefined ? { smartCollections: normalizeSmartCollections(patch.smartCollections) } : {}) };
+    this.prefs = { ...this.prefs, ...patch, ...(patch.smartCollections !== undefined ? { smartCollections: normalizeSmartCollections(patch.smartCollections) } : {}), ...(patch.customTemplates !== undefined ? { customTemplates: normalizeCustomTemplates(patch.customTemplates) } : {}) };
     this.persist(); this.emit();
   }
 

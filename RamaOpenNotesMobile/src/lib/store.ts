@@ -836,34 +836,46 @@ export class NoteStore {
 
   /** Restore a snapshotState() capture (rollback path). */
   async restoreState(snap: ReturnType<NoteStore["snapshotState"]>) {
-    for (const n of this.notes) cancelReminder(n.id);
+    const previousNotes = this.notes;
     this.notes = snap.notes;
     this.folders = snap.folders;
     this.prefs = snap.prefs;
     this.revisionsMap = snap.revisions;
-    for (const n of this.notes) {
-      if (!n.deletedAt && n.remindAt && n.remindAt > Date.now()) void scheduleReminder(n);
-    }
     this.markDirty(NOTES_KEY); this.markDirty(FOLDERS_KEY); this.markDirty(PREFS_KEY); this.markDirty(REVISIONS_KEY);
     await this.flushPersist();
+
+    // Reminder changes are external side effects; reconcile only after storage commits.
+    await Promise.allSettled(previousNotes.map((note) => cancelReminder(note.id)));
+    const now = Date.now();
+    for (const note of this.notes) {
+      if (!note.deletedAt && note.remindAt && note.remindAt > now) {
+        void scheduleReminder(note).catch(() => {});
+      }
+    }
     this.emit();
   }
 
   /** Apply a planned backup restore (merge or replace). Returns number of notes added. */
   async applyBackup(plan: { notes: Note[]; folders: Folder[]; revisions: Record<string, NoteRevision[]>; added: number }, mode: "merge" | "replace", prefs?: Partial<Preferences>): Promise<number> {
+    const previousNotes = this.notes;
     if (prefs) this.prefs = { ...this.prefs, ...prefs };
     const before = new Set(this.notes.map((n) => n.id));
-    if (mode === "replace") for (const n of this.notes) cancelReminder(n.id);
     this.notes = plan.notes;
     this.folders = plan.folders;
     this.revisionsMap = plan.revisions;
     const touched = mode === "replace" ? this.notes : this.notes.filter((n) => !before.has(n.id));
-    for (const n of touched) {
-      if (!n.deletedAt && n.remindAt && n.remindAt > Date.now()) void scheduleReminder(n);
-    }
     this.markDirty(NOTES_KEY); this.markDirty(FOLDERS_KEY); this.markDirty(REVISIONS_KEY);
     if (prefs) this.markDirty(PREFS_KEY);
     await this.flushPersist();
+
+    // Keep reminder state aligned with the durable library, never with a failed write.
+    if (mode === "replace") await Promise.allSettled(previousNotes.map((note) => cancelReminder(note.id)));
+    const now = Date.now();
+    for (const note of touched) {
+      if (!note.deletedAt && note.remindAt && note.remindAt > now) {
+        void scheduleReminder(note).catch(() => {});
+      }
+    }
     this.emit();
     return plan.added;
   }

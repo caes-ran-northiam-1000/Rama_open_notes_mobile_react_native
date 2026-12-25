@@ -8,7 +8,7 @@ The app combines fast note capture with folders, tags, Markdown-style editing, a
 
 - **Local-first:** a hosted account or notes server is not required for everyday use.
 - **User-controlled backup:** backup and restore are explicit, inspectable workflows with bounded archive parsing and validation.
-- **Privacy-aware surfaces:** locked and incognito notes are excluded from public indexes, widgets, task views, and media libraries.
+- **Privacy-aware surfaces:** app screens and background features must consistently mask or exclude locked and incognito notes; the release checklist explicitly exercises these boundaries.
 - **Cross-platform:** native Android and iOS builds are the primary targets. Web runs with a different persistence adapter and should not be assumed to have identical native capabilities.
 
 ## Current capabilities
@@ -67,7 +67,7 @@ npx expo run:android
 npx expo run:ios
 ~~~
 
-Expo Go may not contain all native modules used by this project. Use a development build for native integrations and config-plugin changes. Review AGENTS.md before changing Expo or React Native APIs; the project pins an Expo SDK major and expects SDK-compatible packages.
+Expo Go may not contain all native modules used by this project. Use a development build for native integrations and config-plugin changes. Review RamaOpenNotesMobile/AGENTS.md before changing Expo or React Native APIs; the project pins an Expo SDK major and expects SDK-compatible packages.
 
 ## Verification
 

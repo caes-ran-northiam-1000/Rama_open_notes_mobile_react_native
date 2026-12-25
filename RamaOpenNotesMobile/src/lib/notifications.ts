@@ -53,7 +53,7 @@ export async function setupReminderCategory(): Promise<void> {
 export async function scheduleReminder(note: Note): Promise<void> {
   const id = `note-${note.id}`;
   await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
-  if (!note.remindAt || note.remindAt <= Date.now()) return;
+  if (note.deletedAt != null || note.archivedAt != null || !note.remindAt || note.remindAt <= Date.now()) return;
   if (!(await ensurePermission())) return;
   const d = new Date(note.remindAt);
   const repeat = note.remindRepeat ?? null;
@@ -97,7 +97,7 @@ export async function scheduleStreakRisk(): Promise<void> {
 /** Reconcile scheduled note reminders with the current persisted library. */
 export async function reconcileNoteReminders(notes: readonly Note[], now = Date.now()): Promise<void> {
   const active = notes.filter((note) =>
-    note.deletedAt == null && note.remindAt != null && note.remindAt > now
+    note.deletedAt == null && note.archivedAt == null && note.remindAt != null && note.remindAt > now
   );
   const keep = new Set(active.map((note) => "note-" + note.id));
   const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);

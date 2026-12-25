@@ -243,13 +243,16 @@ test("reconciliation removes stale note reminders and keeps ambient notification
   await notifications.reconcileNoteReminders([
     { ...note, id: "existing", remindAt: now + 60_000 },
     { ...note, id: "trashed", deletedAt: now, remindAt: now + 60_000 },
+    { ...note, id: "archived", archivedAt: now, remindAt: now + 60_000 },
     { ...note, id: "expired", remindAt: now - 1 },
   ], now);
   assert.ok(state.cancelled.includes("note-trashed"));
+  assert.ok(state.cancelled.includes("note-archived"));
   assert.ok(state.cancelled.includes("note-expired"));
   assert.ok(!state.cancelled.includes("daily-review"));
   assert.ok(state.scheduled.some((request) => request.identifier === "note-existing"));
   assert.ok(!state.calls.some(([name, id]) => name === "schedule" && id === "note-expired"));
+  assert.ok(!state.calls.some(([name, id]) => name === "schedule" && id === "note-archived"));
 });
 
 

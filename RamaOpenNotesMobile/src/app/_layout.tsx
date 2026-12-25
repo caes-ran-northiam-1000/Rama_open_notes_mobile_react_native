@@ -9,7 +9,7 @@ import { useStore } from "../lib/useStore";
 import { useTheme } from "../lib/hooks";
 import { SnackbarProvider } from "../components/Snackbar";
 import { LockScreen } from "../components/LockScreen";
-import { reconcileNoteReminders, scheduleJournalPrompt, onNotificationTap, consumeLastNotificationResponse, cancelReminder, setupReminderCategory, syncAmbientNotifications } from "../lib/notifications";
+import { reconcileNoteReminders, scheduleReminder, scheduleJournalPrompt, onNotificationTap, consumeLastNotificationResponse, cancelReminder, setupReminderCategory, syncAmbientNotifications } from "../lib/notifications";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useAppFonts, applyFontPatch } from "../lib/fonts";
 import { JOURNAL_FOLDER, JOURNAL_CARD_BODY, journalEntryFor, promptOfDay } from "../lib/journal";

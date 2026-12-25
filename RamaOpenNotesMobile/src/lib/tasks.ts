@@ -38,24 +38,28 @@ export function extractTasks(note: Note): Task[] {
  * Toggle a task's completion status.
  */
 export function toggleTaskCompletion(note: Note, taskIndex: number): Note {
+  if (!Number.isSafeInteger(taskIndex) || taskIndex < 0) return note;
+
   const lines = note.body.split("\n");
   let taskCount = 0;
+  let changed = false;
 
   const newBody = lines
     .map((line) => {
       const match = line.match(/^([-*+])\s+\[([ x])\]\s+(.+)$/);
-      if (match) {
-        if (taskCount === taskIndex) {
-          const newStatus = match[2] === "x" ? " " : "x";
-          return `${match[1]} [${newStatus}] ${match[3]}`;
-        }
-        taskCount++;
-      }
-      return line;
+      if (!match) return line;
+
+      const currentIndex = taskCount;
+      taskCount += 1;
+      if (currentIndex !== taskIndex) return line;
+
+      changed = true;
+      const newStatus = match[2] === "x" ? " " : "x";
+      return `${match[1]} [${newStatus}] ${match[3]}`;
     })
     .join("\n");
 
-  return { ...note, body: newBody, updatedAt: Date.now() };
+  return changed ? { ...note, body: newBody, updatedAt: Date.now() } : note;
 }
 
 /**

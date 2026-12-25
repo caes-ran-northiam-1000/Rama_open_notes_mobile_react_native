@@ -30,3 +30,48 @@ export const SHELL_THEMES: ShellTheme[] = [
 export function themeById(id: string): ShellTheme {
   return SHELL_THEMES.find((t) => t.id === id) ?? SHELL_THEMES[3]; // daylight
 }
+
+
+export interface CustomShellTheme extends ShellTheme {}
+
+export const MAX_CUSTOM_THEMES = 24;
+const THEME_COLOR_KEYS: readonly (keyof ShellColors)[] = [
+  "window", "sidebar", "card", "border", "text", "muted", "accent",
+];
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Reject malformed or unsafe imported theme packs before they reach rendering. */
+export function normalizeCustomTheme(value: unknown): CustomShellTheme | null {
+  if (!isRecord(value) ||
+      typeof value.id !== "string" || !/^pack:[a-z0-9_-]{1,120}$/i.test(value.id) ||
+      typeof value.name !== "string" || !value.name.trim() || value.name.trim().length > 48 ||
+      (value.mode !== "light" && value.mode !== "dark") ||
+      !isRecord(value.colors)) return null;
+
+  const colors = {} as ShellColors;
+  for (const key of THEME_COLOR_KEYS) {
+    const color = value.colors[key];
+    if (typeof color !== "string" || !HEX_COLOR.test(color)) return null;
+    colors[key] = color.toLowerCase();
+  }
+  return { id: value.id, name: value.name.trim(), mode: value.mode, colors };
+}
+
+/** Bound collection size and remove malformed or duplicate imported packs. */
+export function normalizeCustomThemes(value: unknown): CustomShellTheme[] {
+  if (!Array.isArray(value)) return [];
+  const output: CustomShellTheme[] = [];
+  const ids = new Set<string>();
+  for (const raw of value.slice(0, MAX_CUSTOM_THEMES * 2)) {
+    const theme = normalizeCustomTheme(raw);
+    if (!theme || ids.has(theme.id)) continue;
+    ids.add(theme.id);
+    output.push(theme);
+    if (output.length >= MAX_CUSTOM_THEMES) break;
+  }
+  return output;
+}

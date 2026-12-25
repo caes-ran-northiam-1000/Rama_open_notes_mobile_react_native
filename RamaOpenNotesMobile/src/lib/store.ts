@@ -16,6 +16,7 @@ import { normalizeReviewSettings } from "./review.ts";
 import { normalizeTextScale } from "./textScale.ts";
 import { canonicalizeTag, normalizeTags } from "./tags.ts";
 import { normalizeSmartCollections } from "./smartCollections.ts";
+import { normalizeCustomThemes } from "./shellTheme.ts";
 import { normalizeCustomTemplates } from "./templates.ts";
 import {
   createSQLitePersistence,
@@ -162,7 +163,9 @@ export class NoteStore {
         if (JSON.stringify(smartCollections) !== JSON.stringify(this.prefs.smartCollections)) prefsMigrated = true;
         const customTemplates = normalizeCustomTemplates(this.prefs.customTemplates);
         if (JSON.stringify(customTemplates) !== JSON.stringify(this.prefs.customTemplates)) prefsMigrated = true;
-        this.prefs = { ...this.prefs, reviewIntervalDays: review.intervalDays, reviewMinWords: review.minWords, textScale, smartCollections, customTemplates };
+        const customThemes = normalizeCustomThemes(this.prefs.customThemes);
+        if (JSON.stringify(customThemes) !== JSON.stringify(this.prefs.customThemes)) prefsMigrated = true;
+        this.prefs = { ...this.prefs, reviewIntervalDays: review.intervalDays, reviewMinWords: review.minWords, textScale, smartCollections, customTemplates, customThemes };
       }
       // ensure a PIN salt exists once a passcode is set
       if (this.prefs.passcodeHash && !this.prefs.pinSalt) {
@@ -290,7 +293,7 @@ export class NoteStore {
   }
 
   setPrefs(patch: Partial<Preferences>) {
-    this.prefs = { ...this.prefs, ...patch, ...(patch.smartCollections !== undefined ? { smartCollections: normalizeSmartCollections(patch.smartCollections) } : {}), ...(patch.customTemplates !== undefined ? { customTemplates: normalizeCustomTemplates(patch.customTemplates) } : {}) };
+    this.prefs = { ...this.prefs, ...patch, ...(patch.smartCollections !== undefined ? { smartCollections: normalizeSmartCollections(patch.smartCollections) } : {}), ...(patch.customTemplates !== undefined ? { customTemplates: normalizeCustomTemplates(patch.customTemplates) } : {}), ...(patch.customThemes !== undefined ? { customThemes: normalizeCustomThemes(patch.customThemes) } : {}) };
     this.persist(); this.emit();
   }
 

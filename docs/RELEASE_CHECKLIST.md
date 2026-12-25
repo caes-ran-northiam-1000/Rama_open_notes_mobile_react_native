@@ -32,6 +32,8 @@ Run the applicable checks on at least one current supported Android device and o
 - [ ] Share text, a URL, one image, multiple files, unsupported types, and over-limit attachments into the app.
 - [ ] Exercise reminders, permission denial, repeat schedules, and notification cancellation.
 - [ ] Exercise backup, passphrase-protected export, backup inspection, merge restore, replace restore, wrong passphrase, corrupt archive, missing attachment, low-storage failure, and recovery.
+- [ ] Confirm the weekly background backup is device-key encrypted and restores only on the originating device unless a portable passphrase export is used.
+- [ ] Import a malformed theme pack (missing fields, invalid mode, invalid color, oversized name) and verify it is rejected without changing the active theme; apply, export, reapply, and delete a valid custom theme.
 - [ ] Validate widgets, app shortcuts, file opening, and predictive/back navigation.
 - [ ] Check keyboard behavior, safe areas, rotation/tablet layout, large text, VoiceOver/TalkBack, and reduced-motion settings.
 

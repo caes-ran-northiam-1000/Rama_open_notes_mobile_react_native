@@ -15,7 +15,7 @@ Include the affected app version, platform and OS version, impact, reproduction 
 - Expo Updates is configured, and the application uses platform integrations such as notifications and share intents. Do not describe the application as making no network requests.
 - App locking and per-note locking are application privacy controls. They do not replace the operating-system device passcode, secure device configuration, or physical-device protections.
 - Locked-note field encryption, backup encryption, and local database persistence are distinct layers. Do not assume every attachment is encrypted at rest merely because its parent note is locked.
-- Device-key backups depend on the secure key stored by the originating installation. Loss of that key can make those backups unrecoverable. Use a passphrase-protected portable export when independent recovery is required, and protect the passphrase separately.
+- Scheduled local background backups use the device-key encrypted backup format. Device-key backups depend on the secure key stored by the originating installation. Loss of that key can make those backups unrecoverable. Use a passphrase-protected portable export when independent recovery is required, and protect the passphrase separately.
 - The sync module contains local protocol primitives only. It is not a deployed remote sync service, and its checksums are not cryptographic authentication for an untrusted network transport.
 
 ## Safe development practices

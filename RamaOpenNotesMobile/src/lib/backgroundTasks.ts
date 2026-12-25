@@ -30,7 +30,7 @@ async function runBackup(source: BackgroundBackupTriggerSource): Promise<"ran" |
       backupState = transition.state;
       if (transition.decision.kind !== "run") return "skipped";
       const run = transition.decision.run;
-      const uri = await store.backupNow(undefined, false, false);
+      const uri = await store.backupNow(undefined, false);
       backupState = finishBackgroundBackup(backupState, run.id, !!uri, Date.now());
       return uri ? "ran" : "failed";
     } catch {

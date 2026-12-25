@@ -49,13 +49,14 @@ function dateKey(date: Date): string {
 export function calculateWritingStats(notes: readonly Note[], now = Date.now()): WritingStats {
   const valid = notes.filter((note) =>
     note &&
-    note.deletedAt === null &&
-    note.archivedAt === null &&
+    note.deletedAt == null &&
+    note.archivedAt == null &&
     note.locked !== true &&
     note.incognito !== true &&
     typeof note.body === "string" &&
     Number.isFinite(note.updatedAt) &&
-    note.updatedAt >= 0
+    note.updatedAt >= 0 &&
+    note.updatedAt <= now
   );
 
   const days = new Map<number, { notes: number; words: number }>();

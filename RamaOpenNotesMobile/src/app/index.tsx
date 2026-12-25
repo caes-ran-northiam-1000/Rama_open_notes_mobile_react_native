@@ -21,6 +21,7 @@ import { useShareIntent } from "expo-share-intent";
 import { JOURNAL_FOLDER, promptOfDay, journalEntryFor, onThisDay, JOURNAL_CARD_BODY } from "../lib/journal";
 import { expandTemplate } from "../lib/template";
 import { STRINGS } from "../lib/strings";
+import { BUILTIN_COLLECTIONS, matchesCollection } from "../lib/smartCollections";
 import { success, warn } from "../lib/haptics";
 import * as FileSystem from "expo-file-system/legacy";
 import { uid } from "../lib/id";
@@ -301,12 +302,16 @@ export default function HomeScreen() {
   useEffect(() => {
     const c = params.collection;
     if (!c) return;
-    const pred = COLLECTION_PREDS[c];
+    const custom = store.prefs.smartCollections.find((item) => item.id === c);
+    const builtIn = BUILTIN_COLLECTIONS.find((item) => item.id === c);
+    const pred = custom || builtIn
+      ? (note: Note) => matchesCollection(note, custom ?? builtIn!)
+      : COLLECTION_PREDS[c];
     if (!pred) return;
     (pred as any).colKey = c;
-    const id = setTimeout(() => { setSmart(pred); setFolder(null); setFileMode(false); setTagFilter(null); setArchivedMode(false); }, 0);
+    const id = setTimeout(() => { setSmart(() => pred); setFolder(null); setFileMode(false); setTagFilter(null); setArchivedMode(false); }, 0);
     return () => clearTimeout(id);
-  }, [params.collection]);
+  }, [params.collection, store.rev]);
 
   const drawer = (
     <>
@@ -317,6 +322,23 @@ export default function HomeScreen() {
       </DrawerSection>
       <DrawerSection title="FOLDERS">
         <DrawerItem icon="folder-open-outline" label="All Folders" onPress={() => { closeDrawer(); router.push("/folders"); }} />
+      </DrawerSection>
+      <DrawerSection title="SMART VIEWS">
+        {BUILTIN_COLLECTIONS.map((collection) => (
+          <DrawerItem key={collection.id} icon="albums-outline" label={collection.name} active={(smart as any)?.colKey === collection.id} onPress={() => {
+            const predicate = (note: Note) => matchesCollection(note, collection);
+            (predicate as any).colKey = collection.id;
+            setSmart(() => predicate); setFolder(null); setFileMode(false); setTagFilter(null); setArchivedMode(false); closeDrawer();
+          }} />
+        ))}
+        {store.prefs.smartCollections.map((collection) => (
+          <DrawerItem key={collection.id} icon="albums-outline" label={collection.name} active={(smart as any)?.colKey === collection.id} onPress={() => {
+            const predicate = (note: Note) => matchesCollection(note, collection);
+            (predicate as any).colKey = collection.id;
+            setSmart(() => predicate); setFolder(null); setFileMode(false); setTagFilter(null); setArchivedMode(false); closeDrawer();
+          }} />
+        ))}
+        <DrawerItem icon="options-outline" label="Manage Smart Collections" onPress={() => { closeDrawer(); router.push("/collections"); }} />
       </DrawerSection>
       <DrawerSection title="TOOLS">
         <DrawerItem icon="calendar-outline" label="Calendar" onPress={() => { closeDrawer(); router.push("/calendar"); }} />
@@ -359,7 +381,7 @@ export default function HomeScreen() {
 
   return (
     <Shell
-      title={smart ? "Smart filter" : fileMode ? "File Notes" : archivedMode ? "Archived" : tagFilter ? `#${tagFilter}` : folder ?? "Rama Notes"}
+      title={smart ? ("Smart: " + (store.prefs.smartCollections.find((item) => item.id === (smart as any).colKey)?.name ?? BUILTIN_COLLECTIONS.find((item) => item.id === (smart as any).colKey)?.name ?? (smart as any).colKey ?? "filter")) : fileMode ? "File Notes" : archivedMode ? "Archived" : tagFilter ? `#${tagFilter}` : folder ?? "Rama Notes"}
       closeSignal={drawerClose}
       drawer={drawer}
       drawerFooter={

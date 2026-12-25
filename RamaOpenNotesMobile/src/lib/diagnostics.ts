@@ -28,7 +28,7 @@ export const DIAGNOSTIC_COMPONENT_CODES = [
   "component.note", "component.noteList", "component.editor", "component.markdown",
   "component.settings", "component.lock", "component.snackbar", "component.sketch",
   "component.graph", "component.tasks", "component.trash", "component.dupes",
-  "component.focus", "component.new", "component.insights",
+  "component.focus", "component.new", "component.insights", "component.collections",
 ] as const;
 export type DiagnosticComponentCode = (typeof DIAGNOSTIC_COMPONENT_CODES)[number];
 
@@ -104,6 +104,7 @@ const stackNames = new Map<string, DiagnosticComponentCode>([
   ["DupesScreen", "component.dupes"],
   ["FocusScreen", "component.focus"],
   ["InsightsScreen", "component.insights"],
+  ["CollectionsScreen", "component.collections"],
   ["NewNoteScreen", "component.new"],
 ]);
 

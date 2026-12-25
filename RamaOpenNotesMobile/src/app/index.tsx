@@ -58,6 +58,10 @@ const COLLECTION_PREDS: Record<string, (n: Note) => boolean> = {
   fav: (n) => !!n?.favorite,
 };
 
+function addRecentDateSearchToken(): string {
+  return "after:" + new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+}
+
 export default function HomeScreen() {
   const store = useStore();
   const t = useTheme();
@@ -217,8 +221,7 @@ export default function HomeScreen() {
     });
   };
   const addRecentSearchToken = () => {
-    const cutoff = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
-    addSearchToken("after:" + cutoff);
+    addSearchToken(addRecentDateSearchToken());
   };
   const notes = useMemo(
     () => {

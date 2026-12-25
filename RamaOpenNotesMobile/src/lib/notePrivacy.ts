@@ -24,6 +24,6 @@ export function noteFolderForPublicSurface(note: Pick<Note, "locked" | "incognit
 }
 
 /** Audio indexes must not surface private or trashed note attachments. */
-export function isNoteVisibleInAudioLibrary(note: Pick<Note, "locked" | "incognito" | "deletedAt">): boolean {
-  return note.deletedAt == null && !isPrivateNote(note);
+export function isNoteVisibleInAudioLibrary(note: Pick<Note, "locked" | "incognito" | "deletedAt" | "archivedAt">): boolean {
+  return note.deletedAt == null && note.archivedAt == null && !isPrivateNote(note);
 }

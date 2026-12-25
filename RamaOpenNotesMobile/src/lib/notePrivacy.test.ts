@@ -47,4 +47,5 @@ test("audio library excludes locked, incognito, and trashed notes", () => {
   assert.equal(isNoteVisibleInAudioLibrary(note({ locked: true })), false);
   assert.equal(isNoteVisibleInAudioLibrary(note({ incognito: true })), false);
   assert.equal(isNoteVisibleInAudioLibrary(note({ deletedAt: 123 })), false);
+  assert.equal(isNoteVisibleInAudioLibrary(note({ archivedAt: 123 })), false);
 });

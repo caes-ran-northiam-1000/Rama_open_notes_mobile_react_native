@@ -40,7 +40,7 @@ export default function FocusScreen() {
     const now = Date.now();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- derived metric follows the external notes store
     setWordsToday(store.notes.filter((n) =>
-      !n.deletedAt && !n.locked && !n.incognito && now - n.updatedAt < 86400_000)
+      n.deletedAt == null && n.archivedAt == null && !n.locked && !n.incognito && n.updatedAt <= now && now - n.updatedAt < 86400_000)
       .reduce((a, n) => a + (n.body.trim() ? n.body.trim().split(/\s+/).length : 0), 0));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store.rev]);

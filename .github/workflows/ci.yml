@@ -4,8 +4,10 @@ on:
   push:
   pull_request:
 
+# Verification must never need to write to the repository. Dependency updates
+# arrive as separate, reviewable Dependabot pull requests.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -15,41 +17,22 @@ jobs:
   verify:
     name: Verify application
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: RamaOpenNotesMobile
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: RamaOpenNotesMobile/package-lock.json
-      - name: Resolve patched transitive dependencies in the lockfile
-        continue-on-error: true
-        run: npm audit fix --package-lock-only --ignore-scripts --no-fund
-      - name: Commit refreshed dependency lockfile on this repository PR
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          BRANCH_NAME: ${{ github.head_ref }}
-        run: |
-          cp package-lock.json "$RUNNER_TEMP/package-lock.json"
-          git reset --hard
-          git fetch --no-tags origin "+refs/heads/${BRANCH_NAME}:refs/remotes/origin/${BRANCH_NAME}"
-          git checkout -B "${BRANCH_NAME}" "origin/${BRANCH_NAME}"
-          cp "$RUNNER_TEMP/package-lock.json" package-lock.json
-          git add package-lock.json
-          if git diff --cached --quiet; then
-            echo "Dependency lockfile is already current."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+users.noreply.github.com"
-          git commit -m "fix(deps): lock patched transitive packages"
-          git push origin "${BRANCH_NAME}"
-      - name: Install dependencies from the refreshed lockfile
+      - name: Install dependencies from the committed lockfile
         run: npm ci
       - name: Run release validation, typecheck, lint, and all tests
         run: npm run verify
@@ -59,7 +42,7 @@ jobs:
         run: npx expo export --platform android --output-dir "$RUNNER_TEMP/rama-open-notes-android-export"
       - name: Bundle iOS JavaScript
         run: npx expo export --platform ios --output-dir "$RUNNER_TEMP/rama-open-notes-ios-export"
-      - name: Upload refreshed dependency lockfile for review
+      - name: Upload audited dependency lockfile
         if: always()
         uses: actions/upload-artifact@v4
         with:

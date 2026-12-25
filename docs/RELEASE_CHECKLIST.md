@@ -28,6 +28,7 @@ Run the applicable checks on at least one current supported Android device and o
 - [ ] With notifications permitted, verify the Focus completion alert fires at the deadline; pause/reset must cancel it, and tapping it must reopen the completed Focus screen.
 - [ ] Complete and reopen a task from the Tasks screen; verify the correct Markdown checkbox changes and the note revision updates.
 - [ ] Snooze and dismiss Review Queue items, restart the app, and verify decisions persist and expire as expected.
+- [ ] Import a backup containing filter-only saved searches and valid custom collections/templates/themes; verify they restore. Confirm malformed/duplicate preferences are dropped safely and missing custom theme references fall back to Daylight.
 - [ ] Trigger reminder reconciliation with restored, expired, deleted, locked, and incognito notes; verify only valid future reminders remain and private notification content stays generic.
 - [ ] Share text, a URL, one image, multiple files, unsupported types, and over-limit attachments into the app.
 - [ ] Exercise reminders, permission denial, repeat schedules, and notification cancellation.

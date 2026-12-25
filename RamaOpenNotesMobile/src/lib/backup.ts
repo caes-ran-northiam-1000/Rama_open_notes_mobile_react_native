@@ -12,6 +12,10 @@ import {
 import type { Folder, Note, NoteRevision, Preferences } from "./types.ts";
 import type { SmartCollection } from "./smartCollections.ts";
 import { normalizeTags } from "./tags.ts";
+import { normalizeCustomThemes } from "./shellTheme.ts";
+import { normalizeCustomTemplates } from "./templates.ts";
+import { normalizeSavedSearches } from "./savedSearches.ts";
+import { normalizeSmartCollections } from "./smartCollections.ts";
 import { normalizeCustomTheme } from "./shellTheme.ts";
 
 export const BACKUP_APP_NAME = "Rama Open Notes";
@@ -300,8 +304,15 @@ async function decryptLegacyAttachment(raw: Uint8Array, passphrase: string, salt
 
 /** Preferences fields that must never leave the device or be restored onto another one. */
 export function sanitizePrefs(prefs: Preferences): Preferences {
+  const customThemes = normalizeCustomThemes(prefs.customThemes);
   return {
     ...prefs,
+    themeId: prefs.themeId.startsWith("pack:") && !customThemes.some((theme) => theme.id === prefs.themeId)
+      ? "daylight" : prefs.themeId,
+    customTemplates: normalizeCustomTemplates(prefs.customTemplates),
+    customThemes,
+    savedSearches: normalizeSavedSearches(prefs.savedSearches),
+    smartCollections: normalizeSmartCollections(prefs.smartCollections),
     passcodeHash: "",
     pinSalt: "",
     backupDirUri: "",
@@ -358,11 +369,11 @@ function normalizePrefs(value: unknown): Preferences {
     const id = stringValue(search.id, "saved search id", 80);
     const name = stringValue(search.name, "saved search name", 120).trim();
     const query = stringValue(search.query, "saved search query", 500).trim();
-    if (!validId(id) || !name || !query) invalid("saved search");
+    const folder = search.folder === undefined || search.folder === null || search.folder === "" ? null : stringValue(search.folder, "saved search folder", 500);
+    const tag = search.tag === undefined || search.tag === null || search.tag === "" ? null : stringValue(search.tag, "saved search tag", 60);
+    if (!validId(id) || !name || (!query && folder === null && tag === null)) invalid("saved search");
     return {
-      id, name, query,
-      folder: search.folder === undefined || search.folder === null || search.folder === "" ? null : stringValue(search.folder, "saved search folder", 500),
-      tag: search.tag === undefined || search.tag === null || search.tag === "" ? null : stringValue(search.tag, "saved search tag", 60),
+      id, name, query, folder, tag,
       archived: booleanValue(search.archived, "saved search archived", false),
     };
   });

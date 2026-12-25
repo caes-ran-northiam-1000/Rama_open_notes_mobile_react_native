@@ -417,7 +417,7 @@ export default function SettingsScreen() {
 
         <Section title={STRINGS.privacy} t={t}>
           <Text style={{ color: t.sub, fontSize: 13, lineHeight: 19 }}>
-            Rama Open Notes stores everything on-device in app-private storage. No accounts, no analytics, no network calls — your notes never leave your phone unless you export or share them yourself.
+            Core notes and attachments are stored in app-private on-device storage; no hosted notes account or notes service is required. The app may use network access for platform integrations and app updates. Notes leave the device only through an action you initiate, such as export, share, or a configured backup destination. Scheduled local backups are device-key encrypted.
           </Text>
         </Section>
 

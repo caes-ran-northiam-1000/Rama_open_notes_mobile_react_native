@@ -856,7 +856,10 @@ export class NoteStore {
   }
 
   /** Apply a planned backup restore (merge or replace). Returns number of notes added. */
-  async applyBackup(plan: { notes: Note[]; folders: Folder[]; revisions: Record<string, NoteRevision[]>; added: number }, mode: "merge" | "replace", prefs?: Partial<Preferences>): Promise<number> {
+  async applyBackup(plan: { notes: Note[]; folders: Folder[]; revisions: Record<string, NoteRevision[]>; added: number }, mode: "merge" | "replace", prefs?: Partial<Preferences>, expectedRevision?: number): Promise<number> {
+    if (expectedRevision !== undefined && this.rev !== expectedRevision) {
+      throw new BackupError("restore-conflict", "Your notes changed while the restore was being prepared. No changes were applied; start the restore again.");
+    }
     const previousNotes = this.notes;
     if (prefs) this.prefs = { ...this.prefs, ...prefs };
     const before = new Set(this.notes.map((n) => n.id));
@@ -902,6 +905,7 @@ export class NoteStore {
 
     // Share the same id/folder merge rules as the ZIP restore path, but stage every
     // mutation and attachment before exposing the new state to the running app.
+    const baseRevision = this.rev;
     const plan = planRestore(
       { notes: this.notes, folders: this.folders, revisions: this.revisionsMap },
       payload,
@@ -953,6 +957,9 @@ export class NoteStore {
         }
       }
 
+      if (this.rev !== baseRevision) {
+        throw new BackupError("restore-conflict", "Your notes changed while the JSON import was being prepared. No changes were applied; start the import again.");
+      }
       stateChanged = true;
       this.notes = plan.notes;
       this.folders = plan.folders;

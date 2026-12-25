@@ -141,16 +141,16 @@ function validateConfig({ packageJson, appJson, easJson }) {
 
 function validateWorkflowPolicy({ workflow, dependabot }) {
   const errors = [];
-  if (!/^\\s*permissions:\\s*\\r?\\n\\s+contents:\\s*read\\s*$/m.test(workflow)) {
+  if (!/^\s*permissions:\s*\r?\n\s+contents:\s*read\s*$/m.test(workflow)) {
     errors.push("GitHub Actions workflow must explicitly use contents: read permissions");
   }
-  if (/^\\s*contents:\\s*write\\s*$/m.test(workflow) || /permissions:\\s*write-all/i.test(workflow)) {
+  if (/^\s*contents:\s*write\s*$/m.test(workflow) || /permissions:\s*write-all/i.test(workflow)) {
     errors.push("GitHub Actions workflow must not grant repository write permissions");
   }
-  if (!/persist-credentials:\\s*false/.test(workflow)) {
+  if (!/persist-credentials:\s*false/.test(workflow)) {
     errors.push("GitHub Actions checkout must not persist repository credentials");
   }
-  if (!/\\bnpm ci\\b/.test(workflow) || /npm audit fix/i.test(workflow) || /\\bgit push\\b/i.test(workflow)) {
+  if (!/\bnpm ci\b/.test(workflow) || /npm audit fix/i.test(workflow) || /\bgit push\b/i.test(workflow)) {
     errors.push("CI must install from the committed lockfile and must not mutate or push repository changes");
   }
   if (!/npm audit --audit-level=high/.test(workflow)) {
@@ -160,7 +160,7 @@ function validateWorkflowPolicy({ workflow, dependabot }) {
     errors.push("CI must export both Android and iOS JavaScript bundles");
   }
 
-  const actionRefs = [...workflow.matchAll(/^\\s*uses:\\s*([^\\s#]+)\\s*(?:#.*)?$/gm)].map((match) => match[1]);
+  const actionRefs = [...workflow.matchAll(/^\s*uses:\s*([^\s#]+)\s*(?:#.*)?$/gm)].map((match) => match[1]);
   const requiredActions = ["actions/checkout", "actions/setup-node", "actions/upload-artifact"];
   for (const action of requiredActions) {
     const reference = actionRefs.find((value) => value.startsWith(action + "@"));
@@ -184,11 +184,11 @@ function validateWorkflowPolicy({ workflow, dependabot }) {
     }
   }
 
-  if (!/package-ecosystem:\\s*npm/.test(dependabot) ||
-      !/directory:\\s*\\/RamaOpenNotesMobile/.test(dependabot) ||
-      !/package-ecosystem:\\s*github-actions/.test(dependabot) ||
-      !/directory:\\s*\\//.test(dependabot) ||
-      !/interval:\\s*weekly/.test(dependabot)) {
+  if (!/package-ecosystem:\s*npm/.test(dependabot) ||
+      !/directory:\s*\/RamaOpenNotesMobile/.test(dependabot) ||
+      !/package-ecosystem:\s*github-actions/.test(dependabot) ||
+      !/directory:\s*\//.test(dependabot) ||
+      !/interval:\s*weekly/.test(dependabot)) {
     errors.push("Dependabot must check npm and GitHub Actions dependencies weekly");
   }
   return errors;

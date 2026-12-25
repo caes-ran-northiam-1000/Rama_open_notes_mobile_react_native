@@ -32,7 +32,7 @@ export function themeById(id: string): ShellTheme {
 }
 
 
-export interface CustomShellTheme extends ShellTheme {}
+export type CustomShellTheme = ShellTheme;
 
 export const MAX_CUSTOM_THEMES = 24;
 const THEME_COLOR_KEYS: readonly (keyof ShellColors)[] = [

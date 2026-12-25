@@ -21,7 +21,7 @@ export default function InsightsScreen() {
   const t = useTheme();
   const headerInset = useHeaderInset();
   const [refreshTime, setRefreshTime] = useState(() => Date.now());
-  const stats = useMemo(() => calculateWritingStats(store.notes, refreshTime), [store.rev, store.notes, refreshTime]);
+  const stats = useMemo(() => calculateWritingStats(store.notes, refreshTime), [store.notes, refreshTime]);
   const maxWords = Math.max(1, ...stats.weeklyActivity.map((day) => day.words));
 
   return (

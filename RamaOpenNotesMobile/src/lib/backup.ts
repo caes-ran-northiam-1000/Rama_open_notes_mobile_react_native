@@ -12,11 +12,11 @@ import {
 import type { Folder, Note, NoteRevision, Preferences } from "./types.ts";
 import type { SmartCollection } from "./smartCollections.ts";
 import { normalizeTags } from "./tags.ts";
-import { normalizeCustomThemes } from "./shellTheme.ts";
+import { normalizeCustomTheme, normalizeCustomThemes } from "./shellTheme.ts";
 import { normalizeCustomTemplates } from "./templates.ts";
 import { normalizeSavedSearches } from "./savedSearches.ts";
 import { normalizeSmartCollections } from "./smartCollections.ts";
-import { normalizeCustomTheme } from "./shellTheme.ts";
+
 
 export const BACKUP_APP_NAME = "Rama Open Notes";
 export const BACKUP_FORMAT = "rama-open-notes-backup";

@@ -180,7 +180,7 @@ export default function HomeScreen() {
       customIndex: index,
     }));
     return searchTemplateList([...builtins, ...custom], templateSearch, templateCategory);
-  }, [store.rev, store.prefs.customTemplates, templateSearch, templateCategory]);
+  }, [store.prefs.customTemplates, templateSearch, templateCategory]);
   const templateCategories = getAllTemplateCategories(store.prefs.customTemplates);
   const saveCustomTemplate = () => {
     const name = customTemplateName.trim();
@@ -362,7 +362,7 @@ export default function HomeScreen() {
     (pred as any).colKey = c;
     const id = setTimeout(() => { setSmart(() => pred); setFolder(null); setFileMode(false); setTagFilter(null); setArchivedMode(false); }, 0);
     return () => clearTimeout(id);
-  }, [params.collection, store.rev]);
+  }, [params.collection, store.rev, store.prefs.smartCollections]);
 
   const drawer = (
     <>

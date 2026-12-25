@@ -38,7 +38,7 @@ export default function ReviewScreen() {
       minWords: store.prefs.reviewMinWords,
     }, now);
     return availableReviewCandidates(due, queue, now);
-  }, [store.rev, store.notes, store.prefs.reviewIntervalDays, store.prefs.reviewMinWords, queue, now]);
+  }, [store.notes, store.prefs.reviewIntervalDays, store.prefs.reviewMinWords, queue, now]);
 
   const decide = (noteId: string, kind: ReviewDecisionKind) => {
     const next = decideReviewNote(queue, noteId, kind, currentTimeMs(), kind === "snooze" ? 1 : 90);

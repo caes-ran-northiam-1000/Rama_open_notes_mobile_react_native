@@ -324,6 +324,7 @@ export default function HomeScreen() {
         <DrawerItem icon="checkbox-outline" label={`Tasks (${store.activeNotes().filter(n=>!n.locked&&!n.incognito).reduce((a,n)=>a+n.body.split("\n").filter(l=>/^[-*+]\s+\[ \]/.test(l.trim())).length,0)})`} onPress={() => { closeDrawer(); router.push("/tasks"); }} />
         <DrawerItem icon="timer-outline" label="Focus Timer" onPress={() => { closeDrawer(); router.push("/focus"); }} />
         <DrawerItem icon="time-outline" label="Review Queue" onPress={() => { closeDrawer(); router.push("/review"); }} />
+        <DrawerItem icon="stats-chart-outline" label="Writing Insights" onPress={() => { closeDrawer(); router.push("/insights"); }} />
         <DrawerItem icon="copy-outline" label="Possible duplicates" onPress={() => { closeDrawer(); router.push("/dupes"); }} />
         <DrawerItem icon="flash-outline" label={STRINGS.quickSwitch} onPress={() => { setSwitcherOpen(true); setSwitcherQ(""); closeDrawer(); }} />
       </DrawerSection>

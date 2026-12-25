@@ -209,6 +209,7 @@ export default function RootLayout() {
         <Stack.Screen name="dupes" options={{ presentation: "card" }} />
         <Stack.Screen name="focus" options={{ presentation: "card" }} />
         <Stack.Screen name="review" options={{ presentation: "card" }} />
+        <Stack.Screen name="insights" options={{ presentation: "card" }} />
         </Stack>
       )}
       </SnackbarProvider>

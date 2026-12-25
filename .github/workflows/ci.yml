@@ -35,3 +35,5 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
       - name: Bundle Android JavaScript
         run: npx expo export --platform android --output-dir "$RUNNER_TEMP/rama-open-notes-android-export"
+      - name: Bundle iOS JavaScript
+        run: npx expo export --platform ios --output-dir "$RUNNER_TEMP/rama-open-notes-ios-export"

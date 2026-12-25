@@ -6,6 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useTheme, useHeaderInset } from "../lib/hooks";
 import { STRINGS } from "../lib/strings";
 import { useStore } from "../lib/useStore";
+import { cancelFocusCompletion, scheduleFocusCompletion } from "../lib/notifications";
 import {
   completeFocusSession, createFocusSession, normalizeFocusSession,
   pauseFocusSession, remainingFocusSeconds, startFocusSession,
@@ -67,6 +68,7 @@ export default function FocusScreen() {
       setRunning(false);
       setDone(true);
       storeFocusSession(session);
+      void cancelFocusCompletion();
       return true;
     }
     return false;
@@ -86,8 +88,10 @@ export default function FocusScreen() {
       if (session.status === "running" && remaining > 0) {
         deadline.current = session.deadlineAt;
         setRunning(true);
+        if (session.deadlineAt !== null) void scheduleFocusCompletion(session.deadlineAt);
       } else if (session.status === "running" || session.status === "completed") {
         setDone(true);
+        void cancelFocusCompletion();
         storeFocusSession(completeFocusSession(session, Date.now()));
       }
     }).catch(() => {}).finally(() => {
@@ -122,6 +126,7 @@ export default function FocusScreen() {
         status: "running", deadlineAt: deadline.current, updatedAt: now,
       };
       const paused = pauseFocusSession(current, now);
+      void cancelFocusCompletion();
       deadline.current = null;
       setSecs(paused.remainingSeconds);
       setRunning(false);
@@ -137,6 +142,7 @@ export default function FocusScreen() {
     setDone(false);
     setRunning(true);
     storeFocusSession(next);
+    if (next.deadlineAt !== null) void scheduleFocusCompletion(next.deadlineAt);
   };
 
   const reset = () => {
@@ -147,6 +153,7 @@ export default function FocusScreen() {
     setDone(false);
     setSecs(mins * 60);
     storeFocusSession(createFocusSession(mins * 60, Date.now()));
+    void cancelFocusCompletion();
   };
 
   const selectDuration = (duration: number) => {
@@ -155,6 +162,7 @@ export default function FocusScreen() {
     setSecs(duration * 60);
     setDone(false);
     storeFocusSession(createFocusSession(duration * 60, currentTimeMs()));
+    void cancelFocusCompletion();
   };
 
   const mm = String(Math.floor(secs / 60)).padStart(2, "0");

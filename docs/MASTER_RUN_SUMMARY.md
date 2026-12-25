@@ -14,7 +14,7 @@ Base: main at a50710ec42f32bc900ff92f115ae5124ff05d4c9
 - Installed Expo Crypto's secure random source from the app root on runtimes without WebCrypto, before app backup/key actions execute.
 
 ### Productivity and connected workflows
-- Persisted focus timer sessions using absolute deadlines; pause/resume, app backgrounding, and app relaunch all restore the correct remaining time.
+- Persisted focus timer sessions using absolute deadlines; pause/resume, app backgrounding, and app relaunch all restore the correct remaining time. A generic local completion alert is scheduled when permission already exists, cancelled on pause/reset/finish, and routes back to the Focus screen.
 - Added unit-tested focus-session normalization and transitions.
 - Made task checkboxes actionable in the cross-note task dashboard; each item toggles its original Markdown checkbox and uses a stable note/task key.
 - Added a persistent Review Queue with one-day snooze and 90-day dismissal, pruning expired/missing-note decisions and excluding locked/incognito/trashed/archived notes.
@@ -27,7 +27,7 @@ Base: main at a50710ec42f32bc900ff92f115ae5124ff05d4c9
 - Restored the active GitHub Actions workflow at repository-root .github/workflows/.
 - Added npm run verify to run configuration checks, TypeScript, lint, all library tests, and configuration regression tests.
 - Added release/EAS configuration unit tests.
-- Added production dependency auditing and Android JavaScript bundle export to CI.
+- Added production dependency auditing plus Android and iOS JavaScript bundle exports to CI.
 - Added security boundaries and Android/iOS device acceptance documentation.
 - Archived the November 2026 historical audit and patch artifacts under docs/archive/2026-11-28/, and removed the duplicate root-level app icon.
 

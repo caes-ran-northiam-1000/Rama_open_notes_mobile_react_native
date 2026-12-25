@@ -251,3 +251,23 @@ test("reconciliation removes stale note reminders and keeps ambient notification
   assert.ok(state.scheduled.some((request) => request.identifier === "note-existing"));
   assert.ok(!state.calls.some(([name, id]) => name === "schedule" && id === "note-expired"));
 });
+
+
+test("focus completion notification is generic and does not request permission", async () => {
+  const deadline = Date.now() + 60_000;
+  const scheduled = await notifications.scheduleFocusCompletion(deadline);
+  assert.equal(scheduled, true);
+  const request = state.scheduled.find((item) => item.identifier === "focus-session");
+  assert.equal(request?.content.title, "Focus session complete");
+  assert.equal(request?.content.body, "Your focus sprint is complete.");
+  assert.deepEqual(request?.content.data, { focusSession: true });
+  assert.equal(state.calls.some(([name]) => name === "requestPermissions"), false);
+});
+
+test("focus completion skips expired deadlines and cancels a previous notification", async () => {
+  state.scheduled = [{ identifier: "focus-session", content: { title: "Old" }, trigger: {} }];
+  const scheduled = await notifications.scheduleFocusCompletion(Date.now() - 1);
+  assert.equal(scheduled, false);
+  assert.ok(state.cancelled.includes("focus-session"));
+  assert.equal(state.calls.some(([name, id]) => name === "schedule" && id === "focus-session"), false);
+});

@@ -120,6 +120,7 @@ export default function RootLayout() {
       if (data?.streakRisk) { router.push("/"); return; }
       if (data?.weeklyReport) { router.push("/settings"); return; }
       if (data?.review) { router.push("/review"); return; }
+      if (data?.focusSession) { router.push("/focus"); return; }
       if (data?.noteId) { router.push(`/note/${data.noteId}`); return; }
       if (data?.journal) {
         const existing = journalEntryFor(store.notes);

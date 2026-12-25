@@ -110,6 +110,37 @@ export async function reconcileNoteReminders(notes: readonly Note[], now = Date.
   for (const note of active) await scheduleReminder(note);
 }
 
+/** Schedule a generic local completion alert without prompting for permission. */
+export async function scheduleFocusCompletion(deadlineAt: number): Promise<boolean> {
+  await cancelFocusCompletion();
+  if (!Number.isFinite(deadlineAt) || deadlineAt <= Date.now()) return false;
+  try {
+    await ensureChannel();
+    const permission = await Notifications.getPermissionsAsync();
+    if (permission.status !== "granted") return false;
+    await Notifications.scheduleNotificationAsync({
+      identifier: "focus-session",
+      content: {
+        title: "Focus session complete",
+        body: "Your focus sprint is complete.",
+        data: { focusSession: true },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: new Date(deadlineAt),
+        channelId: SILENT_CHANNEL_ID,
+      },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function cancelFocusCompletion(): Promise<void> {
+  await Notifications.cancelScheduledNotificationAsync("focus-session").catch(() => {});
+}
+
 export async function cancelReminder(noteId: string): Promise<void> {
   await Notifications.cancelScheduledNotificationAsync(`note-${noteId}`).catch(() => {});
 }

@@ -22,7 +22,7 @@ The app combines fast note capture with folders, tags, Markdown-style editing, a
 ### Media and capture
 - Image, document, PDF, and audio attachments.
 - Voice recording and in-app audio playback, with private and trashed media excluded from the shared audio library.
-- Persistent focus sessions and a review queue with snooze/dismiss decisions.
+- Persistent focus sessions with background completion alerts, and a review queue with snooze/dismiss decisions.
 - An actionable task dashboard that completes checklist items in their source notes.
 - Share-sheet intake, deep-link quick capture, Android app shortcuts, and home-screen widgets.
 - Local reminders and optional ambient writing/review notifications.

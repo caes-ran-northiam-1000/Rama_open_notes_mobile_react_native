@@ -25,6 +25,7 @@ Run the applicable checks on at least one current supported Android device and o
 - [ ] Create, play, pause, seek, background, resume, and stop an audio recording/playback session.
 - [ ] Verify the global audio player stops immediately if its source note is locked, made incognito, trashed, or deleted.
 - [ ] Run a focus timer across route changes, app backgrounding, and a full app restart; verify the absolute deadline and persisted remaining time.
+- [ ] With notifications permitted, verify the Focus completion alert fires at the deadline; pause/reset must cancel it, and tapping it must reopen the completed Focus screen.
 - [ ] Complete and reopen a task from the Tasks screen; verify the correct Markdown checkbox changes and the note revision updates.
 - [ ] Snooze and dismiss Review Queue items, restart the app, and verify decisions persist and expire as expected.
 - [ ] Trigger reminder reconciliation with restored, expired, deleted, locked, and incognito notes; verify only valid future reminders remain and private notification content stays generic.

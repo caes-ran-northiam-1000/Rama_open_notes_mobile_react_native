@@ -80,15 +80,22 @@ permissions:
 jobs:
   verify:
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-      - run: npm ci
-      - run: npm audit --audit-level=high
-      - run: npx expo export --platform android
-      - run: npx expo export --platform ios
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - name: Install dependencies
+        run: npm ci
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+      - name: Bundle Android
+        run: npx expo export --platform android
+      - name: Bundle iOS
+        run: npx expo export --platform ios
+      - name: Upload audit artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
 `;
 const DEPENDABOT_FIXTURE = `version: 2
 updates:

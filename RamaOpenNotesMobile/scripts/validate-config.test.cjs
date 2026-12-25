@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { validateConfig } = require("./validate-config.cjs");
+const { validateConfig, validateWorkflowPolicy } = require("./validate-config.cjs");
 const PROJECT_ID = "3579f656-7d20-4911-8cb9-ed0c97bc1829";
 
 function fixtures() {
@@ -70,4 +70,59 @@ test("quick capture widget configuration is required", () => {
   app.expo.plugins = [];
   input.appJson = JSON.stringify(app);
   assert.ok(validateConfig(input).some((error) => error.includes("Inline widget capture plugin is missing")));
+});
+
+const WORKFLOW_FIXTURE = `name: CI
+on:
+  push:
+permissions:
+  contents: read
+jobs:
+  verify:
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: npx expo export --platform android
+      - run: npx expo export --platform ios
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+`;
+const DEPENDABOT_FIXTURE = `version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /RamaOpenNotesMobile
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+`;
+
+test("CI policy requires read-only permissions, immutable actions, audits and both platform exports", () => {
+  assert.deepEqual(validateWorkflowPolicy({ workflow: WORKFLOW_FIXTURE, dependabot: DEPENDABOT_FIXTURE }), []);
+});
+
+test("CI policy rejects write access, persisted credentials, mutable actions and lockfile mutation", () => {
+  const unsafe = WORKFLOW_FIXTURE
+    .replace("contents: read", "contents: write")
+    .replace("persist-credentials: false", "persist-credentials: true")
+    .replace("npm ci", "npm install")
+    .replace("actions/checkout@11d5960a326750d5838078e36cf38b85af677262", "actions/checkout@v4")
+    .replace("npx expo export --platform ios", "npm audit fix");
+  const errors = validateWorkflowPolicy({ workflow: unsafe, dependabot: DEPENDABOT_FIXTURE });
+  assert.ok(errors.some((error) => error.includes("contents: read")));
+  assert.ok(errors.some((error) => error.includes("repository write")));
+  assert.ok(errors.some((error) => error.includes("persist repository credentials")));
+  assert.ok(errors.some((error) => error.includes("committed lockfile")));
+  assert.ok(errors.some((error) => error.includes("full commit SHA")));
+  assert.ok(errors.some((error) => error.includes("both Android and iOS")));
+});
+
+test("CI policy requires weekly npm and GitHub Actions Dependabot updates", () => {
+  const errors = validateWorkflowPolicy({ workflow: WORKFLOW_FIXTURE, dependabot: "version: 2\nupdates: []\n" });
+  assert.ok(errors.some((error) => error.includes("Dependabot must check npm and GitHub Actions dependencies weekly")));
 });

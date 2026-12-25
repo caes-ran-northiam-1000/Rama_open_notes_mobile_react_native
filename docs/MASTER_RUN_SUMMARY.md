@@ -46,3 +46,18 @@ This run did not replace the local-first SQLite/AsyncStorage store, backup archi
 ## Further expansion backlog
 
 See NEXT_RUN_ROADMAP.md for the next level of product expansion beyond this master run. Multi-device sync, multi-vault isolation, full native-device acceptance, large-library profiling, and editor/document-model redesign remain separate substantial projects rather than being represented as completed by this source-level pass.
+
+
+## Follow-up hardening — 25 December 2026
+
+The follow-up work on this same branch closes several issues uncovered while reviewing the first delivery:
+
+- Converted repository CI from a write-capable, self-mutating workflow to a read-only verifier. It now installs with `npm ci`, never repairs or pushes the lockfile from CI, and requests only `contents: read` permissions.
+- Configured weekly Dependabot pull requests for app npm dependencies and GitHub Actions dependencies. Pinned the workflow's checkout, setup-node, and artifact-upload actions to immutable commit SHAs.
+- Added a regression gate for CI policy itself: permissions, checkout credential persistence, immutable action pins, committed-lockfile installation, high-severity audit, Android/iOS exports, and Dependabot coverage.
+- Unified the Settings privacy policy for mood summaries, journal calendar dots, and writing-activity heatmaps. Locked, incognito, archived, and trashed notes (plus malformed or future timestamps where date-based) are excluded.
+- Reworked legacy JSON imports to stage merge plans and image materialization before changing live store state. Persistence failure restores the previous snapshot and cleans newly materialized assets; partial image writes are removed.
+- Added optimistic revision checks to JSON and ZIP restore commits. A concurrent edit during restore preparation now causes a safe abort rather than replacing a newer library state.
+- Deferred reminder cancellation and scheduling until the corresponding restore has committed to storage, and made notification scheduling failures non-fatal to note persistence.
+
+The full release checklist now includes privacy-aggregate assertions, restore rollback/fault-injection, and concurrent-edit acceptance. Native signed builds, physical-device acceptance, accessibility and large-library profiling remain separate release requirements.

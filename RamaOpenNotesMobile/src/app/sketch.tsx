@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { View, Text, Pressable , PanResponder, Alert, Platform, ScrollView } from "react-native";
+import { View, Text, Pressable , PanResponder, Alert, Platform } from "react-native";
+import { PillScrollView as ScrollView } from "../components/PillScroll";
 import { router, usePreventRemove } from "expo-router";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import Svg, { Path } from "react-native-svg";

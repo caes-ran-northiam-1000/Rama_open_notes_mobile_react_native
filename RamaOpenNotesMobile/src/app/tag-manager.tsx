@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { View, Text, Pressable, TextInput, ScrollView, Alert } from "react-native";
+import { View, Text, Pressable, TextInput, Alert } from "react-native";
+import { PillScrollView as ScrollView } from "../components/PillScroll";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useStore } from "../lib/useStore";

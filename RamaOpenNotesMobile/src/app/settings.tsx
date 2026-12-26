@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { View, Text, TextInput, Pressable, StyleSheet, ScrollView, Alert, Share, ActivityIndicator, Platform } from "react-native";
+import { View, Text, TextInput, Pressable, StyleSheet, Alert, Share, ActivityIndicator, Platform } from "react-native";
+import { PillScrollView as ScrollView } from "../components/PillScroll";
 import * as DocumentPicker from "expo-document-picker";
 import * as Sharing from "expo-sharing";
 import Constants from "expo-constants";
@@ -8,7 +9,6 @@ import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useStore } from "../lib/useStore";
 import { useTheme, useHeaderInset } from "../lib/hooks";
-import { SHELL_THEMES, normalizeCustomTheme } from "../lib/shellTheme";
 import { SortOption } from "../lib/types";
 import { useSnackbar } from "../components/Snackbar";
 import { EdgeFadeOverlay } from "../components/EdgeFade";
@@ -16,7 +16,6 @@ import { APP_FONTS, useAllFonts } from "../lib/fonts";
 import { writingStreak, digestNoteBody, JOURNAL_FOLDER, promptOfDay} from "../lib/journal";
 import { STRINGS } from "../lib/strings";
 import { scheduleJournalPrompt, syncAmbientNotifications } from "../lib/notifications";
-import { uid } from "../lib/id";
 import { success } from "../lib/haptics";
 import { applyInspectedBackup, backupErrorMessage, exportBackup, inspectBackupFile } from "../lib/cloudBackup";
 import { calculateWritingStats } from "../lib/analytics";
@@ -59,7 +58,6 @@ export default function SettingsScreen() {
   const headerInset = useHeaderInset();
   useAllFonts(); // load every face so font-picker previews render correctly
   const snack = useSnackbar();
-  const [showAll, setShowAll] = useState(false);
   const [pinModal, setPinModal] = useState<"set" | "change" | "remove" | null>(null);
   const [pin1, setPin1] = useState("");
   const [pin2, setPin2] = useState("");
@@ -73,7 +71,6 @@ export default function SettingsScreen() {
   const [jsonRestorePass, setJsonRestorePass] = useState("");
   const [jsonRestoreBusy, setJsonRestoreBusy] = useState(false);
   const [diagnosticCount, setDiagnosticCount] = useState(() => snapshotDiagnostics().length);
-  const visible = showAll ? SHELL_THEMES : SHELL_THEMES.slice(0, 6);
   const todayPrompt = React.useMemo(() => promptOfDay(), []);
   const moodStats = React.useMemo(() => {
     const moods = new Map<string, number>();
@@ -102,29 +99,12 @@ export default function SettingsScreen() {
       <View style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ padding: 16 }}>
         <Section title={STRINGS.appearance} t={t}>
-          <View style={styles.themeGrid}>
-            {visible.map((th) => {
-              const active = store.prefs.themeId === th.id;
-              const c = th.colors;
-              return (
-                <Pressable key={th.id} accessibilityRole="button" accessibilityLabel={`Use ${th.name} theme`} accessibilityState={{ selected: active }} onPress={() => store.setPrefs({ themeId: th.id })} style={styles.themeCell}>
-                  <View style={[styles.themeCard, { backgroundColor: c.window, borderColor: active ? c.accent : c.border, borderWidth: active ? 2 : 1 }]}>
-                    <View style={{ flexDirection: "row", gap: 3 }}>
-                      <View style={{ width: 14, height: 14, borderRadius: 4, backgroundColor: c.sidebar }} />
-                      <View style={{ flex: 1, height: 14, borderRadius: 4, backgroundColor: c.card, borderWidth: 1, borderColor: c.border }} />
-                    </View>
-                    <View style={{ width: 20, height: 5, borderRadius: 3, backgroundColor: c.accent, marginTop: 5 }} />
-                  </View>
-                  <Text style={{ color: active ? t.accent : t.sub, fontSize: 11, marginTop: 4 }} numberOfLines={1}>{th.name}</Text>
-                </Pressable>
-              );
-            })}
+          <View style={{ gap: 6, padding: 2 }}>
+            <Text style={{ color: t.text, fontSize: 14, fontWeight: "600" }}>Automatic</Text>
+            <Text style={{ color: t.sub, fontSize: 13, lineHeight: 19 }}>
+              Follows your device appearance: white with blue accents in light mode, graphite grey in dark mode.
+            </Text>
           </View>
-          {!showAll && (
-            <Pressable accessibilityRole="button" accessibilityLabel={`Show all ${SHELL_THEMES.length} themes`} onPress={() => setShowAll(true)} style={[styles.moreBtn, { minHeight: 40, justifyContent: "center" }]}>
-              <Text style={{ color: t.accent, fontSize: 13 }}>View more ({SHELL_THEMES.length - 6})</Text>
-            </Pressable>
-          )}
         </Section>
 
         <Row label="High contrast" t={t}>
@@ -355,61 +335,6 @@ export default function SettingsScreen() {
             <Ionicons name="newspaper-outline" size={18} color={t.accent} />
             <Text style={{ color: t.text, fontSize: 15 }}>{STRINGS.generateDigest}</Text>
           </Pressable>
-        </Section>
-
-        <Section title={STRINGS.themePacks} t={t}>
-          <Pressable accessibilityRole="button" style={styles.actionRow} onPress={async () => {
-            const th = store.prefs.customThemes.find((x) => x.id === store.prefs.themeId) ?? SHELL_THEMES.find((x) => x.id === store.prefs.themeId) ?? SHELL_THEMES[0];
-            const pack = { name: th.name, mode: th.mode, colors: th.colors, exportedAt: new Date().toISOString() };
-            try { await Share.share({ message: JSON.stringify(pack, null, 2) }); } catch {}
-          }}>
-            <Ionicons name="share-outline" size={18} color={t.accent} />
-            <Text style={{ color: t.text, fontSize: 15 }}>Export current theme as pack</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" style={styles.actionRow} onPress={async () => {
-            const res = await DocumentPicker.getDocumentAsync({ type: "application/json", copyToCacheDirectory: true });
-            if (res.canceled || !res.assets?.[0]) return;
-            try {
-              const fs = await import("expo-file-system/legacy");
-              const pack = JSON.parse(await fs.readAsStringAsync(res.assets[0].uri));
-              if (!pack?.colors?.accent || !pack?.name) throw new Error("bad pack");
-              const id = `pack:${uid()}`;
-              const importedTheme = normalizeCustomTheme({ id, name: pack.name, mode: pack.mode, colors: pack.colors });
-              if (!importedTheme) throw new Error("invalid theme schema");
-              if (store.prefs.customThemes.length >= 24) throw new Error("theme limit reached");
-              store.setPrefs({ customThemes: [...store.prefs.customThemes, importedTheme], themeId: id });
-              snack.show(`Theme "${importedTheme.name}" imported`); success();
-            } catch { snack.show("Invalid theme pack"); }
-          }}>
-            <Ionicons name="color-wand-outline" size={18} color={t.accent} />
-            <Text style={{ color: t.text, fontSize: 15 }}>Import theme pack (.json)</Text>
-          </Pressable>
-          {store.prefs.customThemes.length > 0 && (
-            <View style={{ paddingVertical: 8 }}>
-              <Text style={{ color: t.sub, fontSize: 12, fontWeight: "600", marginBottom: 7 }}>Imported themes</Text>
-              {store.prefs.customThemes.map((theme) => (
-                <View key={theme.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}>
-                  <View style={{ width: 30, height: 24, flexDirection: "row", overflow: "hidden", borderRadius: 5, borderWidth: 1, borderColor: t.border }}>
-                    <View style={{ flex: 1, backgroundColor: theme.colors.window }} />
-                    <View style={{ flex: 1, backgroundColor: theme.colors.accent }} />
-                  </View>
-                  <Text style={{ color: t.text, flex: 1, fontSize: 13 }}>{theme.name}</Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel={"Apply " + theme.name} onPress={() => { store.setPrefs({ themeId: theme.id }); success(); }} style={{ minHeight: 34, paddingHorizontal: 9, justifyContent: "center" }}>
-                    <Text style={{ color: store.prefs.themeId === theme.id ? t.accent : t.sub, fontWeight: "600", fontSize: 12 }}>{store.prefs.themeId === theme.id ? "Applied" : "Apply"}</Text>
-                  </Pressable>
-                  <Pressable accessibilityRole="button" accessibilityLabel={"Delete " + theme.name} onPress={() => Alert.alert("Delete imported theme?", "This only removes the theme pack, not your notes.", [
-                    { text: "Cancel", style: "cancel" },
-                    { text: "Delete", style: "destructive", onPress: () => store.setPrefs({
-                      customThemes: store.prefs.customThemes.filter((item) => item.id !== theme.id),
-                      ...(store.prefs.themeId === theme.id ? { themeId: "daylight" } : {}),
-                    }) },
-                  ])} hitSlop={8} style={{ paddingHorizontal: 7, minHeight: 34, justifyContent: "center" }}>
-                    <Ionicons name="trash-outline" size={16} color={t.danger} />
-                  </Pressable>
-                </View>
-              ))}
-            </View>
-          )}
         </Section>
 
         <Section title={STRINGS.about} t={t}>
@@ -901,9 +826,6 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: 16, fontWeight: "600", marginLeft: 6 },
   section: { fontSize: 11, fontWeight: "700", letterSpacing: 1, marginBottom: 8, marginLeft: 4 },
   card: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 12 },
-  themeGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  themeCell: { width: "30%", alignItems: "center" },
-  themeCard: { width: "100%", height: 44, borderRadius: 10, padding: 6, justifyContent: "space-between" },
   moreBtn: { marginTop: 10, alignItems: "center" },
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   chip: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },

@@ -17,7 +17,7 @@ import { normalizeReviewSettings } from "./review.ts";
 import { normalizeTextScale } from "./textScale.ts";
 import { canonicalizeTag, normalizeTags, renameTagTree, removeTagTree } from "./tags.ts";
 import { normalizeSmartCollections } from "./smartCollections.ts";
-import { normalizeCustomThemes } from "./shellTheme.ts";
+import { DEFAULT_THEME_ID, normalizeCustomThemes, normalizeThemeId } from "./shellTheme.ts";
 import { normalizeCustomTemplates } from "./templates.ts";
 import { normalizeSavedSearches } from "./savedSearches.ts";
 import {
@@ -36,7 +36,7 @@ const REVISIONS_KEY = "@rama/revisions/v1";
 const BACKUP_FORMAT_VERSION = 3;
 
 const defaultPrefs: Preferences = {
-  themeId: "daylight", filterId: "none", sortBy: "updated",
+  themeId: DEFAULT_THEME_ID, filterId: "none", sortBy: "updated",
   sortAsc: false, pinnedFirst: true, viewMode: "grid", textScale: 1.0, passcodeHash: "", defaultFolder: "", haptics: true, lastExportAt: 0, customTemplates: [], customThemes: [], savedSearches: [], translucency: 0, highContrast: false, wordGoal: 0, fontFamily: "",
   autoCorrect: true, shareToJournal: false, journalPrompt: false,
   pinSalt: "", appLockTimeout: 0, dailyNoteAuto: false, streakFreeze: false, autoBackup: false, backupDirUri: "", lastBackupAt: 0,
@@ -157,6 +157,8 @@ export class NoteStore {
       let prefsMigrated = false;
       if (prefs && typeof prefs === "object") {
         this.prefs = { ...defaultPrefs, ...prefs };
+        const themeId = normalizeThemeId(this.prefs.themeId);
+        if (themeId !== this.prefs.themeId) prefsMigrated = true;
         const review = normalizeReviewSettings({ intervalDays: this.prefs.reviewIntervalDays, minWords: this.prefs.reviewMinWords });
         const textScale = normalizeTextScale(this.prefs.textScale);
         if (review.intervalDays !== this.prefs.reviewIntervalDays || review.minWords !== this.prefs.reviewMinWords
@@ -169,7 +171,7 @@ export class NoteStore {
         if (JSON.stringify(customThemes) !== JSON.stringify(this.prefs.customThemes)) prefsMigrated = true;
         const savedSearches = normalizeSavedSearches(this.prefs.savedSearches);
         if (JSON.stringify(savedSearches) !== JSON.stringify(this.prefs.savedSearches)) prefsMigrated = true;
-        this.prefs = { ...this.prefs, reviewIntervalDays: review.intervalDays, reviewMinWords: review.minWords, textScale, smartCollections, customTemplates, customThemes, savedSearches };
+        this.prefs = { ...this.prefs, themeId, reviewIntervalDays: review.intervalDays, reviewMinWords: review.minWords, textScale, smartCollections, customTemplates, customThemes, savedSearches };
       }
       // ensure a PIN salt exists once a passcode is set
       if (this.prefs.passcodeHash && !this.prefs.pinSalt) {
@@ -297,7 +299,15 @@ export class NoteStore {
   }
 
   setPrefs(patch: Partial<Preferences>) {
-    this.prefs = { ...this.prefs, ...patch, ...(patch.smartCollections !== undefined ? { smartCollections: normalizeSmartCollections(patch.smartCollections) } : {}), ...(patch.customTemplates !== undefined ? { customTemplates: normalizeCustomTemplates(patch.customTemplates) } : {}), ...(patch.customThemes !== undefined ? { customThemes: normalizeCustomThemes(patch.customThemes) } : {}), ...(patch.savedSearches !== undefined ? { savedSearches: normalizeSavedSearches(patch.savedSearches) } : {}) };
+    this.prefs = {
+      ...this.prefs,
+      ...patch,
+      ...(patch.themeId !== undefined ? { themeId: normalizeThemeId(patch.themeId) } : {}),
+      ...(patch.smartCollections !== undefined ? { smartCollections: normalizeSmartCollections(patch.smartCollections) } : {}),
+      ...(patch.customTemplates !== undefined ? { customTemplates: normalizeCustomTemplates(patch.customTemplates) } : {}),
+      ...(patch.customThemes !== undefined ? { customThemes: normalizeCustomThemes(patch.customThemes) } : {}),
+      ...(patch.savedSearches !== undefined ? { savedSearches: normalizeSavedSearches(patch.savedSearches) } : {}),
+    };
     this.persist(); this.emit();
   }
 

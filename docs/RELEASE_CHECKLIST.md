@@ -30,7 +30,7 @@ Run the applicable checks on at least one current supported Android device and o
 - [ ] With notifications permitted, verify the Focus completion alert fires at the deadline; pause/reset must cancel it, and tapping it must reopen the completed Focus screen.
 - [ ] Complete and reopen a task from the Tasks screen; verify the correct Markdown checkbox changes and the note revision updates.
 - [ ] Snooze and dismiss Review Queue items, restart the app, and verify decisions persist and expire as expected.
-- [ ] Import a backup containing filter-only saved searches and valid custom collections/templates/themes; verify they restore. Confirm malformed/duplicate preferences are dropped safely and missing custom theme references fall back to Daylight.
+- [ ] Import a backup containing filter-only saved searches and valid custom collections/templates; verify they restore. Confirm malformed/duplicate preferences are dropped safely and legacy theme selections migrate to automatic device appearance.
 - [ ] Trigger reminder reconciliation with restored, expired, deleted, locked, and incognito notes; verify only valid future reminders remain and private notification content stays generic.
 - [ ] Share text, a URL, one image, multiple files, unsupported types, and over-limit attachments into the app.
 - [ ] Exercise reminders, permission denial, repeat schedules, and notification cancellation.
@@ -38,7 +38,7 @@ Run the applicable checks on at least one current supported Android device and o
 - [ ] Simulate persistence failure during JSON import and ZIP restore; verify state rollback, staged attachment cleanup, and reminder reconciliation.
 - [ ] Edit a note while a large backup is being prepared; verify the stale restore aborts with a clear retry message and preserves the newer edit.
 - [ ] Confirm the weekly background backup is device-key encrypted and restores only on the originating device unless a portable passphrase export is used.
-- [ ] Import a malformed theme pack (missing fields, invalid mode, invalid color, oversized name) and verify it is rejected without changing the active theme; apply, export, reapply, and delete a valid custom theme.
+- [ ] Verify light and dark device appearance changes switch automatically between the white/blue light palette and graphite-grey dark palette, including while the app is open.
 - [ ] Validate widgets, app shortcuts, file opening, and predictive/back navigation.
 - [ ] Check keyboard behavior, safe areas, rotation/tablet layout, large text, VoiceOver/TalkBack, and reduced-motion settings.
 

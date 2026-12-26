@@ -21,7 +21,7 @@ const mkNote = (over: Partial<Note>): Note => ({
 });
 
 const prefs = {
-  themeId: "daylight", filterId: "none", sortBy: "updated", sortAsc: false,
+  themeId: "blossom", filterId: "none", sortBy: "updated", sortAsc: false,
   pinnedFirst: true, viewMode: "grid", textScale: 1, passcodeHash: "SECRET",
   pinSalt: "salt", appLockTimeout: 0, defaultFolder: "", haptics: true,
   lastExportAt: 0, customTemplates: [], customThemes: [], translucency: 0,
@@ -259,7 +259,7 @@ test("sanitizePrefs strips secrets and device-bound fields", () => {
   assert.equal(clean.pinSalt, "");
   assert.equal(clean.backupDirUri, "");
   assert.equal(clean.autoBackup, false);
-  assert.equal(clean.themeId, "daylight");
+  assert.equal(clean.themeId, "system");
   assert.equal(clean.reviewIntervalDays, 14);
   assert.equal(clean.reviewMinWords, 100);
 });
@@ -486,7 +486,7 @@ test("asset references must resolve and cleanup retains shared or foreign paths"
 });
 
 
-test("sanitizePrefs validates custom themes, templates, collections and saved searches", () => {
+test("sanitizePrefs preserves theme packs but resets unsupported selected themes", () => {
   const validTheme = {
     id: "pack:ocean", name: "Ocean", mode: "dark",
     colors: {
@@ -513,18 +513,18 @@ test("sanitizePrefs validates custom themes, templates, collections and saved se
     ],
     smartCollections: [validCollection, validCollection, { id: "bad", name: "Bad", rules: [{ type: "nope", operator: "equals", value: "x" }] }],
   } as Preferences);
-  assert.equal(clean.themeId, "pack:ocean");
+  assert.equal(clean.themeId, "system");
   assert.equal(clean.customThemes.length, 1);
   assert.equal(clean.customTemplates.length, 1);
   assert.deepEqual(clean.savedSearches.map((item) => item.id), ["folder-only"]);
   assert.equal(clean.smartCollections.length, 1);
 });
 
-test("sanitizePrefs resets missing or invalid custom theme references to a built-in theme", () => {
+test("sanitizePrefs migrates legacy theme references to automatic appearance", () => {
   const clean = sanitizePrefs({
     ...prefs,
     themeId: "pack:missing",
     customThemes: [],
   } as Preferences);
-  assert.equal(clean.themeId, "daylight");
+  assert.equal(clean.themeId, "system");
 });

@@ -1,5 +1,6 @@
 import React, { useState, useSyncExternalStore } from "react";
-import { View, Text, Pressable, ScrollView, StyleSheet, Modal } from "react-native";
+import { View, Text, Pressable, StyleSheet, Modal } from "react-native";
+import { PillScrollView as ScrollView } from "../components/PillScroll";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { nowPlaying } from "../lib/nowPlaying";

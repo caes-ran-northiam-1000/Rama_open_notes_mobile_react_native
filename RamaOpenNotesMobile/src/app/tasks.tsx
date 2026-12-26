@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
-import { View, Text, FlatList, Pressable, StyleSheet } from "react-native";
+import { View, Text, Pressable, StyleSheet } from "react-native";
+import { PillFlatList as FlatList } from "../components/PillScroll";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useStore } from "../lib/useStore";

@@ -1,7 +1,7 @@
-import { useColorScheme } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useColorScheme } from "react-native";
 import { useStore } from "./useStore";
-import { themeById, type ShellTheme } from "./shellTheme";
+import { themeForColorScheme, type ShellTheme } from "./shellTheme";
 
 export interface Theme extends ShellTheme {
   dark: boolean;
@@ -11,17 +11,10 @@ export interface Theme extends ShellTheme {
 
 
 export function useTheme(): Theme {
-  const themeId = useStore((s) => s.prefs.themeId);
-  const customThemes = useStore((s) => s.prefs.customThemes);
+  const colorScheme = useColorScheme();
   const highContrast = useStore((s) => s.prefs.highContrast);
-  const sys = useColorScheme();
-  const pack = themeId.startsWith("pack:")
-    ? customThemes.find((x) => x.id === themeId)
-    : undefined;
-  const base = pack
-    ? { id: pack.id, name: pack.name, mode: pack.mode as any, colors: pack.colors as unknown as ShellTheme["colors"] } as ShellTheme
-    : themeById(themeId);
-  const dark = base.mode === "dark" || (themeId === "system" && sys === "dark");
+  const base = themeForColorScheme(colorScheme);
+  const dark = colorScheme === "dark";
   const c = base.colors;
   return {
     ...base, dark,

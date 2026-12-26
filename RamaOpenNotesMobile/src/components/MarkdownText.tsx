@@ -1,5 +1,6 @@
 import React from "react";
-import { Text, View, Pressable, StyleSheet, ScrollView, Image, Linking } from "react-native";
+import { Text, View, Pressable, StyleSheet, Image, Linking } from "react-native";
+import { PillScrollView as ScrollView } from "./PillScroll";
 import * as Clipboard from "expo-clipboard";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../lib/hooks";

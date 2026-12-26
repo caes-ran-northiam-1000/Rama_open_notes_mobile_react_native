@@ -1,6 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeCustomTheme, normalizeCustomThemes } from "./shellTheme.ts";
+import {
+  GRAPHITE_MODE_THEME, LIGHT_MODE_THEME, normalizeCustomTheme, normalizeCustomThemes,
+  normalizeThemeId, themeForColorScheme,
+} from "./shellTheme.ts";
+
+test("device appearance selects the fixed light or graphite palette, defaulting to light", () => {
+  assert.equal(themeForColorScheme("light"), LIGHT_MODE_THEME);
+  assert.equal(themeForColorScheme("dark"), GRAPHITE_MODE_THEME);
+  assert.equal(themeForColorScheme(null), LIGHT_MODE_THEME);
+  assert.equal(LIGHT_MODE_THEME.colors.accent, "#2563EB");
+  assert.equal(GRAPHITE_MODE_THEME.colors.window, "#202124");
+});
+
+test("legacy theme selections migrate to automatic device appearance", () => {
+  assert.equal(normalizeThemeId("blossom"), "system");
+  assert.equal(normalizeThemeId("pack:legacy"), "system");
+});
 
 const valid = {
   id: "pack:abc123", name: "Ocean", mode: "dark",

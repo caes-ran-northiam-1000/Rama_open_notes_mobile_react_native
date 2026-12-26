@@ -58,7 +58,7 @@ export interface SavedSearch {
 }
 
 export interface Preferences {
-  themeId: string;          // rama-shell theme id
+  themeId: string;          // legacy field; appearance follows the device
   filterId: string;         // colour filter preset id
   sortBy: SortOption;
   sortAsc: boolean;

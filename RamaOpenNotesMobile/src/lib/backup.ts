@@ -12,7 +12,7 @@ import {
 import type { Folder, Note, NoteRevision, Preferences } from "./types.ts";
 import type { SmartCollection } from "./smartCollections.ts";
 import { normalizeTags } from "./tags.ts";
-import { normalizeCustomTheme, normalizeCustomThemes } from "./shellTheme.ts";
+import { DEFAULT_THEME_ID, normalizeCustomTheme, normalizeCustomThemes, normalizeThemeId } from "./shellTheme.ts";
 import { normalizeCustomTemplates } from "./templates.ts";
 import { normalizeSavedSearches } from "./savedSearches.ts";
 import { normalizeSmartCollections } from "./smartCollections.ts";
@@ -307,8 +307,7 @@ export function sanitizePrefs(prefs: Preferences): Preferences {
   const customThemes = normalizeCustomThemes(prefs.customThemes);
   return {
     ...prefs,
-    themeId: prefs.themeId.startsWith("pack:") && !customThemes.some((theme) => theme.id === prefs.themeId)
-      ? "daylight" : prefs.themeId,
+    themeId: normalizeThemeId(prefs.themeId),
     customTemplates: normalizeCustomTemplates(prefs.customTemplates),
     customThemes,
     savedSearches: normalizeSavedSearches(prefs.savedSearches),
@@ -323,7 +322,7 @@ export function sanitizePrefs(prefs: Preferences): Preferences {
 }
 
 const DEFAULT_PREFS: Preferences = {
-  themeId: "daylight", filterId: "none", sortBy: "updated", sortAsc: false,
+  themeId: DEFAULT_THEME_ID, filterId: "none", sortBy: "updated", sortAsc: false,
   pinnedFirst: true, viewMode: "grid", textScale: 1, passcodeHash: "", pinSalt: "",
   appLockTimeout: 0, defaultFolder: "", haptics: true, lastExportAt: 0,
   customTemplates: [], customThemes: [], savedSearches: [], translucency: 0, highContrast: false, wordGoal: 0, fontFamily: "",
@@ -417,7 +416,7 @@ function normalizePrefs(value: unknown): Preferences {
     || reviewMinWords < 1 || reviewMinWords > 1_000_000) invalid("preference numeric range");
 
   const prefs: Preferences = {
-    themeId: stringValue(raw.themeId, "prefs.themeId", 120, "daylight"),
+    themeId: normalizeThemeId(stringValue(raw.themeId, "prefs.themeId", 120, DEFAULT_THEME_ID)),
     filterId: stringValue(raw.filterId, "prefs.filterId", 120, "none"),
     sortBy: sortBy as Preferences["sortBy"],
     sortAsc: booleanValue(raw.sortAsc, "prefs.sortAsc", false),

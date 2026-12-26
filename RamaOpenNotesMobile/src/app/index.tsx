@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { View, Text, TextInput, FlatList, Pressable, StyleSheet, Alert, Modal, Animated, Image, ActivityIndicator, Share, ScrollView, PanResponder, BackHandler, Platform } from "react-native";
+import { View, Text, TextInput, Pressable, StyleSheet, Alert, Modal, Animated, Image, ActivityIndicator, Share, PanResponder, BackHandler, Platform } from "react-native";
+import { PillFlatList as FlatList, PillScrollView as ScrollView } from "../components/PillScroll";
 import { router, useLocalSearchParams, useFocusEffect } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
@@ -93,6 +94,7 @@ export default function HomeScreen() {
     Animated.spring(squash, { toValue: 1, speed: 12, bounciness: 10, useNativeDriver: true }).start();
   };
   const [folder, setFolder] = useState<string | null>(null);
+  const [dismissedBackupReminderAt, setDismissedBackupReminderAt] = useState<number | null>(null);
   const params = useLocalSearchParams<{ folder?: string; collection?: string }>();
   // Android: back on home backgrounds the app instead of finishing the activity
   useFocusEffect(React.useCallback(() => {
@@ -371,15 +373,15 @@ export default function HomeScreen() {
 
   const drawer = (
     <>
-      <DrawerSection title="VIEWS">
+      <DrawerSection title="VIEWS" staggerIndex={0}>
         <DrawerItem icon="albums-outline" label={`All Notes (${countFor(null)})`} active={folder === null && !smart} onPress={() => { setFolder(null); setSmart(null); setFileMode(false); closeDrawer(); }} />
         <DrawerItem icon="archive-outline" label={`Archived (${store.archivedNotes().length})`} active={archivedMode}
           onPress={() => { setArchivedMode((v) => !v); setFolder(null); setTagFilter(null); setFileMode(false); setSmart(null); closeDrawer(); }} />
       </DrawerSection>
-      <DrawerSection title="FOLDERS">
+      <DrawerSection title="FOLDERS" staggerIndex={1}>
         <DrawerItem icon="folder-open-outline" label="All Folders" onPress={() => { closeDrawer(); router.push("/folders"); }} />
       </DrawerSection>
-      <DrawerSection title="SMART VIEWS">
+      <DrawerSection title="SMART VIEWS" staggerIndex={2}>
         {BUILTIN_COLLECTIONS.map((collection) => (
           <DrawerItem key={collection.id} icon="albums-outline" label={collection.name} active={(smart as any)?.colKey === collection.id} onPress={() => {
             const predicate = (note: Note) => matchesCollection(note, collection);
@@ -396,7 +398,7 @@ export default function HomeScreen() {
         ))}
         <DrawerItem icon="options-outline" label="Manage Smart Collections" onPress={() => { closeDrawer(); router.push("/collections"); }} />
       </DrawerSection>
-      <DrawerSection title="TOOLS">
+      <DrawerSection title="TOOLS" staggerIndex={3}>
         <DrawerItem icon="calendar-outline" label="Calendar" onPress={() => { closeDrawer(); router.push("/calendar"); }} />
         <DrawerItem icon="grid-outline" label="Board" onPress={() => { closeDrawer(); router.push("/kanban"); }} />
         <DrawerItem icon="checkbox-outline" label={`Tasks (${store.activeNotes().filter(n=>!n.locked&&!n.incognito).reduce((a,n)=>a+n.body.split("\n").filter(l=>/^[-*+]\s+\[ \]/.test(l.trim())).length,0)})`} onPress={() => { closeDrawer(); router.push("/tasks"); }} />
@@ -406,11 +408,11 @@ export default function HomeScreen() {
         <DrawerItem icon="copy-outline" label="Possible duplicates" onPress={() => { closeDrawer(); router.push("/dupes"); }} />
         <DrawerItem icon="flash-outline" label={STRINGS.quickSwitch} onPress={() => { setSwitcherOpen(true); setSwitcherQ(""); closeDrawer(); }} />
       </DrawerSection>
-      <DrawerSection title="FILES">
+      <DrawerSection title="FILES" staggerIndex={4}>
         <DrawerItem icon="folder-open-outline" label="All Files" onPress={() => { closeDrawer(); router.push("/files"); }} />
         <DrawerItem icon="play-circle-outline" label="Voice Memos" onPress={() => { closeDrawer(); router.push("/voice"); }} />
       </DrawerSection>
-      <DrawerSection title="TAGS">
+      <DrawerSection title="TAGS" staggerIndex={5}>
           {allTags.map((tag) => {
             const cnt = tagVisibleNotes.filter((n) => n.tags.some((tg) => tg === tag || tg.startsWith(tag + "/"))).length;
             return (
@@ -422,13 +424,17 @@ export default function HomeScreen() {
           })}
           <DrawerItem icon="options-outline" label="Manage tags" onPress={() => { closeDrawer(); router.push("/tag-manager"); }} />
         </DrawerSection>
-      <DrawerSection title="JOURNAL">
+      <DrawerSection title="JOURNAL" staggerIndex={6}>
         <DrawerItem icon="journal-outline" label="Today's Entry" onPress={() => {
           const existing = journalEntryFor(store.notes);
           if (existing) { closeDrawer(); router.push(`/note/${existing.id}`); return; }
           const n = store.createNote({ folder: JOURNAL_FOLDER, title: new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }), body: `## ${promptOfDay()}\n\n${JOURNAL_CARD_BODY}` });
           closeDrawer(); router.push(`/note/${n.id}`);
         }} />
+      </DrawerSection>
+      <DrawerSection title="MORE" staggerIndex={7}>
+        <DrawerItem icon="trash-outline" label={`Trash${trashCount ? ` (${trashCount})` : ""}`} onPress={() => router.push("/trash")} />
+        <DrawerItem icon="settings-outline" label="Settings" onPress={() => router.push("/settings")} />
       </DrawerSection>
     </>
   );
@@ -439,12 +445,6 @@ export default function HomeScreen() {
       title={smart ? ("Smart: " + (store.prefs.smartCollections.find((item) => item.id === (smart as any).colKey)?.name ?? BUILTIN_COLLECTIONS.find((item) => item.id === (smart as any).colKey)?.name ?? (smart as any).colKey ?? "filter")) : fileMode ? "File Notes" : archivedMode ? "Archived" : tagFilter ? `#${tagFilter}` : folder ?? "Rama Notes"}
       closeSignal={drawerClose}
       drawer={drawer}
-      drawerFooter={
-        <DrawerSection title="">
-          <DrawerItem icon="trash-outline" label={`Trash${trashCount ? ` (${trashCount})` : ""}`} onPress={() => router.push("/trash")} />
-          <DrawerItem icon="settings-outline" label="Settings" onPress={() => router.push("/settings")} />
-        </DrawerSection>
-      }
       right={
         <>
         <Pressable
@@ -472,18 +472,32 @@ export default function HomeScreen() {
         </>
       }
     >
-      {/* eslint-disable-next-line react-hooks/purity */}
-      {store.prefs.lastExportAt > 0 && Date.now() - store.prefs.lastExportAt > 7 * 86400_000 && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open backup settings"
-          accessibilityHint="Your last backup was more than a week ago"
-          onPress={() => router.push("/settings")}
-          style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: t.accent + "18", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}
-        >
-          <Ionicons name="cloud-upload-outline" size={15} color={t.accent} />
-          <Text style={{ color: t.accent, fontSize: 12, flex: 1 }}>No backup in over a week — export your notes</Text>
-        </Pressable>
+      {store.prefs.lastExportAt > 0 &&
+        // eslint-disable-next-line react-hooks/purity
+        Date.now() - store.prefs.lastExportAt > 7 * 86400_000 &&
+        dismissedBackupReminderAt !== store.prefs.lastExportAt && (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: t.accent + "18", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open backup settings"
+            accessibilityHint="Your last backup was more than a week ago"
+            onPress={() => router.push("/settings")}
+            style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}
+          >
+            <Ionicons name="cloud-upload-outline" size={15} color={t.accent} />
+            <Text style={{ color: t.accent, fontSize: 12, flex: 1, minWidth: 0 }}>No backup in over a week — export your notes</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss backup reminder"
+            accessibilityHint="Hides this reminder for now"
+            onPress={() => setDismissedBackupReminderAt(store.prefs.lastExportAt)}
+            hitSlop={8}
+            style={{ padding: 4 }}
+          >
+            <Ionicons name="close" size={16} color={t.accent} />
+          </Pressable>
+        </View>
       )}
       {selectMode && (
         <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 8, gap: 10, backgroundColor: t.card, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}>
@@ -998,7 +1012,6 @@ export default function HomeScreen() {
                 ["journal-outline","Open today's journal",()=>{const j=journalEntryFor(store.notes);setSwitcherOpen(false);router.push(j?`/note/${j.id}`:"/settings");}],
                 ["trash-outline","Open trash",()=>{setSwitcherOpen(false);router.push("/trash");}],
                 ["settings-outline","Open settings",()=>{setSwitcherOpen(false);router.push("/settings");}],
-                ["contrast-outline","Toggle light/dark theme",()=>{store.setPrefs({themeId:t.dark?"daylight":"midnight"});setSwitcherOpen(false);}],
                ].filter(([, ,]) => !switcherQ || (switcherQ.length < 2)).map(([icon,label,fn]:any)=>(
                 <PressableScale
                   key={label}

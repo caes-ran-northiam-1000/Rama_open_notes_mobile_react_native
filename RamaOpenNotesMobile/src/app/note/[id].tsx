@@ -115,6 +115,9 @@ export default function NoteEditorScreen() {
   const [tplOpen, setTplOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recPaused, setRecPaused] = useState(false);
+  const [recordingBusy, setRecordingBusy] = useState(false);
+  const recordingBusyRef = useRef(false);
+  const [recordingError, setRecordingError] = useState("");
   const [recSecs, setRecSecs] = useState(0);
   const [recWave, setRecWave] = useState<number[]>([]);
   const recTimer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -398,7 +401,22 @@ export default function NoteEditorScreen() {
     };
   }, [readingMode]);
 
-  const stopRecTimer = () => { if (recTimer.current) { clearInterval(recTimer.current); recTimer.current = null; } if (waveTimer.current) { clearInterval(waveTimer.current); waveTimer.current = null; } };
+  const stopRecTimer = () => {
+    if (recTimer.current) { clearInterval(recTimer.current); recTimer.current = null; }
+    if (waveTimer.current) { clearInterval(waveTimer.current); waveTimer.current = null; }
+  };
+  const startRecTimer = () => {
+    stopRecTimer();
+    recTimer.current = setInterval(() => setRecSecs((seconds) => seconds + 1), 1000);
+    waveTimer.current = setInterval(() => {
+      try {
+        const meter = recorder.getStatus?.().metering;
+        if (typeof meter === "number") {
+          setRecWave((values) => [...values.slice(-47), Math.max(0.08, Math.min(1, (meter + 60) / 60))]);
+        }
+      } catch { /* metering is best-effort; recording must continue */ }
+    }, 120);
+  };
 
   useEffect(() => {
     mounted.current = true;
@@ -418,48 +436,111 @@ export default function NoteEditorScreen() {
     void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
   }, []);
 
-  const toggleRecording = async () => {
-    if (recording) {
-      try {
+  const toggleRecording = async (): Promise<boolean> => {
+    if (recordingBusyRef.current) return false;
+    recordingBusyRef.current = true;
+    setRecordingBusy(true);
+    setRecordingError("");
+    let destination: string | null = null;
+
+    try {
+      if (recording) {
+        stopRecTimer();
         await recorder.stop();
         const uri = recorder.uri;
-        if (uri) {
-          const dest = `${FileSystem.documentDirectory}files/voice_${uid()}_${Date.now()}.m4a`;
-          await FileSystem.makeDirectoryAsync(`${FileSystem.documentDirectory}files/`, { intermediates: true }).catch(() => {});
-          await FileSystem.copyAsync({ from: uri, to: dest });
-          const info = await FileSystem.getInfoAsync(dest);
-          const nf = { id: uid(), name: `Voice note ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.m4a`, path: dest, mime: "audio/m4a", size: (info as any).size ?? 0 };
-          const next = [...files, nf];
-          setFiles(next); store.updateNote(id, { files: next });
-          success();
-        }
-      } catch {} finally { setRecording(false); setRecPaused(false); setRecSecs(0); setRecWave([]); stopRecTimer(); }
-      return;
+        if (!uri) throw new Error("The recorder did not produce an audio file.");
+
+        destination = `${FileSystem.documentDirectory}files/voice_${uid()}_${Date.now()}.m4a`;
+        await FileSystem.makeDirectoryAsync(`${FileSystem.documentDirectory}files/`, { intermediates: true });
+        await FileSystem.copyAsync({ from: uri, to: destination });
+        const info = await FileSystem.getInfoAsync(destination);
+        const nextFile = {
+          id: uid(),
+          name: `Voice memo ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.m4a`,
+          path: destination,
+          mime: "audio/m4a",
+          size: (info as any).size ?? 0,
+        };
+        const nextFiles = [...files, nextFile];
+        setFiles(nextFiles);
+        store.updateNote(id, { files: nextFiles });
+        setRecording(false);
+        setRecPaused(false);
+        setRecSecs(0);
+        setRecWave([]);
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+        success();
+        return true;
+      }
+
+      const permission = await requestRecordingPermissionsAsync();
+      if (!permission.granted) {
+        setRecordingError("Microphone access is needed to record a voice memo.");
+        return false;
+      }
+
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await recorder.prepareToRecordAsync();
+      await recorder.record();
+      setRecording(true);
+      setRecPaused(false);
+      setRecSecs(0);
+      setRecWave([]);
+      startRecTimer();
+      success();
+      return true;
+    } catch {
+      if (destination) await FileSystem.deleteAsync(destination, { idempotent: true }).catch(() => {});
+      if (recording) {
+        setRecording(false);
+        setRecPaused(false);
+        setRecSecs(0);
+        setRecWave([]);
+        stopRecTimer();
+        void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+        setRecordingError("The memo could not be saved. Please try recording again.");
+        Alert.alert("Couldn't save voice memo", "The recording could not be attached to this note.");
+      } else {
+        setRecordingError("Recording couldn't start. Check microphone access and try again.");
+        Alert.alert("Recording unavailable", "Check microphone access and try again.");
+      }
+      return false;
+    } finally {
+      recordingBusyRef.current = false;
+      setRecordingBusy(false);
     }
-    const perm = await requestRecordingPermissionsAsync();
-    if (!perm.granted) { Alert.alert("Microphone", "Microphone permission is needed for voice notes."); return; }
-    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true }).catch(() => {});
-    try {
-      await recorder.prepareToRecordAsync(); await recorder.record();
-      setRecording(true); setRecPaused(false); setRecSecs(0); success();
-      stopRecTimer();
-      recTimer.current = setInterval(() => setRecSecs((s) => s + 1), 1000);
-      waveTimer.current = setInterval(() => {
-        try { const m = recorder.getStatus?.().metering; if (typeof m === "number") setRecWave((w) => [...w.slice(-40), Math.max(0.08, Math.min(1, (m + 60) / 60))]); } catch {}
-      }, 120);
-    } catch { Alert.alert("Recording failed"); }
   };
 
   const toggleRecPause = async () => {
+    if (recordingBusyRef.current) return;
     try {
-      if (recPaused) { await (recorder as any).record?.(); setRecPaused(false); }
-      else { await (recorder as any).pause?.(); setRecPaused(true); }
-    } catch {}
+      if (recPaused) {
+        await (recorder as any).record?.();
+        setRecPaused(false);
+        startRecTimer();
+      } else {
+        await (recorder as any).pause?.();
+        stopRecTimer();
+        setRecPaused(true);
+      }
+      setRecordingError("");
+    } catch {
+      setRecordingError("The recording could not be paused. It is still safe to stop and save it.");
+    }
   };
 
   const cancelRecording = async () => {
+    if (recordingBusyRef.current) return;
+    const temporaryUri = recorder.uri;
     try { await recorder.stop(); } catch {}
-    setRecording(false); setRecPaused(false); setRecSecs(0); stopRecTimer();
+    if (temporaryUri) await FileSystem.deleteAsync(temporaryUri, { idempotent: true }).catch(() => {});
+    stopRecTimer();
+    setRecording(false);
+    setRecPaused(false);
+    setRecSecs(0);
+    setRecWave([]);
+    setRecordingError("");
+    void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
   };
 
   const autoRecorded = useRef(false);
@@ -639,8 +720,7 @@ export default function NoteEditorScreen() {
     { group: "Capture & insert", icon: "images-outline", label: "Photos", onPress: () => setImagesOpen(true) },
     { group: "Capture & insert", icon: recording ? "stop-circle-outline" : "mic-outline", label: recording ? "Stop recording" : "Record voice memo", onPress: () => {
       if (recording) {
-        void toggleRecording();
-        setRecordingOpen(false);
+        void toggleRecording().then((saved) => { if (saved) setRecordingOpen(false); });
       } else {
         setRecordingOpen(true);
       }

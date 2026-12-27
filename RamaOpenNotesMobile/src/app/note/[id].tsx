@@ -632,20 +632,27 @@ export default function NoteEditorScreen() {
     }
   };
 
-  type MenuGroup = "View" | "Insert" | "Writing" | "Organize" | "Share & export" | "Manage";
+  type MenuGroup = "Capture & insert" | "Writing tools" | "Navigate & view" | "Organize" | "Share & export" | "Protect & manage";
   const menuItems: { group: MenuGroup; icon: string; label: string; danger?: boolean; selected?: boolean; onPress: () => void }[] = [
-    { group: "Insert", icon: "grid-outline", label: "Widgets", onPress: () => setWidgetsOpen(true) },
-    { group: "Insert", icon: "attach-outline", label: "Attachments", onPress: () => setAttachmentsOpen(true) },
-    { group: "Insert", icon: "images-outline", label: "Photos", onPress: () => { void pickImages(); } },
-    { group: "Insert", icon: recording ? "stop-circle-outline" : "mic-outline", label: recording ? "Stop recording" : "Record voice memo", onPress: () => { if (!recording) setRecordingOpen(true); void toggleRecording(); } },
-    ...(Platform.OS === "web" ? [{ group: "Insert" as const, icon: "mic-outline", label: "Dictate", onPress: () => setDictationOpen(true) }] : []),
-    { group: "View", icon: "scan-outline", label: paraFocus ? "Paragraph focus: on" : "Paragraph focus", selected: paraFocus, onPress: () => setParaFocus((v) => !v) },
+    { group: "Capture & insert", icon: "grid-outline", label: "Widgets", onPress: () => setWidgetsOpen(true) },
+    { group: "Capture & insert", icon: "attach-outline", label: "Attachments", onPress: () => setAttachmentsOpen(true) },
+    { group: "Capture & insert", icon: "images-outline", label: "Photos", onPress: () => setImagesOpen(true) },
+    { group: "Capture & insert", icon: recording ? "stop-circle-outline" : "mic-outline", label: recording ? "Stop recording" : "Record voice memo", onPress: () => {
+      if (recording) {
+        void toggleRecording();
+        setRecordingOpen(false);
+      } else {
+        setRecordingOpen(true);
+      }
+    } },
+    ...(Platform.OS === "web" ? [{ group: "Capture & insert" as const, icon: "mic-outline", label: "Dictate", onPress: () => setDictationOpen(true) }] : []),
+    { group: "Navigate & view", icon: "scan-outline", label: paraFocus ? "Paragraph focus: on" : "Paragraph focus", selected: paraFocus, onPress: () => setParaFocus((v) => !v) },
     { group: "Organize", icon: showMeta ? "information-circle" : "information-circle-outline", label: "Details", selected: showMeta, onPress: () => setShowMeta((v) => !v) },
-    { group: "View", icon: "play-circle-outline", label: "Go to player", onPress: () => { setMenuOpen(false); router.push("/voice"); } },
+    { group: "Navigate & view", icon: "play-circle-outline", label: "Go to player", onPress: () => { setMenuOpen(false); router.push("/voice"); } },
     { group: "Organize", icon: pinned ? "pin" : "pin-outline", label: pinned ? "Unpin" : "Pin", selected: pinned, onPress: () => { const nv = !pinned; setPinned(nv); store.updateNote(id, { pinned: nv }); } },
     { group: "Organize", icon: note?.favorite ? "star" : "star-outline", label: note?.favorite ? "Unfavourite" : "Favourite", selected: !!note?.favorite, onPress: () => store.updateNote(id, { favorite: !note?.favorite }) },
-    { group: "Writing", icon: "albums-outline", label: "Insert template", onPress: () => setTplOpen(true) },
-    { group: "Writing", icon: "copy-outline", label: "Duplicate", onPress: () => {
+    { group: "Writing tools", icon: "albums-outline", label: "Insert template", onPress: () => setTplOpen(true) },
+    { group: "Writing tools", icon: "copy-outline", label: "Duplicate", onPress: () => {
       void (async () => {
         let copied: Awaited<ReturnType<typeof copyAssets>> | undefined;
         try {
@@ -661,8 +668,8 @@ export default function NoteEditorScreen() {
         }
       })();
     } },
-    { group: "Writing", icon: "git-merge-outline", label: "Merge another note…", onPress: () => setMergePicker(true) },
-    { group: "Writing", icon: "cut-outline", label: "Split at cursor", onPress: () => {
+    { group: "Writing tools", icon: "git-merge-outline", label: "Merge another note…", onPress: () => setMergePicker(true) },
+    { group: "Writing tools", icon: "cut-outline", label: "Split at cursor", onPress: () => {
       const { start } = selectionRef.current;
       if (start <= 0 || start >= body.length) { warn(); Alert.alert("Split", "Place the cursor where you want to split"); return; }
       const before = body.slice(0, start).replace(/\s+$/, "");
@@ -672,12 +679,12 @@ export default function NoteEditorScreen() {
       replaceWholeBody(before);
       success(); router.push(`/note/${n.id}`);
     } },
-    { group: "Manage", icon: note.locked ? "lock-closed" : "lock-open-outline", label: note.locked ? "Unlock note" : "Lock note", onPress: () => { setLockPin(""); setLockModal(note.locked ? "unlock" : "lock"); } },
+    { group: "Protect & manage", icon: note.locked ? "lock-closed" : "lock-open-outline", label: note.locked ? "Unlock note" : "Lock note", onPress: () => { setLockPin(""); setLockModal(note.locked ? "unlock" : "lock"); } },
     { group: "Share & export", icon: "share-outline", label: "Share", onPress: () => Share.share({ message: `# ${title || "Untitled"}\n\n${body}` }).catch(() => {}) },
     { group: "Share & export", icon: "document-text-outline", label: "Export Markdown", onPress: exportMarkdown },
-    { group: "View", icon: "book-outline", label: readingMode ? "Exit reading" : "Reading mode", selected: readingMode, onPress: () => { setReadingMode((v) => !v); setReadZoom(1); } },
-    { group: "View", icon: typewriter ? "contract" : "contract-outline", label: typewriter ? "Exit typewriter" : "Typewriter mode", selected: typewriter, onPress: () => setTypewriter((v) => !v) },
-    { group: "View", icon: "list", label: "Note outline", onPress: () => setOutlineOpen(true) },
+    { group: "Navigate & view", icon: "book-outline", label: readingMode ? "Exit reading" : "Reading mode", selected: readingMode, onPress: () => { setReadingMode((v) => !v); setReadZoom(1); } },
+    { group: "Navigate & view", icon: typewriter ? "contract" : "contract-outline", label: typewriter ? "Exit typewriter" : "Typewriter mode", selected: typewriter, onPress: () => setTypewriter((v) => !v) },
+    { group: "Navigate & view", icon: "list", label: "Note outline", onPress: () => setOutlineOpen(true) },
     { group: "Organize", icon: "color-palette-outline", label: "Page color", onPress: () => setShowMeta(true) },
     { group: "Share & export", icon: "document-outline", label: "Copy as plain text", onPress: () => { Clipboard.setStringAsync(`# ${title || "Untitled"}\n\n${body}`).catch(() => {}); success(); } },
     { group: "Share & export", icon: "clipboard-outline", label: "Paste as Markdown", onPress: async () => {
@@ -697,40 +704,29 @@ export default function NoteEditorScreen() {
     { group: "Share & export", icon: "document-outline", label: "Export HTML", onPress: () => exportHtml() },
     { group: "Share & export", icon: "logo-markdown", label: "Export Obsidian (.md)", onPress: () => exportObsidian() },
     ...(images.length > 0 ? [{ group: "Share & export" as const, icon: "archive-outline", label: "Export images (.zip)", onPress: () => exportImagesZip() }] : []),
-    { group: "Writing", icon: "time-outline", label: "Revision history", onPress: () => setShowHistory((v) => !v) },
-    { group: "View", icon: focusMode ? "scan-outline" : "scan", label: focusMode ? "Exit focus" : "Focus mode", selected: focusMode, onPress: () => setFocusMode((v) => !v) },
-    { group: "View", icon: "search", label: "Find in note", onPress: () => setFindOpen((v) => !v) },
-    { group: "View", icon: "arrow-back", label: "Previous note", onPress: () => stepNote(-1) },
-    { group: "View", icon: "arrow-forward", label: "Next note", onPress: () => stepNote(1) },
-    { group: "Manage", icon: note?.archivedAt ? "archive" : "archive-outline", label: note?.archivedAt ? "Unarchive" : "Archive", selected: !!note?.archivedAt, onPress: () => { store.archiveNote(id, !note?.archivedAt); success(); router.back(); } },
-    { group: "Manage", icon: note?.incognito ? "eye-off" : "eye-outline", label: note?.incognito ? "Incognito: on" : "Make incognito", selected: !!note?.incognito, onPress: () => { store.updateNote(id, { incognito: !note?.incognito }); success(); } },
-    { group: "Manage", icon: "trash-outline", label: "Move to Trash", danger: true, onPress: () => Alert.alert("Move to Trash?", "You can restore it later.", [
+    { group: "Writing tools", icon: "time-outline", label: "Revision history", onPress: () => setShowHistory((v) => !v) },
+    { group: "Navigate & view", icon: focusMode ? "scan-outline" : "scan", label: focusMode ? "Exit focus" : "Focus mode", selected: focusMode, onPress: () => setFocusMode((v) => !v) },
+    { group: "Navigate & view", icon: "search", label: "Find in note", onPress: () => setFindOpen((v) => !v) },
+    { group: "Navigate & view", icon: "arrow-back", label: "Previous note", onPress: () => stepNote(-1) },
+    { group: "Navigate & view", icon: "arrow-forward", label: "Next note", onPress: () => stepNote(1) },
+    { group: "Protect & manage", icon: note?.archivedAt ? "archive" : "archive-outline", label: note?.archivedAt ? "Unarchive" : "Archive", selected: !!note?.archivedAt, onPress: () => { store.archiveNote(id, !note?.archivedAt); success(); router.back(); } },
+    { group: "Protect & manage", icon: note?.incognito ? "eye-off" : "eye-outline", label: note?.incognito ? "Incognito: on" : "Make incognito", selected: !!note?.incognito, onPress: () => { store.updateNote(id, { incognito: !note?.incognito }); success(); } },
+    { group: "Protect & manage", icon: "trash-outline", label: "Move to Trash", danger: true, onPress: () => Alert.alert("Move to Trash?", "You can restore it later.", [
       { text: "Cancel", style: "cancel" },
       { text: "Trash", style: "destructive", onPress: () => { void persistAll().catch(() => {}); store.trashNote(id); success(); router.back(); } },
     ]) },
   ];
-  const menuGroups: MenuGroup[] = ["View", "Insert", "Writing", "Organize", "Share & export", "Manage"];
-  const hiddenMenuLabels = new Set([
-    "paragraph focus",
-    "paragraph focus: on",
-    "go to player",
-    "typewriter mode",
-    "exit typewriter",
-    "previous note",
-    "next note",
-    "lock note",
-    "unlock note",
-    "make incognito",
-    "incognito: on",
-    "export obsidian (.md)",
-    "widgets",
-    "attachments",
-    "photos",
-  ]);
+  const menuGroups: MenuGroup[] = [
+    "Capture & insert",
+    "Writing tools",
+    "Navigate & view",
+    "Organize",
+    "Share & export",
+    "Protect & manage",
+  ];
   const query = menuQuery.trim().toLowerCase();
   const visibleMenuItems: typeof menuItems = [];
   for (const item of menuItems) {
-    if (hiddenMenuLabels.has(item.label.toLowerCase())) continue;
     if (!query || item.label.toLowerCase().includes(query) || item.group.toLowerCase().includes(query)) visibleMenuItems.push(item);
   }
   const closeMenu = () => {

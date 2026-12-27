@@ -8,6 +8,7 @@ import { hashPasscode, newPinSalt } from "../lib/cryptoNotes";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useStore } from "../lib/useStore";
+import { store } from "../lib/store";
 import { useTheme, useHeaderInset } from "../lib/hooks";
 import { SortOption } from "../lib/types";
 import { useSnackbar } from "../components/Snackbar";
@@ -63,7 +64,6 @@ function ChoiceChip({ label, selected, onPress, t, children }: any) {
 
 export default function SettingsScreen() {
   const revision = useStore((state) => state.rev);
-  const store = useStore();
   const t = useTheme();
   const headerInset = useHeaderInset();
   useAllFonts(); // load every face so font-picker previews render correctly

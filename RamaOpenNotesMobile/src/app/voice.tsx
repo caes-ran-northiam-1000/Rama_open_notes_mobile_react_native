@@ -210,6 +210,7 @@ function BottomPlayer({ theme, playback }: { theme: Theme; playback: PlaybackSta
 }
 
 export default function VoiceMemos() {
+  const revision = useStore((state) => state.rev);
   const store = useStore();
   const theme = useTheme();
   const headerInset = useHeaderInset();
@@ -219,7 +220,7 @@ export default function VoiceMemos() {
   const playback = useSyncExternalStore(nowPlaying.subscribe, nowPlaying.get);
 
   // The note store mutates its arrays in place; rev is its stable change signal.
-  const allAudio = useMemo(() => collectAudio(store.notes ?? []), [store.rev]);
+  const allAudio = useMemo(() => collectAudio(store.notes ?? []), [revision]);
   const scopedAudio = useMemo(
     () => params.note ? allAudio.filter((row) => row.noteId === params.note) : allAudio,
     [allAudio, params.note],

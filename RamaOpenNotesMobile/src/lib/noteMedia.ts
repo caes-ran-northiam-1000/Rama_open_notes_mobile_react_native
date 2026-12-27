@@ -33,7 +33,7 @@ export function noteHasMedia(note: Note, kind: NoteMediaKind): boolean {
   if (note.files.some((file) => matchesFile(file, kind))) return true;
 
   const extension = (note.fileKind ?? "").replace(/^\./u, "").toLocaleLowerCase();
-  const primaryName = note.fileName ?? (extension ? \`primary.\${extension}\` : note.filePath ?? "");
+  const primaryName = note.fileName ?? (extension ? `primary.${extension}` : note.filePath ?? "");
   const primaryMime = (note.fileKind ?? "").includes("/") ? note.fileKind! : "";
   return matchesFile({ id: "primary", name: primaryName, path: note.filePath ?? "", mime: primaryMime, size: 0 }, kind);
 }

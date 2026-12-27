@@ -26,7 +26,7 @@ export function extractTasks(note: Note): Task[] {
     const match = TASK_LINE.exec(line);
     if (!match || !match[4].trim()) continue;
     tasks.push({
-      id: \`\${note.id}_\${tasks.length}\`,
+      id: `${note.id}_${tasks.length}`,
       noteId: note.id,
       text: match[4].trim(),
       completed: match[3].toLocaleLowerCase() === "x",
@@ -49,7 +49,7 @@ export function toggleTaskCompletion(note: Note, taskIndex: number): Note {
     if (currentIndex !== taskIndex) return line;
     changed = true;
     const newStatus = match[3].toLocaleLowerCase() === "x" ? " " : "x";
-    return \`\${match[1]}\${match[2]} [\${newStatus}] \${match[4]}\`;
+    return `${match[1]}${match[2]} [${newStatus}] ${match[4]}`;
   }).join("\n");
   return changed ? { ...note, body: newBody, updatedAt: Date.now() } : note;
 }

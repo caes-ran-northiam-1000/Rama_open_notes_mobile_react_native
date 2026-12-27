@@ -25,7 +25,7 @@ export function validateFolderName(
   const clean = normalizeFolderName(value);
   if (!clean) return "Enter a folder name.";
   if (clean.length > MAX_FOLDER_NAME_LENGTH) {
-    return \`Folder names must be \${MAX_FOLDER_NAME_LENGTH} characters or fewer.\`;
+    return `Folder names must be ${MAX_FOLDER_NAME_LENGTH} characters or fewer.`;
   }
   if (/[\u0000-\u001f\u007f]/u.test(clean) || /[\\/\\\\]/u.test(clean)) {
     return "Folder names cannot contain slashes or control characters.";

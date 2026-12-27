@@ -42,7 +42,7 @@ export function renderNoteLinks(text: string, notes: Note[]): string {
     const noteId = index.get(titleKey(noteTitle));
     if (!noteId) return match;
     const label = noteTitle.replace(/[\\[\]]/gu, "\\$&");
-    return \`[\${label}](rama-notes://note/\${encodeURIComponent(noteId)})\`;
+    return `[${label}](rama-notes://note/${encodeURIComponent(noteId)})`;
   });
 }
 

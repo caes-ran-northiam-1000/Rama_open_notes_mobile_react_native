@@ -62,6 +62,7 @@ function ChoiceChip({ label, selected, onPress, t, children }: any) {
 }
 
 export default function SettingsScreen() {
+  const revision = useStore((state) => state.rev);
   const store = useStore();
   const t = useTheme();
   const headerInset = useHeaderInset();
@@ -92,9 +93,9 @@ export default function SettingsScreen() {
     });
     return [...moods.entries()].sort((a, b) => b[1] - a[1]);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- store.rev is the change signal; store.notes mutates in place
-  }, [store.rev]);
+  }, [revision]);
   const folders = store.folderNames();
-  const activeNoteCount = React.useMemo(() => store.activeNotes().length, [store.rev]);
+  const activeNoteCount = React.useMemo(() => store.activeNotes().length, [revision]);
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>

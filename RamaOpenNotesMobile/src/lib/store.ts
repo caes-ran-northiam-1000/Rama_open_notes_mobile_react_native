@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import { saveImageToDisk, deleteFileIfLocal, deleteNoteArtifacts, noteArtifactPaths } from "./fileNotes";
 import { scheduleReminder, cancelReminder } from "./notifications";
-import { Note, Folder, NoteRevision, NoteWidget, Preferences, SortOption } from "./types";
+import { Note, Folder, NoteRevision, NoteWidget, Preferences, SortOption, NoteCollection, CollectionNote, MAX_NOTES_PER_COLLECTION, DEFAULT_COLLECTION_NAME } from "./types";
 import { uid } from "./id";
 import CryptoJS from "crypto-js";
 import { encryptField, decryptField, newPinSalt } from "./cryptoNotes.ts";
@@ -270,8 +270,50 @@ export class NoteStore {
           migratedRevs = true;
         }
       }
+      // migrate: change empty/white notes to blue
+      let migratedColors = false;
+      for (const n of this.notes) {
+        if (n.color === "" || n.color === "white") {
+          n.color = "blue";
+          migratedColors = true;
+        }
+      }
+      // migrate: create Default collection and migrate subNotes
+      let migratedCollections = false;
+      for (const n of this.notes) {
+        // Migrate existing subNotes to Default collection
+        if (n.subNotes && n.subNotes.length > 0 && (!n.collections || n.collections.length === 0)) {
+          const defaultCollection: NoteCollection = {
+            id: uid(),
+            name: DEFAULT_COLLECTION_NAME,
+            notes: n.subNotes.map((sn) => ({
+              id: sn.id,
+              title: sn.title,
+              content: sn.content,
+              createdAt: sn.createdAt,
+              updatedAt: sn.updatedAt,
+            })),
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          };
+          n.collections = [defaultCollection];
+          delete n.subNotes;
+          migratedCollections = true;
+        }
+        // Ensure Default collection exists for all notes
+        if (!n.collections || n.collections.length === 0) {
+          n.collections = [{
+            id: uid(),
+            name: DEFAULT_COLLECTION_NAME,
+            notes: [],
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          }];
+          migratedCollections = true;
+        }
+      }
       // migrate: move base64 images out of AsyncStorage onto disk (yield periodically)
-      let migrated = migratedRevs;
+      let migrated = migratedRevs || migratedColors || migratedCollections;
       let sinceYield = 0;
       for (const n of this.notes) {
         if (!n.images?.length) continue;
@@ -291,10 +333,11 @@ export class NoteStore {
       }
       if (migrated) this.markDirty(NOTES_KEY);
       if (migratedRevs) this.markDirty(REVISIONS_KEY);
+      if (migratedColors) this.markDirty(NOTES_KEY);
       if (foldersMigrated) this.markDirty(FOLDERS_KEY);
       if (prefsMigrated) this.markDirty(PREFS_KEY);
       if (notesMigrated) this.markDirty(NOTES_KEY);
-      if (migrated || migratedRevs || foldersMigrated || prefsMigrated || notesMigrated || expired.length) await this.flushPersist();
+      if (migrated || migratedRevs || migratedColors || foldersMigrated || prefsMigrated || notesMigrated || expired.length) await this.flushPersist();
   }
 
   /** Debounced persist — coalesces rapid edits into one write per key. */
@@ -496,9 +539,19 @@ export class NoteStore {
     const now = Date.now();
     const note: Note = {
       id: uid(), title: "", body: "", widgets: [], folder: partial.folder ?? this.prefs.defaultFolder,
-      color: "", images: [], files: [], remindAt: null, locked: false, pinHash: "", pinSalt: "", pinned: false, createdAt: now, updatedAt: now,
+      color: partial.color ?? "blue", images: [], files: [], remindAt: null, locked: false, pinHash: "", pinSalt: "", pinned: false, createdAt: now, updatedAt: now,
       deletedAt: null, archivedAt: null, ...partial, tags: normalizeTags(partial.tags ?? []),
     };
+    // Ensure Default collection exists
+    if (!note.collections || note.collections.length === 0) {
+      note.collections = [{
+        id: uid(),
+        name: DEFAULT_COLLECTION_NAME,
+        notes: [],
+        createdAt: now,
+        updatedAt: now,
+      }];
+    }
     this.notes.unshift(note);
     this.persist(); this.emit();
     return note;
@@ -539,6 +592,167 @@ export class NoteStore {
     const n = this.notes[i];
     if (this.touchesReminderSettings(safePatch)) this.reconcileReminder(n);
     this.persist(); this.emit();
+  }
+
+  /** Sub-note CRUD operations */
+  addSubNote(parentId: string, title: string, content: string = ""): string {
+    const parent = this.note(parentId);
+    if (!parent) return "";
+    const newSubNote = {
+      id: uid(),
+      title,
+      content,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    const subNotes = parent.subNotes ?? [];
+    this.updateNote(parentId, { subNotes: [...subNotes, newSubNote] }, { touch: true });
+    return newSubNote.id;
+  }
+
+  updateSubNote(parentId: string, subNoteId: string, patch: Partial<{ title: string; content: string }>) {
+    const parent = this.note(parentId);
+    if (!parent || !parent.subNotes) return;
+    const subNotes = parent.subNotes.map((sn) => {
+      if (sn.id === subNoteId) {
+        return { ...sn, ...patch, updatedAt: Date.now() };
+      }
+      return sn;
+    });
+    this.updateNote(parentId, { subNotes }, { touch: true });
+  }
+
+  deleteSubNote(parentId: string, subNoteId: string) {
+    const parent = this.note(parentId);
+    if (!parent || !parent.subNotes) return;
+    const subNotes = parent.subNotes.filter((sn) => sn.id !== subNoteId);
+    this.updateNote(parentId, { subNotes }, { touch: true });
+  }
+
+  getSubNotes(parentId: string) {
+    const parent = this.note(parentId);
+    return parent?.subNotes ?? [];
+  }
+
+  /** Collection CRUD operations */
+  addCollection(parentId: string, name: string): string {
+    const parent = this.note(parentId);
+    if (!parent) return "";
+    const newCollection: NoteCollection = {
+      id: uid(),
+      name: name.trim(),
+      notes: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    const collections = parent.collections ?? [];
+    this.updateNote(parentId, { collections: [...collections, newCollection] }, { touch: true });
+    return newCollection.id;
+  }
+
+  ensureDefaultCollection(parentId: string): string {
+    const parent = this.note(parentId);
+    if (!parent) return "";
+    const collections = parent.collections ?? [];
+    const defaultCollection = collections.find((c) => c.name === DEFAULT_COLLECTION_NAME);
+    if (defaultCollection) return defaultCollection.id;
+
+    const newDefaultCollection: NoteCollection = {
+      id: uid(),
+      name: DEFAULT_COLLECTION_NAME,
+      notes: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    this.updateNote(parentId, { collections: [...collections, newDefaultCollection] }, { touch: true });
+    return newDefaultCollection.id;
+  }
+
+  renameCollection(parentId: string, collectionId: string, name: string) {
+    const parent = this.note(parentId);
+    if (!parent || !parent.collections) return;
+    const collections = parent.collections.map((c) => {
+      if (c.id === collectionId) {
+        return { ...c, name: name.trim(), updatedAt: Date.now() };
+      }
+      return c;
+    });
+    this.updateNote(parentId, { collections }, { touch: true });
+  }
+
+  deleteCollection(parentId: string, collectionId: string) {
+    const parent = this.note(parentId);
+    if (!parent || !parent.collections) return;
+    const collection = parent.collections.find((c) => c.id === collectionId);
+    if (collection?.name === DEFAULT_COLLECTION_NAME) return; // Cannot delete Default collection
+    const collections = parent.collections.filter((c) => c.id !== collectionId);
+    this.updateNote(parentId, { collections }, { touch: true });
+  }
+
+  addNoteToCollection(parentId: string, collectionId: string, title: string, content: string = ""): string {
+    const parent = this.note(parentId);
+    if (!parent || !parent.collections) return "";
+    const collection = parent.collections.find((c) => c.id === collectionId);
+    if (!collection) return "";
+    if (collection.notes.length >= MAX_NOTES_PER_COLLECTION) return "";
+
+    const newNote: CollectionNote = {
+      id: uid(),
+      title: title.trim(),
+      content: content.trim(),
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+
+    const collections = parent.collections.map((c) => {
+      if (c.id === collectionId) {
+        return { ...c, notes: [...c.notes, newNote], updatedAt: Date.now() };
+      }
+      return c;
+    });
+    this.updateNote(parentId, { collections }, { touch: true });
+    return newNote.id;
+  }
+
+  updateCollectionNote(parentId: string, collectionId: string, noteId: string, patch: Partial<{ title: string; content: string }>) {
+    const parent = this.note(parentId);
+    if (!parent || !parent.collections) return;
+    const collections = parent.collections.map((c) => {
+      if (c.id === collectionId) {
+        const notes = c.notes.map((n) => {
+          if (n.id === noteId) {
+            return { ...n, ...patch, updatedAt: Date.now() };
+          }
+          return n;
+        });
+        return { ...c, notes, updatedAt: Date.now() };
+      }
+      return c;
+    });
+    this.updateNote(parentId, { collections }, { touch: true });
+  }
+
+  deleteCollectionNote(parentId: string, collectionId: string, noteId: string) {
+    const parent = this.note(parentId);
+    if (!parent || !parent.collections) return;
+    const collections = parent.collections.map((c) => {
+      if (c.id === collectionId) {
+        const notes = c.notes.filter((n) => n.id !== noteId);
+        return { ...c, notes, updatedAt: Date.now() };
+      }
+      return c;
+    });
+    this.updateNote(parentId, { collections }, { touch: true });
+  }
+
+  getCollections(parentId: string): NoteCollection[] {
+    const parent = this.note(parentId);
+    return parent?.collections ?? [];
+  }
+
+  getCollection(parentId: string, collectionId: string): NoteCollection | undefined {
+    const parent = this.note(parentId);
+    return parent?.collections?.find((c) => c.id === collectionId);
   }
 
   bulkUpdateNotes(ids: readonly string[], patch: Partial<Note>, opts: { touch?: boolean } = {}): number {

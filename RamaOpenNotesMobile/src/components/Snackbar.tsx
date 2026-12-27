@@ -65,11 +65,11 @@ export function SnackbarProvider({ children }: { children: React.ReactNode }) {
     <Ctx.Provider value={{ show }}>
       {children}
       {visible && (
-        <Animated.View style={[styles.bar, { backgroundColor: t.dark ? "#E2E8F0" : "#0F172A", opacity, bottom: Math.max(bottomInset, 12) + 12 }]}>
+        <Animated.View style={[styles.bar, { backgroundColor: t.dark ? "#E2E8F0" : "#2A2A3A", opacity, bottom: Math.max(bottomInset, 12) + 12 }]}>
           <Text
             accessibilityRole="alert"
             accessibilityLiveRegion="polite"
-            style={{ color: t.dark ? "#0F172A" : "#F8FAFC", fontSize: 14, flex: 1 }}
+            style={{ color: t.dark ? "#0F172A" : "#FFFFFF", fontSize: 14, flex: 1 }}
           >
             {msg}
           </Text>

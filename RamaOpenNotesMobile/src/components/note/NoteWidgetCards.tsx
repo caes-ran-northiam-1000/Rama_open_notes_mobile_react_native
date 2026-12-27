@@ -101,14 +101,14 @@ export function LinkCard({ url, t }: { url: string; t: WidgetTheme }) {
 
 export function CodeCard({ code, lang, t }: { code: string; lang: string; t: WidgetTheme }) {
   return (
-    <View style={{ backgroundColor: "#0F172A", borderRadius: 12, marginVertical: 6, overflow: "hidden" }}>
-      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#1E293B" }}>
-        <Text style={{ color: "#94A3B8", fontSize: 10, fontWeight: "700", letterSpacing: 0.8, flex: 1 }}>{(lang || "code").toUpperCase()}</Text>
+    <View style={{ backgroundColor: "#2A2A3A", borderRadius: 12, marginVertical: 6, overflow: "hidden" }}>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#3A3A4A" }}>
+        <Text style={{ color: "#9CA3AF", fontSize: 10, fontWeight: "700", letterSpacing: 0.8, flex: 1 }}>{(lang || "code").toUpperCase()}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Copy code" onPress={() => Clipboard.setStringAsync(code).catch(() => {})} hitSlop={8} style={{ padding: 4 }}>
-          <Ionicons name="copy-outline" size={15} color="#94A3B8" />
+          <Ionicons name="copy-outline" size={15} color="#9CA3AF" />
         </Pressable>
       </View>
-      <Text style={{ color: "#E2E8F0", fontFamily: "Menlo", fontSize: 13, lineHeight: 19, padding: 12 }} selectable>{code || " "}</Text>
+      <Text style={{ color: "#FFFFFF", fontFamily: "Menlo", fontSize: 13, lineHeight: 19, padding: 12 }} selectable>{code || " "}</Text>
     </View>
   );
 }

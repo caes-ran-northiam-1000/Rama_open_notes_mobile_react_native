@@ -22,8 +22,8 @@ export const GRAPHITE_MODE_THEME: ShellTheme = {
   name: "Graphite",
   mode: "dark",
   colors: {
-    window: "#202124", sidebar: "#181A1D", card: "#2B2E33", border: "#3A3D43",
-    text: "#F3F4F6", muted: "#A1A1AA", accent: "#60A5FA",
+    window: "#1E1E2E", sidebar: "#252535", card: "#2A2A3A", border: "#3A3A4A",
+    text: "#FFFFFF", muted: "#9CA3AF", accent: "#3B82F6",
   },
 };
 

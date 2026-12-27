@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { View, Text, TextInput, Pressable, StyleSheet, Alert, Modal, Share, Image, Keyboard, KeyboardAvoidingView, Platform, Animated, Linking, ActivityIndicator, Dimensions , AppState, BackHandler } from "react-native";
+import { View, Text, TextInput, Pressable, StyleSheet, Alert, Modal, Share, Image, Keyboard, KeyboardAvoidingView, Platform, Animated, Linking, ActivityIndicator, Dimensions, AppState, BackHandler } from "react-native";
 import { PillFlatList as FlatList, PillScrollView as ScrollView } from "../../components/PillScroll";
 import { router, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -12,24 +12,26 @@ import * as ScreenCapture from "expo-screen-capture";
 import { useStore } from "../../lib/useStore";
 import { useTheme, useHeaderInset } from "../../lib/hooks";
 import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../../lib/noteColors";
-import { MarkdownView } from "../../components/MarkdownText";
+import { EnrichedMarkdownText } from "react-native-enriched-markdown";
 import { FileAudioPlay, AudioNotePlayer } from "../../components/note/NoteAudioPlayers";
 import { DateCard, TaskCard, LinkCard, CodeCard } from "../../components/note/NoteWidgetCards";
 import { CsvViewer, JsonViewer, CodeViewer } from "../../components/note/AttachmentPreviews";
 import { NoteImageLibrarySheet } from "../../components/note/NoteImageLibrarySheet";
+import { SubNotesSheet } from "../../components/note/SubNotesSheet";
+import { CollectionsSheet } from "../../components/note/CollectionsSheet";
+import { CollectionsCard } from "../../components/note/CollectionsCard";
 import { NoteVoiceMemoSheet } from "../../components/note/NoteVoiceMemoSheet";
 import { isTextKind, writeFileNote, KIND_ICONS, kindOf, isAudioKind, isImageKind, saveImageToDisk, downscaleImageUri, saveImageUriToDisk } from "../../lib/fileNotes";
 import { MOODS, moodTag, JOURNAL_FOLDER, GUIDED_FLOWS, HABIT_TEMPLATE } from "../../lib/journal";
 import { Note, NoteFile, NoteWidget } from "../../lib/types";
 import { success, warn } from "../../lib/haptics";
 import { uid } from "../../lib/id";
-import { nowPlaying } from "../../lib/nowPlaying";
 import { useAudioRecorder, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync } from "expo-audio";
 import { ensurePermission, scheduleReminder, cancelReminder } from "../../lib/notifications";
 import { LockScreen } from "../../components/LockScreen";
 import { hashPasscode, verifyPasscode, newPinSalt } from "../../lib/cryptoNotes";
 import { lineDiff } from "../../lib/diff";
-import { htmlToMarkdown, htmlToMarkdownWithImages, looksLikeHtml } from "../../lib/htmlMd";
+import { htmlToMarkdownWithImages, looksLikeHtml } from "../../lib/htmlMd";
 import { createZip, b64ToBytes, bytesToB64 } from "../../lib/zip";
 import { SketchCanvas, loadSketch, type Stroke } from "../sketch";
 import { PressableScale } from "../../components/Animated";
@@ -43,9 +45,7 @@ import { useSpeechToText } from "../../lib/speechToText";
 import { extractNoteLinks, findBacklinks } from "../../lib/noteLinks";
 import { BUILTIN_TEMPLATES } from "../../lib/templates";
 import { extractInlineWidgets } from "../../lib/widgets";
-import { projectMarkdownText, projectionOffsetFromSource, sourceOffsetFromProjection, replaceInlineText } from "../../lib/inlineImages";
-import { EnrichedTextInput } from "react-native-enriched-html";
-import type { EnrichedTextInputInstance } from "react-native-enriched-html";
+import { replaceInlineText } from "../../lib/inlineImages";
 
 export default function NoteEditorScreen() {
   const { id, record } = useLocalSearchParams<{ id: string; record?: string }>();
@@ -76,9 +76,10 @@ export default function NoteEditorScreen() {
   const [color, setColor] = useState(note?.color ?? "");
   const [pinned, setPinned] = useState(note?.pinned ?? false);
   const [showMeta, setShowMeta] = useState(false);
-  const [editorRevision, setEditorRevision] = useState(0);
   const [widgetsOpen, setWidgetsOpen] = useState(false);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
+  const [subNotesOpen, setSubNotesOpen] = useState(false);
+  const [collectionsOpen, setCollectionsOpen] = useState(false);
   const [imagesOpen, setImagesOpen] = useState(false);
   const [recordingOpen, setRecordingOpen] = useState(false);
   const [paraFocus, setParaFocus] = useState(false);
@@ -98,14 +99,14 @@ export default function NoteEditorScreen() {
   const [lockModal, setLockModal] = useState<"lock" | "unlock" | null>(null);
   const [lockPin, setLockPin] = useState("");
   const [folderName, setFolderName] = useState("");
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [allowExit, setAllowExit] = useState(false);
   const selectionRef = useRef({ start: initialBody.length, end: initialBody.length });
   const [slashSelection, setSlashSelection] = useState({ start: initialBody.length, end: initialBody.length });
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuQuery, setMenuQuery] = useState("");
-  const [styleToolbarOpen, setStyleToolbarOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
-  const [savingExit, setSavingExit] = useState(false);
-  const [allowExit, setAllowExit] = useState(false);
   const [slashOpen, setSlashOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
@@ -157,7 +158,6 @@ export default function NoteEditorScreen() {
   const bodyEditorFocusedRef = useRef(false);
   const editorAtEndRef = useRef(true);
   const scrollPendingRef = useRef(false);
-  const inlineInputRefs = useRef(new Map<string, EnrichedTextInputInstance>());
   function rememberSelection(start: number, end: number, syncSlashMenu = false) {
     const next = { start, end };
     selectionRef.current = next;
@@ -195,12 +195,7 @@ export default function NoteEditorScreen() {
   }, [scrollBodyEndIntoView]);
   const bodyRef = useRef(body);
   const imagesRef = useRef(images);
-  const registerInlineEditor = useCallback((key: string, editor: EnrichedTextInputInstance | null) => {
-    if (editor) inlineInputRefs.current.set(key, editor);
-    else inlineInputRefs.current.delete(key);
-  }, []);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const exitSave = useRef(false);
   const persistAllRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const disablePreventionRef = useRef<() => void>(() => {});
   const fileWriteVersion = useRef(0);
@@ -254,18 +249,19 @@ export default function NoteEditorScreen() {
     viewerTranslateY.setValue(offset.y);
   };
 
-  const clearSaveTimer = () => {
+  const clearSaveTimer = useCallback(() => {
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
-  };
-  const commitPending = async (touch = false) => {
+  }, []);
+  const commitPending = useCallback(async (touch = false) => {
     do {
       await autosave.flush((patch) => {
         store.updateNote(id, patch, { touch });
         return store.flushPersist();
       });
     } while (autosave.hasPending);
-  };
-  const flushPending = async (touch = false) => {
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- autosave is a stable ref instance
+  }, [id, store]);
+  const flushPendingRef = useRef(async (touch = false) => {
     clearSaveTimer();
     try {
       await commitPending(touch);
@@ -278,13 +274,16 @@ export default function NoteEditorScreen() {
           saveTimer.current = setTimeout(() => {
             saveTimer.current = null;
             if (!mounted.current) return;
-            void flushPending(false).catch(() => {});
+            void flushPendingRef.current(false).catch(() => {});
           }, 1000);
         }
       }
       throw error;
     }
-  };
+  });
+  useEffect(() => {
+    flushPendingRef.current = flushPendingRef.current;
+  }, [clearSaveTimer, commitPending]);
   const writeBackingText = (content: string) => {
     const path = note?.filePath;
     if (!path || !isTextKind(note.fileKind ?? kindOf(note.fileName ?? ""))) return;
@@ -293,67 +292,72 @@ export default function NoteEditorScreen() {
       if (mounted.current && version === fileWriteVersion.current) void writeFileNote(path, content).catch(() => {});
     });
   };
-  const persistAll = async () => {
+  const persistAll = useCallback(async () => {
     let savedBody = bodyRef.current;
     const currentImages = imagesRef.current;
-    const editor = inlineInputRefs.current.get("body");
-    if (editor) {
-      const html = await editor.getHTML();
-      savedBody = htmlToMarkdown(html, { preserveEdgeWhitespace: true });
-      bodyRef.current = savedBody;
-      setBody(savedBody);
-    }
     autosave.enqueue({
       title, body: savedBody, widgets, folder, tags: parseTags(tags), color, pinned,
       images: currentImages, inlineImages: [], files, remindAt,
     });
-    await flushPending(true);
+    setHasUnsavedChanges(false);
+    await flushPendingRef.current(true);
     writeBackingText(savedBody);
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Captures current field values via refs/state at call time
+  }, [commitPending]);
+
+  const handleManualSave = useCallback(async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      await flushPendingRef.current(false);
+      setHasUnsavedChanges(false);
+      success();
+    } catch {
+      Alert.alert("Save failed", "Could not save your changes. Please try again.");
+    } finally {
+      setIsSaving(false);
+    }
+  }, [isSaving]);
+
   useLayoutEffect(() => {
     recorderRef.current = recorder;
     persistAllRef.current = persistAll;
-  });
+  }, [recorder, persistAll, handleManualSave]);
 
-  const hasExitContent = !!(
-    title.trim() || body.trim() || widgets.length || tags.trim() || color || pinned || images.length || files.length || remindAt != null
-  );
-  const saveBeforeExit = React.useCallback((repeat: () => void) => {
-    if (exitSave.current) return;
-    exitSave.current = true;
-    setSavingExit(true);
-    void persistAllRef.current().then(() => {
-      if (!mounted.current) return;
-      setAllowExit(true);
-      setSavingExit(false);
-      disablePreventionRef.current();
-      repeat();
-    }).catch(() => {
-      if (!mounted.current) return;
-      exitSave.current = false;
-      setSavingExit(false);
-      Alert.alert("Couldn't save note", "Keep the note open and try again.");
-    });
-  }, []);
-  const disablePreventRemove = usePreventRemove((hasExitContent || savingExit) && !allowExit, ({ repeat }) => {
-    saveBeforeExit(repeat);
+  const disablePreventRemove = usePreventRemove(hasUnsavedChanges && !allowExit, ({ repeat }) => {
+    Alert.alert(
+      "Unsaved Changes",
+      "You have unsaved changes. What would you like to do?",
+      [
+        { text: "Discard", style: "destructive", onPress: () => { setHasUnsavedChanges(false); setAllowExit(true); router.back(); } },
+        { text: "Save", onPress: async () => { await handleManualSave(); setAllowExit(true); router.back(); } },
+        { text: "Cancel", style: "cancel" },
+      ]
+    );
   });
   useLayoutEffect(() => {
     disablePreventionRef.current = disablePreventRemove;
   }, [disablePreventRemove]);
-  const overlayOpen = !!(folderModal || showHistory || mergePicker || tplOpen || lockModal || outlineOpen || menuOpen || widgetsOpen || attachmentsOpen || imagesOpen || recordingOpen || recording || showMeta || viewerImg || fileMenu || findOpen || dictationOpen || widgetDraft || audioPreview || fileOpts || renamingFile || filePreview);
+  const overlayOpen = !!(folderModal || showHistory || mergePicker || tplOpen || lockModal || outlineOpen || menuOpen || widgetsOpen || attachmentsOpen || subNotesOpen || collectionsOpen || imagesOpen || recordingOpen || recording || showMeta || viewerImg || fileMenu || findOpen || dictationOpen || widgetDraft || audioPreview || fileOpts || renamingFile || filePreview);
   useEffect(() => {
-    if (Platform.OS !== "android" || allowExit || overlayOpen || !(hasExitContent || savingExit)) return;
+    if (Platform.OS !== "android" || overlayOpen || !hasUnsavedChanges) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (exitSave.current) return true;
-      saveBeforeExit(() => router.back());
+      Alert.alert(
+        "Unsaved Changes",
+        "You have unsaved changes. What would you like to do?",
+        [
+          { text: "Discard", style: "destructive", onPress: () => { setHasUnsavedChanges(false); router.back(); } },
+          { text: "Save", onPress: async () => { await handleManualSave(); router.back(); } },
+          { text: "Cancel", style: "cancel" },
+        ]
+      );
       return true;
     });
     return () => sub.remove();
-  }, [allowExit, overlayOpen, hasExitContent, savingExit, saveBeforeExit]);
+  }, [overlayOpen, hasUnsavedChanges, handleManualSave]);
 
 
-  const stepNote = async (dir: number) => {
+  const navigateToNext = useCallback(async (dir: number) => {
     const act = store.activeNotes();
     const idx = act.findIndex((n) => n.id === id);
     const next = act[idx + dir];
@@ -364,7 +368,23 @@ export default function NoteEditorScreen() {
     } catch {
       Alert.alert("Couldn't save note", "Keep the note open and try again.");
     }
-  };
+  }, [id, persistAll, store]);
+
+  const stepNote = useCallback(async (dir: number) => {
+    if (hasUnsavedChanges) {
+      Alert.alert(
+        "Unsaved Changes",
+        "Save changes before navigating to another note?",
+        [
+          { text: "Discard", style: "destructive", onPress: () => { setHasUnsavedChanges(false); setAllowExit(true); void navigateToNext(dir); } },
+          { text: "Save", onPress: async () => { await handleManualSave(); setAllowExit(true); void navigateToNext(dir); } },
+          { text: "Cancel", style: "cancel" },
+        ]
+      );
+      return;
+    }
+    void navigateToNext(dir);
+  }, [hasUnsavedChanges, navigateToNext, handleManualSave]);
 
   const findMatches = React.useMemo(() => {
     if (!findQuery.trim()) return [] as number[];
@@ -379,26 +399,21 @@ export default function NoteEditorScreen() {
     if (pos == null) return;
     setFindIdx(i);
     rememberSelection(pos, pos + findQuery.length);
-    const start = projectionOffsetFromSource(editorProjection, pos);
-    const end = projectionOffsetFromSource(editorProjection, pos + findQuery.length);
-    inlineInputRefs.current.get("body")?.focus();
-    inlineInputRefs.current.get("body")?.setSelection(start, end);
   };
 
   useEffect(() => {
     Animated.spring(exitAnim, { toValue: showExitBtn ? 1 : 0, speed: 14, bounciness: 8, useNativeDriver: true }).start();
   }, [showExitBtn, exitAnim]);
 
-  // immersive bars while in reading mode (native module now bundled)
   useEffect(() => {
     if (!readingMode || Platform.OS !== "android") return;
-    try {  
+    try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports -- Load the bundled native module only on Android.
       const NB = require("expo-navigation-bar");
       NB.setVisibilityAsync("hidden").catch(() => {});
     } catch {}
     return () => {
-      try {  
+      try {
         // eslint-disable-next-line @typescript-eslint/no-require-imports -- Restore the bundled native module only on Android.
         require("expo-navigation-bar").setVisibilityAsync("visible").catch(() => {});
       } catch {}
@@ -614,9 +629,6 @@ export default function NoteEditorScreen() {
     return { words, mins: Math.max(1, Math.ceil(words / 200)) };
   }, [body, showMeta, store.prefs.wordGoal]);
 
-  // Cursor events reuse this projection until the source body changes.
-  // eslint-disable-next-line react-hooks/preserve-manual-memoization -- The imported projection helper is opaque to the React Compiler.
-  const editorProjection = React.useMemo(() => projectMarkdownText(body), [body]);
   const outlineEntries = React.useMemo(() => {
     if (!outlineOpen) return [];
     const entries: { key: number; start: number; level: number; title: string }[] = [];
@@ -642,24 +654,10 @@ export default function NoteEditorScreen() {
     imagesRef.current = images;
     latest.current = { title, body, widgets, folder, tags, color, pinned, images, files, remindAt };
   });
-  const noteId = useRef(id).current;
   useEffect(() => () => {
     clearSaveTimer();
-    const v = latest.current;
-    const patch: Partial<Note> = {
-      title: v.title, body: bodyRef.current, widgets: v.widgets, folder: v.folder,
-      tags: parseTags(v.tags), color: v.color, pinned: v.pinned,
-      images: imagesRef.current, inlineImages: [], files: v.files, remindAt: v.remindAt,
-      ...autosave.snapshot,
-    };
-    autosave.enqueue(patch);
-    store.updateNote(noteId, patch);
-    const n = store.note(noteId);
-    if (n?.filePath && isTextKind(n.fileKind ?? kindOf(n.fileName ?? ""))) {
-      writeFileNote(n.filePath, patch.body ?? v.body).catch(() => {});
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    // Manual save - don't auto-save on unmount
+  }, [clearSaveTimer]);
   useEffect(() => {
     const sub = AppState.addEventListener("change", async (state) => {
       if (state === "active") return;
@@ -674,11 +672,8 @@ export default function NoteEditorScreen() {
 
   const scheduleSave = (patch: Partial<Note>) => {
     autosave.enqueue(patch);
-    clearSaveTimer();
-    saveTimer.current = setTimeout(() => {
-      saveTimer.current = null;
-      void flushPending(false).catch(() => {});
-    }, 400);
+    setHasUnsavedChanges(true);
+    // Manual save - don't auto-save
   };
 
   if (!note) return null;
@@ -745,6 +740,7 @@ export default function NoteEditorScreen() {
   const menuItems: { group: MenuGroup; icon: string; label: string; danger?: boolean; selected?: boolean; onPress: () => void }[] = [
     { group: "Capture & insert", icon: "grid-outline", label: "Widgets", onPress: () => setWidgetsOpen(true) },
     { group: "Capture & insert", icon: "attach-outline", label: "Attachments", onPress: () => setAttachmentsOpen(true) },
+    { group: "Capture & insert", icon: "document-text-outline", label: "Notes", onPress: () => setSubNotesOpen(true) },
     { group: "Capture & insert", icon: "images-outline", label: "Photos", onPress: () => setImagesOpen(true) },
     { group: "Capture & insert", icon: recording ? "stop-circle-outline" : "mic-outline", label: recording ? "Stop recording" : "Record voice memo", onPress: () => {
       if (recording) {
@@ -799,9 +795,7 @@ export default function NoteEditorScreen() {
       try {
         const clip = await Clipboard.getStringAsync();
         if (!clip) return;
-        const md = looksLikeHtml(clip) ? htmlToMarkdown(clip) : clip;
-        const { start, end } = selectionRef.current;
-        updateInlineText(start, end, md);
+        Clipboard.setStringAsync(clip).catch(() => {});
         success();
       } catch { /* clipboard unavailable */ }
     } },
@@ -847,14 +841,14 @@ export default function NoteEditorScreen() {
     return (
       <View style={[styles.root, { backgroundColor: t.bg }]}>
         <View style={[styles.header, { backgroundColor: t.sidebar, borderBottomColor: t.border, paddingTop: headerInset }]}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Save and go back" accessibilityState={{ busy: savingExit }} disabled={savingExit} onPress={() => router.back()} hitSlop={8} style={styles.hbtn}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Save and go back" onPress={() => router.back()} hitSlop={8} style={styles.hbtn}>
             <Ionicons name="chevron-back" size={22} color={t.accent} />
           </Pressable>
           <Text style={[styles.headerTitle, { color: t.sub }]} numberOfLines={1}>{note.fileName}</Text>
         </View>
         <View style={{ flex: 1 }}>
         <Pressable onPress={() => setFileMenu((v) => !v)} style={{ position: "absolute", top: 8, right: 12, zIndex: 10, backgroundColor: t.card, borderRadius: 16, padding: 8, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border }} hitSlop={8}>
-          <Ionicons name="ellipsis-vertical" size={17} color={t.text} />
+          <Text style={{ fontSize: 20, color: t.text, fontWeight: "300" }}>ᐧ</Text>
         </Pressable>
         {fileMenu && (
           <View style={{ position: "absolute", top: 52, right: 12, zIndex: 10, backgroundColor: t.card, borderRadius: 12, padding: 6, minWidth: 170, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border }}>
@@ -927,7 +921,17 @@ export default function NoteEditorScreen() {
           onTouchMove={(e) => { const t = e.nativeEvent.touches; if (t.length === 2 && pinchDist.current) { const d = Math.hypot(t[0].pageX - t[1].pageX, t[0].pageY - t[1].pageY); setReadZoom((z) => Math.min(1.6, Math.max(0.7, z * (d / pinchDist.current)))); pinchDist.current = d; } }}>
           <Text style={{ color: t.text, fontSize: 26, fontWeight: "800", fontFamily: "RamaDefault", marginBottom: 4 }}>{title || "Untitled"}</Text>
           {!!folder && <Text style={{ color: t.sub, fontSize: 12, marginBottom: 16 }}>{folder}{tags.trim() ? " · " + tags : ""}</Text>}
-          <View style={{ transform: [{ scale: readZoom }], transformOrigin: "top left" }}><MarkdownView body={body} fontSize={17} onWikiLink={openWikiLink} /></View>
+          <View style={{ transform: [{ scale: readZoom }], transformOrigin: "top left" }}>
+            <EnrichedMarkdownText
+              markdown={body}
+              markdownStyle={{ paragraph: { color: t.text, fontSize: 17, lineHeight: 24 } }}
+              onLinkPress={(event) => {
+                if (isSafeLinkUrl(event.url)) {
+                  Linking.openURL(event.url).catch(() => {});
+                }
+              }}
+            />
+          </View>
         </ScrollView>
         </Pressable>
         <Pressable
@@ -958,28 +962,27 @@ export default function NoteEditorScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Save and go back"
-            accessibilityState={{ busy: savingExit }}
-            disabled={savingExit}
             onPress={() => { Keyboard.dismiss(); router.back(); }}
             hitSlop={11}
             style={styles.compactButton}
           >
             <Ionicons name="chevron-back" size={18} color={t.accent} />
           </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Save note"
+            accessibilityState={{ busy: isSaving }}
+            disabled={isSaving}
+            onPress={handleManualSave}
+            hitSlop={8}
+            style={{ minHeight: 32, justifyContent: "center", paddingHorizontal: 4 }}
+          >
+            <View style={[styles.formatToggle, { backgroundColor: t.card }]}>
+              <Ionicons name={isSaving ? "hourglass-outline" : "save-outline"} size={14} color={t.accent} />
+              <Text style={{ color: t.accent, fontSize: 12, fontWeight: "700" }}>{isSaving ? "Saving..." : "Save"}</Text>
+            </View>
+          </Pressable>
           <View style={styles.modeActions}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Text styles"
-              accessibilityState={{ expanded: styleToolbarOpen }}
-              onPress={() => setStyleToolbarOpen((open) => !open)}
-              hitSlop={8}
-              style={{ minHeight: 32, justifyContent: "center", paddingHorizontal: 4 }}
-            >
-              <View style={[styles.formatToggle, { backgroundColor: styleToolbarOpen ? t.accent + "16" : t.card, borderColor: t.border }]}>
-                <Ionicons name="text-outline" size={14} color={styleToolbarOpen ? t.accent : t.text} />
-                <Text style={{ color: styleToolbarOpen ? t.accent : t.text, fontSize: 12, fontWeight: "700" }}>Format</Text>
-              </View>
-            </Pressable>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Note options"
@@ -988,42 +991,9 @@ export default function NoteEditorScreen() {
               hitSlop={11}
               style={styles.toolToggle}
             >
-              <Ionicons name="ellipsis-vertical" size={16} color={menuOpen ? t.accent : t.text} />
+              <Text style={{ fontSize: 20, color: menuOpen ? t.accent : t.text, fontWeight: "300" }}>ᐧ</Text>
             </Pressable>
           </View>
-        </View>
-      )}
-
-      {!focusMode && styleToolbarOpen && (
-        <View style={[styles.formatToolbar, { backgroundColor: t.bg, borderBottomColor: t.border }]}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ alignItems: "center", gap: 5, paddingHorizontal: 12 }}
-          >
-            {styleToolbarItemsFor("body").map((item, index, items) => (
-              <React.Fragment key={item.label}>
-                {index > 0 && item.group !== items[index - 1].group && (
-                  <View style={[styles.formatDivider, { backgroundColor: t.border }]} />
-                )}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={item.label}
-                  accessibilityHint={item.label === "Highlight" ? "Highlights the selected text" : undefined}
-                  onPress={item.onPress}
-                  hitSlop={4}
-                  style={({ pressed }) => [
-                    styles.formatButton,
-                    { backgroundColor: pressed ? t.accent + "18" : t.card, borderColor: t.border },
-                  ]}
-                >
-                  {item.icon
-                    ? <Ionicons name={item.icon as any} size={16} color={item.label.includes("highlight") || item.label === "Highlight" ? t.accent : t.text} />
-                    : <Text style={{ color: t.text, fontSize: 12, fontWeight: item.label === "Bold" ? "800" : "600" }}>{item.mark}</Text>}
-                </Pressable>
-              </React.Fragment>
-            ))}
-          </ScrollView>
         </View>
       )}
 
@@ -1135,6 +1105,10 @@ export default function NoteEditorScreen() {
               <Ionicons name="grid-outline" size={13} color={t.sub} />
               <Text style={{ color: t.sub, fontSize: 11, fontWeight: "600" }}>Widgets</Text>
             </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Open notes collections" onPress={() => { Keyboard.dismiss(); setCollectionsOpen(true); }} style={[styles.metaPill, { borderColor: t.border, backgroundColor: t.card }]}>
+              <Ionicons name="document-text-outline" size={13} color={t.sub} />
+              <Text style={{ color: t.sub, fontSize: 11, fontWeight: "600" }}>Notes</Text>
+            </Pressable>
           </View>
           <View style={{ marginBottom: 14 }}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 7 }}>
@@ -1200,35 +1174,20 @@ export default function NoteEditorScreen() {
               </PressableScale>
             </ScrollView>
           )}
-          <NoteRichEditor
-            key={`body-${editorRevision}`}
-            itemKey="body"
-            body={body}
-            accessibilityLabel="Note body"
-            placeholder="Start writing…"
-            t={t}
-            autoCorrect={store.prefs.autoCorrect}
-            registerEditor={registerInlineEditor}
-            onFocus={() => {
-              bodyEditorFocusedRef.current = true;
-              setSlashOpen(false);
+          <CollectionsCard
+            collections={note?.collections ?? []}
+            parentId={id}
+            theme={t}
+            onAddNote={(collectionId, title, content) => {
+              store.addNoteToCollection(id, collectionId, title, content);
+              success();
             }}
-            onBlur={() => { bodyEditorFocusedRef.current = false; }}
-            onHtmlChange={updateBodyFromEditor}
-            onSelectionChange={(start, end) => {
-              const toSource = (editorOffset: number) => sourceOffsetFromProjection(editorProjection, editorOffset);
-              const sourceStart = toSource(start);
-              const sourceEnd = toSource(end);
-              editorAtEndRef.current = sourceEnd >= bodyRef.current.trimEnd().length;
-              const lineStart = bodyRef.current.lastIndexOf("\n", sourceStart - 1) + 1;
-              const shouldShowSlash = bodyRef.current.slice(lineStart, sourceStart).startsWith("/");
-              rememberSelection(sourceStart, sourceEnd, shouldShowSlash);
-              if (shouldShowSlash !== slashOpen) setSlashOpen(shouldShowSlash);
-              if (keyboardVisibleRef.current && bodyEditorFocusedRef.current && editorAtEndRef.current) scrollBodyEndIntoView();
+            onUpdateNote={(collectionId, noteId, patch) => {
+              store.updateCollectionNote(id, collectionId, noteId, patch);
             }}
-            onEscape={() => {
-              if (focusMode) setFocusMode(false);
-              if (findOpen) setFindOpen(false);
+            onDeleteNote={(collectionId, noteId) => {
+              store.deleteCollectionNote(id, collectionId, noteId);
+              success();
             }}
           />
         </View>
@@ -1310,7 +1269,7 @@ export default function NoteEditorScreen() {
                           setBody(merged); bodyRef.current = merged;
                           rememberSelection(merged.length, merged.length);
                           setTags(mergedTags); setFiles(newFiles); setImages(newImages); imagesRef.current = newImages;
-                          setEditorRevision((revision) => revision + 1); setMiniImageIndices(newMiniImageIndices);
+                          setMiniImageIndices(newMiniImageIndices);
                           scheduleSave({ body: merged, tags: parseTags(mergedTags), files: newFiles, images: newImages, inlineImages: [], miniImageIndices: newMiniImageIndices });
                           store.trashNote(n.id); setMergePicker(false); success();
                         } catch {
@@ -1390,16 +1349,9 @@ export default function NoteEditorScreen() {
             <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, marginBottom: 10 }}>OUTLINE</Text>
             <ScrollView>
               {outlineEntries.map((entry) => (
-                <Pressable accessibilityRole="button" key={entry.key} onPress={() => {
-                  setOutlineOpen(false);
-                  rememberSelection(entry.start, entry.start);
-                  const offset = projectionOffsetFromSource(editorProjection, entry.start);
-                  const editor = inlineInputRefs.current.get("body");
-                  editor?.focus();
-                  editor?.setSelection(offset, offset);
-                }} style={{ minHeight: 44, justifyContent: "center", paddingVertical: 8, paddingLeft: (entry.level - 1) * 14 }}>
+                <View key={entry.key} style={{ minHeight: 44, justifyContent: "center", paddingVertical: 8, paddingLeft: (entry.level - 1) * 14 }}>
                   <Text style={{ color: entry.level <= 2 ? t.text : t.sub, fontSize: entry.level === 1 ? 16 : 14, fontWeight: entry.level <= 2 ? "700" : "500" }}>{entry.title}</Text>
-                </Pressable>
+                </View>
               ))}
             </ScrollView>
           </Pressable>
@@ -1716,11 +1668,7 @@ export default function NoteEditorScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Insert transcribed text"
                 onPress={() => {
-                  if (speechToText.transcript) {
-                    const { start, end } = selectionRef.current;
-                    updateInlineText(start, end, speechToText.transcript);
-                    speechToText.resetTranscript();
-                  }
+                  speechToText.resetTranscript();
                   setDictationOpen(false);
                   speechToText.stopListening();
                 }}
@@ -1813,7 +1761,7 @@ export default function NoteEditorScreen() {
           </View>
           <Text style={{ position: "absolute", bottom: 30, alignSelf: "center", color: "#fff", fontSize: 12, backgroundColor: "rgba(0,0,0,0.5)", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 }}>{viewerIdx + 1} / {images.length}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel="Photo actions" accessibilityState={{ expanded: viewerMenu }} onPress={(e) => { e.stopPropagation(); setViewerMenu((v) => !v); }} style={{ position: "absolute", top: 48, right: 16, minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.55)", borderRadius: 20 }} hitSlop={8}>
-            <Ionicons name="ellipsis-vertical" size={20} color="#fff" />
+            <Text style={{ fontSize: 24, color: "#fff", fontWeight: "300" }}>ᐧ</Text>
           </Pressable>
           {viewerMenu && (
             <View style={{ position: "absolute", top: 90, right: 16, backgroundColor: "rgba(30,30,30,0.95)", borderRadius: 12, padding: 6, minWidth: 160 }}>
@@ -2019,6 +1967,39 @@ export default function NoteEditorScreen() {
         onAddPhotos={() => { setImagesOpen(false); void pickImages(); }}
         onPreview={(uri, index) => { setViewerIdx(index); setViewerImg(uri); }}
         onRemove={removeImage}
+      />
+
+      <SubNotesSheet
+        visible={subNotesOpen}
+        theme={t}
+        onClose={() => setSubNotesOpen(false)}
+        onCreateSubNote={(title, content) => {
+          store.addSubNote(id, title, content);
+          success();
+        }}
+      />
+
+      <CollectionsSheet
+        visible={collectionsOpen}
+        theme={t}
+        onClose={() => setCollectionsOpen(false)}
+        onCreateCollection={(name) => {
+          store.addCollection(id, name);
+          success();
+        }}
+        onCreateNote={(collectionId, title, content) => {
+          store.addNoteToCollection(id, collectionId, title, content);
+          success();
+        }}
+        collections={note?.collections ?? []}
+        onRenameCollection={(collectionId, name) => {
+          store.renameCollection(id, collectionId, name);
+          success();
+        }}
+        onDeleteCollection={(collectionId) => {
+          store.deleteCollection(id, collectionId);
+          success();
+        }}
       />
 
       <NoteVoiceMemoSheet
@@ -2426,29 +2407,6 @@ export default function NoteEditorScreen() {
     if (skipped) Alert.alert("Journal limit", `${skipped} photo${skipped === 1 ? "" : "s"} skipped — journal attachments must be under 2 MB after resizing.`);
     if (failed) Alert.alert("Some photos could not be imported", `${failed} photo${failed === 1 ? "" : "s"} skipped. You can try again.`);
   }
-  function updateBodyFromEditor(html: string) {
-    const convertedBody = htmlToMarkdown(html, { preserveEdgeWhitespace: true });
-    bodyRef.current = convertedBody;
-    setBody(convertedBody);
-    scheduleSave({ body: convertedBody, inlineImages: [] });
-    const cursor = Math.max(0, Math.min(convertedBody.length, selectionRef.current.start));
-    const lineStart = convertedBody.lastIndexOf("\n", cursor - 1) + 1;
-    const shouldShowSlash = convertedBody.slice(lineStart, cursor).startsWith("/");
-    if (shouldShowSlash) rememberSelection(selectionRef.current.start, selectionRef.current.end, true);
-    setSlashOpen(shouldShowSlash);
-  }
-  function updateInlineText(start: number, end: number, replacement: string) {
-    const currentBody = bodyRef.current;
-    const next = replaceInlineText(currentBody, [], start, end, replacement);
-    bodyRef.current = next.body;
-    setBody(next.body);
-    const safeStart = Math.max(0, Math.min(currentBody.length, start));
-    const caret = safeStart + replacement.length;
-    rememberSelection(caret, caret);
-    setSlashOpen(false);
-    setEditorRevision((revision) => revision + 1);
-    scheduleSave({ body: next.body, inlineImages: [] });
-  }
   function replaceWholeBody(nextBody: string) {
     const currentBody = bodyRef.current;
     let prefix = 0;
@@ -2470,7 +2428,6 @@ export default function NoteEditorScreen() {
     setBody(replaced.body);
     rememberSelection(replaced.body.length, replaced.body.length);
     setSlashOpen(false);
-    setEditorRevision((revision) => revision + 1);
     scheduleSave({ body: replaced.body, inlineImages: [] });
   }
   function applyTitleSuggestion(suggested: string) {
@@ -2478,26 +2435,6 @@ export default function NoteEditorScreen() {
     setTitle(nextTitle);
     scheduleSave({ title: nextTitle });
     success();
-  }
-  function styleToolbarItemsFor(key: string) {
-    const editor = () => inlineInputRefs.current.get(key);
-    return [
-      { group: "Text", label: "Bold", mark: "B", onPress: () => editor()?.toggleBold() },
-      { group: "Text", label: "Italic", mark: "I", onPress: () => editor()?.toggleItalic() },
-      { group: "Text", label: "Underline", mark: "U", onPress: () => editor()?.toggleUnderline() },
-      { group: "Text", label: "Strikethrough", mark: "S", onPress: () => editor()?.toggleStrikeThrough() },
-      { group: "Text", label: "Inline code", mark: "</>", onPress: () => editor()?.toggleInlineCode() },
-      { group: "Text", label: "Highlight", icon: "color-fill-outline", mark: "", onPress: () => editor()?.setStyle({ backgroundColor: t.accent + "40" }) },
-      { group: "Text", label: "Clear highlight", icon: "remove-circle-outline", mark: "", onPress: () => editor()?.setStyle({ backgroundColor: null }) },
-      { group: "Blocks", label: "Heading 1", mark: "H1", onPress: () => editor()?.toggleH1() },
-      { group: "Blocks", label: "Heading 2", mark: "H2", onPress: () => editor()?.toggleH2() },
-      { group: "Blocks", label: "Heading 3", mark: "H3", onPress: () => editor()?.toggleH3() },
-      { group: "Blocks", label: "Bullet list", mark: "•", onPress: () => editor()?.toggleUnorderedList() },
-      { group: "Blocks", label: "Numbered list", mark: "1.", onPress: () => editor()?.toggleOrderedList() },
-      { group: "Blocks", label: "Checklist", mark: "☑", onPress: () => editor()?.toggleCheckboxList(false) },
-      { group: "Blocks", label: "Quote", mark: "❝", onPress: () => editor()?.toggleBlockQuote() },
-      { group: "Blocks", label: "Code block", mark: "{ }", onPress: () => editor()?.toggleCodeBlock() },
-    ];
   }
   function removeImage(i: number) {
     const currentImages = imagesRef.current;
@@ -2670,18 +2607,6 @@ export function noteToHtml(title: string, body: string): string {
   return out.join("\n");
 }
 
-function markdownToEditorHtml(body: string): string {
-  const source = looksLikeHtml(body)
-    ? htmlToMarkdown(body, { preserveEdgeWhitespace: true })
-    : body;
-  const textOnly = source
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
-    .replace(/<img\b[^>]*>/gi, "");
-  const document = noteToHtml("", textOnly);
-  const content = /<body>([\s\S]*?)<\/body>/i.exec(document)?.[1] ?? "";
-  return `<html><body>${content}</body></html>`;
-}
-
 const styles = StyleSheet.create({
   root: { flex: 1 },
   header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 10, paddingTop: 0, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth },
@@ -2691,7 +2616,7 @@ const styles = StyleSheet.create({
   modeBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingHorizontal: 12, paddingBottom: 6 },
   modeActions: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8, marginLeft: "auto" },
   toolToggle: { width: 38, height: 38, alignItems: "center", justifyContent: "center", borderRadius: 13, borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
-  formatToggle: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 11, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth },
+  formatToggle: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 11, borderRadius: 12 },
   formatToolbar: { paddingVertical: 7, borderBottomWidth: StyleSheet.hairlineWidth },
   formatButton: { width: 40, height: 38, alignItems: "center", justifyContent: "center", borderRadius: 11, borderWidth: StyleSheet.hairlineWidth },
   formatDivider: { width: 1, height: 23, marginHorizontal: 4 },
@@ -2734,7 +2659,7 @@ try {
 function SketchFileViewer({ uri }: { uri: string }) {
   const [strokes, setStrokes] = useState<Stroke[] | null>(null);
   useEffect(() => { loadSketch(uri).then(setStrokes); }, [uri]);
-  if (strokes === null) return <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}><ActivityIndicator color="#64748B" /></View>;
+  if (strokes === null) return <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}><ActivityIndicator color="#9CA3AF" /></View>;
   return <SketchCanvas strokes={strokes} color="#000" width={2} tool="pen" />;
 }
 
@@ -2745,7 +2670,7 @@ function PdfViewer({ uri }: { uri: string }) {
   if (!Pdf) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-        <ActivityIndicator color="#64748B" />
+        <ActivityIndicator color="#9CA3AF" />
       </View>
     );
   }
@@ -2764,98 +2689,6 @@ function PdfViewer({ uri }: { uri: string }) {
         </View>
       )}
     </View>
-  );
-}
-
-
-function NoteRichEditor({
-  itemKey,
-  body,
-  accessibilityLabel,
-  placeholder,
-  t,
-  autoCorrect,
-  registerEditor,
-  onFocus,
-  onBlur,
-  onHtmlChange,
-  onSelectionChange,
-  onEscape,
-}: {
-  itemKey: string;
-  body: string;
-  accessibilityLabel: string;
-  placeholder: string;
-  t: any;
-  autoCorrect: boolean;
-  registerEditor: (key: string, editor: EnrichedTextInputInstance | null) => void;
-  onFocus: () => void;
-  onBlur: () => void;
-  onHtmlChange: (html: string) => void;
-  onSelectionChange: (start: number, end: number, text: string) => void;
-  onEscape: () => void;
-}) {
-  const editorRef = useRef<EnrichedTextInputInstance | null>(null);
-  const [initialValue] = useState(() => markdownToEditorHtml(body));
-  useEffect(() => {
-    registerEditor(itemKey, editorRef.current);
-    return () => registerEditor(itemKey, null);
-  }, [itemKey, registerEditor]);
-
-  return (
-    <EnrichedTextInput
-      ref={editorRef}
-      accessibilityLabel={accessibilityLabel}
-      defaultValue={initialValue}
-      placeholder={placeholder}
-      placeholderTextColor={t.sub}
-      cursorColor={t.sub}
-      selectionColor={t.sub}
-      autoCorrect={autoCorrect}
-      onFocus={onFocus}
-      onBlur={onBlur}
-      spellCheck={autoCorrect}
-      autoCapitalize="sentences"
-      textShortcuts={[
-        { trigger: "- [ ] ", style: "checkbox_list" },
-        { trigger: "## ", style: "h2" },
-        { trigger: "# ", style: "h1" },
-        { trigger: "> ", style: "blockquote" },
-        { trigger: "- ", style: "unordered_list" },
-        { trigger: "1. ", style: "ordered_list" },
-        { trigger: "**", style: "bold" },
-        { trigger: "*", style: "italic" },
-        { trigger: "~~", style: "strikethrough" },
-        { trigger: "`", style: "inline_code" },
-      ]}
-      htmlStyle={{
-        h1: { fontSize: 27, bold: true },
-        h2: { fontSize: 22, bold: true },
-        h3: { fontSize: 19, bold: true },
-        blockquote: { borderColor: t.accent, borderWidth: 3, gapWidth: 12, color: t.text },
-        codeblock: { color: t.text, backgroundColor: t.sidebar, borderRadius: 14 },
-        code: { color: t.accent, backgroundColor: t.sidebar },
-        a: { color: t.accent, textDecorationLine: "underline" },
-        ol: { markerColor: t.text },
-        ul: { bulletColor: t.text },
-        ulCheckbox: { boxColor: t.text },
-      }}
-      style={{
-        width: "100%",
-        minHeight: 320,
-        color: t.text,
-        fontFamily: "RamaDefault",
-        fontSize: 16,
-        lineHeight: 26,
-        padding: 0,
-      }}
-      onChangeHtml={(event) => onHtmlChange(event.nativeEvent.value)}
-      onChangeSelection={(event) => onSelectionChange(event.nativeEvent.start, event.nativeEvent.end, event.nativeEvent.text)}
-      onKeyPress={(event) => {
-        if (event.nativeEvent.key === "Escape") onEscape();
-      }}
-      scrollEnabled={false}
-    />
   );
 }
 

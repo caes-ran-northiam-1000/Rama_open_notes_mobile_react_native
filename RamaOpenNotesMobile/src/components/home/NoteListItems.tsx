@@ -4,7 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { PressableScale } from "../Animated";
 import { renderInline } from "../MarkdownText";
 import { isImageKind, kindOf, KIND_ICONS } from "../../lib/fileNotes";
-import { NOTE_COLORS } from "../../lib/noteColors";
+import { NOTE_COLORS, DEFAULT_NOTE_COLOR } from "../../lib/noteColors";
 import { useTheme } from "../../lib/hooks";
 import type { Note } from "../../lib/types";
 
@@ -31,7 +31,8 @@ export const NoteCard = memo(function NoteCard({
   note, titleText, bodyText, accessibilityLabel, darkCard, query, selected, onPress, onLongPress,
 }: CommonProps) {
   const t = useTheme();
-  const bg = NOTE_COLORS[note.color] ?? "transparent";
+  const bg = NOTE_COLORS[note.color] ?? DEFAULT_NOTE_COLOR;
+
   return (
     <PressableScale
       accessibilityRole={selected === undefined ? "button" : "checkbox"}
@@ -67,14 +68,14 @@ export const NoteCard = memo(function NoteCard({
         {titleText}
       </Text>
       {!note.fileName && (note.images?.length ?? 0) > 0 && (
-        <Image source={{ uri: note.images[0] }} style={{ width: "100%", height: 90, borderRadius: 8, marginTop: 6, backgroundColor: darkCard ? "#0F172A" : t.sidebar }} resizeMode="cover" />
+        <Image source={{ uri: note.images[0] }} style={{ width: "100%", height: 90, borderRadius: 8, marginTop: 6, backgroundColor: darkCard ? "#2A2A3A" : t.sidebar }} resizeMode="cover" />
       )}
       {note.fileName ? (
         <View style={{ marginTop: 6 }}>
           {!note.locked && isImageKind(note.fileKind ?? kindOf(note.fileName)) && note.filePath ? (
-            <Image source={{ uri: note.filePath }} style={{ width: "100%", height: 110, borderRadius: 8, backgroundColor: darkCard ? "#0F172A" : t.sidebar }} resizeMode="cover" />
+            <Image source={{ uri: note.filePath }} style={{ width: "100%", height: 110, borderRadius: 8, backgroundColor: darkCard ? "#2A2A3A" : t.sidebar }} resizeMode="cover" />
           ) : (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: darkCard ? "#0F172A88" : t.sidebar, borderRadius: 8, padding: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: darkCard ? "#2A2A3A88" : t.sidebar, borderRadius: 8, padding: 8 }}>
               <Ionicons name={(KIND_ICONS[note.fileKind ?? kindOf(note.fileName)] ?? "attach") as any} size={18} color={darkCard ? "#93C5FD" : t.accent} />
               <View style={{ flex: 1 }}>
                 <Text style={{ color: darkCard ? "#E2E8F0" : t.text, fontSize: 12, fontWeight: "600" }} numberOfLines={1}>{note.fileName}</Text>
@@ -113,7 +114,8 @@ export const NoteRow = memo(function NoteRow({
   reorderable = false, dragHandle, onAccessibilityAction,
 }: RowProps) {
   const t = useTheme();
-  const bg = NOTE_COLORS[note.color] ?? "transparent";
+  const bg = NOTE_COLORS[note.color] ?? DEFAULT_NOTE_COLOR;
+
   return (
     <PressableScale
       accessibilityRole={selected === undefined ? "button" : "checkbox"}
@@ -133,7 +135,7 @@ export const NoteRow = memo(function NoteRow({
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={350}
-      style={[styles.rowCard, { backgroundColor: bg === "transparent" ? t.card : bg, borderColor: note.color ? "transparent" : t.border }]}
+      style={[styles.rowCard, { backgroundColor: bg === "transparent" ? t.card : bg, borderColor: note.color ? "transparent" : t.border, flexDirection: "row", gap: 8, alignItems: "center" }]}
     >
       {dragHandle}
       <View style={{ flex: 1 }}>
@@ -179,6 +181,7 @@ export const NoteRow = memo(function NoteRow({
           {note.folder ? note.folder + " · " : ""}{new Date(note.updatedAt).toLocaleDateString()}
         </Text>
       </View>
+      {dragHandle}
     </PressableScale>
   );
 });

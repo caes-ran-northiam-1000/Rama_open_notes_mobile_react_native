@@ -165,7 +165,7 @@ export function CodeViewer({ uri, kind }: { uri: string; kind?: string }) {
         const isString = /^["']/.test(part);
         const isComment = /^[/#]/.test(part);
         const isNumber = /^\d+$/.test(part);
-        nodes.push(<Text key={"p" + lineIndex + "_" + partIndex} style={{ color: isKeyword ? "#C084FC" : isString ? "#4ADE80" : isComment ? "#64748B" : isNumber ? "#FBBF24" : t.text }}>{part}</Text>);
+        nodes.push(<Text key={"p" + lineIndex + "_" + partIndex} style={{ color: isKeyword ? "#C084FC" : isString ? "#4ADE80" : isComment ? "#9CA3AF" : isNumber ? "#FBBF24" : t.text }}>{part}</Text>);
       });
       nodes.push("\n");
     });

@@ -122,7 +122,7 @@ export function Shell({
         accessibilityElementsHidden={drawerMounted}
         importantForAccessibility={drawerMounted ? "no-hide-descendants" : "auto"}
         pointerEvents={drawerMounted ? "none" : "auto"}
-        style={{ flex: 1, paddingTop: titlebarH }}
+        style={{ flex: 1 }}
       >
         <View style={{ flex: 1 }}>{children}</View>
         {drawerPage && !drawerMounted && (
@@ -132,18 +132,40 @@ export function Shell({
 
       {!drawerMounted && (
       <View style={[styles.titlebar, { paddingTop: topInset }]} pointerEvents="box-none">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open menu"
-          accessibilityState={{ expanded: open }}
-          onPress={() => toggle(true)}
-          hitSlop={8}
-          style={styles.tbBtn}
-        >
-          <Ionicons name="menu" size={20} color={t.text} />
-        </Pressable>
-        <Text accessibilityRole="header" style={[styles.tbTitle, { color: t.text }]} numberOfLines={1}>{title}</Text>
-        {right}
+        <View style={[styles.floatingControls, { paddingTop: topInset + 8 }]}>
+          <View style={[
+            styles.squirclePill,
+            { backgroundColor: t.card },
+          ]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open menu"
+              accessibilityState={{ expanded: open }}
+              onPress={() => toggle(true)}
+              hitSlop={12}
+              style={({ pressed }) => [
+                styles.pillButton,
+                { backgroundColor: pressed ? t.accent + "20" : "transparent", transform: [{ scale: pressed ? 0.95 : 1 }] },
+              ]}
+            >
+              <Image source={require("../../../assets/drawer-icon.png")} style={styles.drawerIcon} />
+            </Pressable>
+            {right && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="More options"
+                hitSlop={12}
+                style={({ pressed }) => [
+                  styles.pillButton,
+                  { backgroundColor: pressed ? t.accent + "20" : "transparent", transform: [{ scale: pressed ? 0.95 : 1 }] },
+                ]}
+              >
+                {right}
+              </Pressable>
+            )}
+          </View>
+        </View>
+        <Text accessibilityRole="header" style={[styles.tbTitle, { color: t.text, paddingTop: topInset + 8 }]} numberOfLines={1}>{title}</Text>
       </View>
       )}
 
@@ -254,11 +276,49 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   titlebar: {
     position: "absolute", top: 0, left: 0, right: 0,
-    flexDirection: "row", alignItems: "center", paddingHorizontal: 8,
-    paddingTop: 0, paddingBottom: 5, zIndex: 10,
+    paddingTop: 0, paddingBottom: 0, zIndex: 10,
+  },
+  floatingControls: {
+    position: "absolute",
+    left: 12,
+    top: 0,
+    flexDirection: "column",
+    gap: 8,
+    alignItems: "center",
+  },
+  squirclePill: {
+    flexDirection: "column",
+    gap: 4,
+    padding: 4,
+    borderRadius: 24,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  pillButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  squircleButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 4,
   },
   tbBtn: { padding: 5 },
-  tbTitle: { flex: 1, fontSize: 16, fontWeight: "600", marginLeft: 6 },
+  drawerIcon: { width: 24, height: 24 },
+  tbTitle: { flex: 1, fontSize: 16, fontWeight: "600", marginLeft: 70, paddingLeft: 8 },
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "#000000", zIndex: 15, elevation: 15 },
   drawerPage: {
     position: "absolute", top: 0, left: 0, bottom: 0, maxWidth: "100%", maxHeight: "100%", zIndex: 20, elevation: 20,

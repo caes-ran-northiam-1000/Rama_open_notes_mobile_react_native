@@ -2,6 +2,7 @@ import React from "react";
 import { ActivityIndicator, Alert, Dimensions, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { PressableScale } from "../Animated";
+import { GestureDetector, Gesture } from "react-native-gesture-handler";
 
 type ThemeColors = {
   bg: string; card: string; sidebar: string; border: string;
@@ -28,6 +29,13 @@ export function NoteVoiceMemoSheet({
   visible, recording, paused, busy, error, seconds, waveform, theme: t,
   onClose, onStart, onTogglePause, onSave, onDiscard,
 }: Props) {
+  const swipeDownGesture = Gesture.Pan()
+    .onEnd((e) => {
+      if (!recording && !busy && e.translationY > 50) {
+        onClose();
+      }
+    });
+
   return (
     <Modal
       accessibilityViewIsModal
@@ -44,22 +52,18 @@ export function NoteVoiceMemoSheet({
           style={[StyleSheet.absoluteFill, styles.backdrop]}
           onPress={onClose}
         />
-        <View style={[styles.sheet, { backgroundColor: t.bg, borderColor: t.border, height: Math.min(Dimensions.get("window").height * 0.78, 620) }]}>
-          <View style={[styles.handle, { backgroundColor: t.sub + "66" }]} />
-          <View style={styles.header}>
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={[styles.eyebrow, { color: recording ? t.danger : t.accent }]}>VOICE CAPTURE</Text>
-              <Text accessibilityRole="header" style={{ color: t.text, fontSize: 21, fontWeight: "800", letterSpacing: -0.35 }}>Voice memo</Text>
-              <Text style={{ color: t.sub, fontSize: 12 }}>
-                {recording ? "A new thought is being captured" : "Save a moment directly to this note"}
-              </Text>
+        <GestureDetector gesture={swipeDownGesture}>
+          <View style={[styles.sheet, { backgroundColor: t.bg, borderColor: t.border, height: Math.min(Dimensions.get("window").height * 0.78, 620) }]}>
+            <View style={[styles.handle, { backgroundColor: t.sub + "66" }]} />
+            <View style={styles.header}>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={[styles.eyebrow, { color: recording ? t.danger : t.accent }]}>VOICE CAPTURE</Text>
+                <Text accessibilityRole="header" style={{ color: t.text, fontSize: 21, fontWeight: "800", letterSpacing: -0.35 }}>Voice memo</Text>
+                <Text style={{ color: t.sub, fontSize: 12 }}>
+                  {recording ? "A new thought is being captured" : "Save a moment directly to this note"}
+                </Text>
+              </View>
             </View>
-            {!recording && !busy && (
-              <Pressable accessibilityRole="button" accessibilityLabel="Close voice memo panel" onPress={onClose} style={[styles.close, { backgroundColor: t.sidebar }]}>
-                <Ionicons name="close" size={20} color={t.text} />
-              </Pressable>
-            )}
-          </View>
 
           <View style={styles.hero}>
             <View style={[styles.halo, { borderColor: (recording ? t.danger : t.accent) + "35" }]}>
@@ -166,6 +170,7 @@ export function NoteVoiceMemoSheet({
             </View>
           )}
         </View>
+        </GestureDetector>
       </View>
     </Modal>
   );
@@ -178,7 +183,6 @@ const styles = StyleSheet.create({
   handle: { width: 38, height: 4, borderRadius: 2, alignSelf: "center", marginBottom: 12 },
   header: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 18, paddingBottom: 12 },
   eyebrow: { fontSize: 9, fontWeight: "800", letterSpacing: 1.15 },
-  close: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 14 },
   hero: { alignItems: "center", paddingHorizontal: 26, paddingTop: 14, paddingBottom: 20, gap: 8 },
   halo: { width: 118, height: 118, borderRadius: 42, borderWidth: 1, alignItems: "center", justifyContent: "center", marginBottom: 4 },
   orb: { width: 92, height: 92, borderRadius: 32, alignItems: "center", justifyContent: "center" },

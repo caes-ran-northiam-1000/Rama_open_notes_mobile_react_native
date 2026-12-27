@@ -134,7 +134,7 @@ function TrashRow({ note, selected, onPress }: { note: Note; selected?: boolean;
   const content = (
     <>
       <View style={{ flex: 1 }}>
-        <Text style={{ color: NOTE_COLORS[note.color] === "#1E293B" ? "#F1F5F9" : t.text, fontWeight: "600" }} numberOfLines={1}>
+        <Text style={{ color: NOTE_COLORS[note.color] === "#2A2A3A" ? "#F1F5F9" : t.text, fontWeight: "600" }} numberOfLines={1}>
           {title}
         </Text>
         <Text style={{ color: t.sub, fontSize: 12 }} numberOfLines={1}>{notePreviewForPublicSurface(note)}</Text>

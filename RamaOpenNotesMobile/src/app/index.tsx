@@ -94,7 +94,6 @@ export default function HomeScreen() {
     Animated.spring(squash, { toValue: 1, speed: 12, bounciness: 10, useNativeDriver: true }).start();
   };
   const [folder, setFolder] = useState<string | null>(null);
-  const [dismissedBackupReminderAt, setDismissedBackupReminderAt] = useState<number | null>(null);
   const params = useLocalSearchParams<{ folder?: string; collection?: string }>();
   // Android: back on home backgrounds the app instead of finishing the activity
   useFocusEffect(React.useCallback(() => {
@@ -120,7 +119,6 @@ export default function HomeScreen() {
   const [renameVal, setRenameVal] = useState("");
   const [smart, setSmart] = useState<((n: Note) => boolean) | null>(null);
   const [drawerClose, setDrawerClose] = useState(0);
-  const [latestOpen, setLatestOpen] = useState(true);
   const closeDrawer = () => setDrawerClose((c) => c + 1);
 
   // share-sheet intake: shared text → note, shared files → file-notes
@@ -152,7 +150,6 @@ export default function HomeScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasShareIntent]);
   const [search, setSearch] = useState("");
-  const [showSearch, setShowSearch] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importSheet, setImportSheet] = useState(false);
@@ -234,10 +231,6 @@ export default function HomeScreen() {
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- store.rev is the change signal; store.notes mutates in place
     [store, store.rev, folder, search, tagFilter, fileMode, smart, archivedMode]
-  );
-  const latestNotes = useMemo(
-    () => [...notes].sort((a, b) => b.createdAt - a.createdAt).slice(0, 6),
-    [notes]
   );
   // drag-reorder only makes sense for the unfiltered manual-sort list
   const canReorder = store.prefs.sortBy === "manual" && store.prefs.viewMode === "list"
@@ -450,59 +443,18 @@ export default function HomeScreen() {
       closeSignal={drawerClose}
       drawer={drawer}
       right={
-        <>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={showSearch ? "Hide search" : "Search notes"}
-          accessibilityState={{ selected: showSearch }}
-          onPress={() => setShowSearch((v) => !v)}
-          hitSlop={8}
-          style={styles.hbtn}
-        >
-          <Ionicons name={showSearch ? "close" : "search"} size={17} color={showSearch ? t.accent : t.text} />
-        </Pressable>
-        <NowPlayingButton t={t} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="More options"
           accessibilityHint="Opens note list and creation actions"
           accessibilityState={{ expanded: menuOpen }}
           onPress={() => setMenuOpen((v) => !v)}
-          hitSlop={8}
-          style={styles.hbtn}
+          hitSlop={12}
         >
-          <Ionicons name="ellipsis-vertical" size={20} color={menuOpen ? t.accent : t.text} />
+          <Text style={{ fontSize: 20, color: menuOpen ? t.accent : t.text, fontWeight: "300" }}>.</Text>
         </Pressable>
-        </>
       }
     >
-      {store.prefs.lastExportAt > 0 &&
-        // eslint-disable-next-line react-hooks/purity
-        Date.now() - store.prefs.lastExportAt > 7 * 86400_000 &&
-        dismissedBackupReminderAt !== store.prefs.lastExportAt && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: t.accent + "18", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Open backup settings"
-            accessibilityHint="Your last backup was more than a week ago"
-            onPress={() => router.push("/settings")}
-            style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}
-          >
-            <Ionicons name="cloud-upload-outline" size={15} color={t.accent} />
-            <Text style={{ color: t.accent, fontSize: 12, flex: 1, minWidth: 0 }}>No backup in over a week — export your notes</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Dismiss backup reminder"
-            accessibilityHint="Hides this reminder for now"
-            onPress={() => setDismissedBackupReminderAt(store.prefs.lastExportAt)}
-            hitSlop={8}
-            style={{ padding: 4 }}
-          >
-            <Ionicons name="close" size={16} color={t.accent} />
-          </Pressable>
-        </View>
-      )}
       {selectMode && (
         <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 8, gap: 10, backgroundColor: t.card, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}>
           <Pressable accessibilityRole="button" accessibilityLabel="Select all visible notes" onPress={() => setSelected(new Set(notes.map((n) => n.id)))} hitSlop={6}>
@@ -563,73 +515,6 @@ export default function HomeScreen() {
           ><Ionicons name="ellipsis-horizontal" size={18} color={t.text} /></Pressable>
         </View>
       )}
-      {showSearch && (
-        <View style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}>
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <TextInput
-              style={[styles.search, { color: t.text, borderBottomWidth: 0, flex: 1 }]}
-              placeholder="Search notes, tags, folders…"
-              placeholderTextColor={t.sub}
-              accessibilityRole="search"
-              accessibilityLabel="Search notes"
-              accessibilityHint={'Ranks title, tag, folder, and body matches. Supports quoted phrases, in:folder, tag:name, has:image, has:file, has:audio, has:video, has:attachment, is:locked, is:pinned, before:date, and after:date'}
-              value={search}
-              maxLength={500}
-              onChangeText={setSearch}
-              autoFocus
-            />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Save current search"
-              accessibilityState={{ disabled: !search.trim() }}
-              disabled={!search.trim()}
-              onPress={saveCurrentSearch}
-              hitSlop={8}
-              style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center", opacity: search.trim() ? 1 : 0.35 }}
-            >
-              <Ionicons name="bookmark-outline" size={20} color={t.accent} />
-            </Pressable>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, paddingHorizontal: 14, paddingVertical: 8 }}>
-            {[
-              { label: "Images", token: "has:image" },
-              { label: "Audio", token: "has:audio" },
-              { label: "Video", token: "has:video" },
-              { label: "Attachments", token: "has:attachment" },
-              { label: "Files", token: "has:file" },
-              { label: "Pinned", token: "is:pinned" },
-              { label: "Locked", token: "is:locked" },
-              { label: "Updated in 7 days", token: null },
-            ].map((item) => (
-              <Pressable key={item.token ?? item.label} accessibilityRole="button" accessibilityLabel={"Add search filter " + item.label} onPress={() => item.token ? addSearchToken(item.token) : addRecentSearchToken()} style={{ borderWidth: 1, borderColor: t.border, borderRadius: 16, minHeight: 32, paddingHorizontal: 10, justifyContent: "center", backgroundColor: t.card }}>
-                <Text style={{ color: t.sub, fontSize: 11 }}>{item.label}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-          {!!store.prefs.savedSearches.length && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 14, paddingVertical: 8 }}>
-              {store.prefs.savedSearches.map((saved) => (
-                <View key={saved.id} style={{ flexDirection: "row", alignItems: "center", borderWidth: 1, borderColor: t.border, borderRadius: 16, backgroundColor: t.card }}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Apply saved search ${saved.name}`}
-                    onPress={() => applySavedSearch(saved.id)}
-                    style={{ minHeight: 40, justifyContent: "center", paddingLeft: 12, paddingRight: 6 }}
-                  >
-                    <Text style={{ color: t.text, fontSize: 12 }} numberOfLines={1}>{saved.name}</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Delete saved search ${saved.name}`}
-                    onPress={() => store.setPrefs({ savedSearches: store.prefs.savedSearches.filter((item) => item.id !== saved.id) })}
-                    style={{ minWidth: 40, minHeight: 40, alignItems: "center", justifyContent: "center" }}
-                  ><Ionicons name="close" size={14} color={t.sub} /></Pressable>
-                </View>
-              ))}
-            </ScrollView>
-          )}
-        </View>
-      )}
       {!search && !folder && !tagFilter && !fileMode && !selectMode && onThisDay(store.notes).length > 0 && (
         <Pressable
           accessibilityRole="button"
@@ -643,38 +528,6 @@ export default function HomeScreen() {
             On this day ({new Date(onThisDay(store.notes)[0].createdAt).getFullYear()}): {displayTitle(onThisDay(store.notes)[0])}
           </Text>
         </Pressable>
-      )}
-      {!search && !folder && !tagFilter && !fileMode && !selectMode && (
-        <View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Latest notes"
-            accessibilityState={{ expanded: latestOpen }}
-            onPress={() => setLatestOpen((v) => !v)}
-            style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 14, paddingTop: 10, paddingBottom: 4 }}
-          >
-            <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 0.8, textTransform: "uppercase", flex: 1 }}>Latest</Text>
-          </Pressable>
-          {latestOpen && <FlatList
-            horizontal
-            data={latestNotes}
-            keyExtractor={(n) => "r" + n.id}
-            keyboardShouldPersistTaps="always"
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 14, gap: 8 }}
-            renderItem={({ item }) => (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Open ${displayTitle(item)}${item.locked ? ", locked note" : ""}`}
-                onPress={() => router.push(`/note/${item.id}`)}
-                style={{ width: 150, minHeight: 100, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, backgroundColor: t.card, padding: 10, justifyContent: "center" }}
-              >
-                <Text style={{ color: t.text, fontSize: 13, fontWeight: "600", fontFamily: "RamaDefault" }} numberOfLines={1}>{displayTitle(item)}</Text>
-                <Text style={{ color: t.sub, fontSize: 11, marginTop: 3, fontFamily: "RamaDefault" }} numberOfLines={2}>{displayBody(item)}</Text>
-              </Pressable>
-            )}
-          />}
-        </View>
       )}
       <Animated.View style={{ flex: 1, transform: [{ scaleY: squash }, { scaleX: squashX }] }}>
       {notes.length === 0 ? (
@@ -723,7 +576,13 @@ export default function HomeScreen() {
                       note={n}
                       query={search}
                       selected={selectMode ? selected.has(n.id) : undefined}
-                      onPress={() => selectMode ? toggleSelect(n.id) : router.push(`/note/${n.id}`)}
+                      onPress={() => {
+                        if (selectMode) {
+                          toggleSelect(n.id);
+                        } else {
+                          router.push(`/note/${n.id}`);
+                        }
+                      }}
                       onLongPress={() => selectMode ? toggleSelect(n.id) : noteActions(n)}
                     />
                   </View>
@@ -750,7 +609,13 @@ export default function HomeScreen() {
               <Text style={[styles.sectionHeader, { color: t.sub }]}>{item.label}</Text>
             ) : (
               <SwipeableNote index={index} reorderable={canReorder} note={item.note} query={search} selected={selectMode ? selected.has(item.note.id) : undefined}
-                onPress={() => selectMode ? toggleSelect(item.note.id) : router.push(`/note/${item.note.id}`)}
+                onPress={() => {
+                  if (selectMode) {
+                    toggleSelect(item.note.id);
+                  } else {
+                    router.push(`/note/${item.note.id}`);
+                  }
+                }}
                 onLongPress={() => selectMode ? toggleSelect(item.note.id) : noteActions(item.note)} />
             )}
           />
@@ -758,42 +623,68 @@ export default function HomeScreen() {
       <EdgeFadeOverlay edges={["top", "bottom"]} />
       </Animated.View>
 
-      {/* header options menu — right-side popup */}
-      <Modal visible={menuOpen} transparent animationType={reduceMotion ? "none" : "fade"} onRequestClose={() => setMenuOpen(false)}>
-        <View style={{ flex: 1 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close options menu"
-            style={StyleSheet.absoluteFill}
-            onPress={() => setMenuOpen(false)}
-          />
-          <View style={{ position: "absolute", top: 104, right: 8 }}>
-            <PopIn>
-            <View accessibilityViewIsModal style={[styles.menuPanel, { backgroundColor: t.card, borderColor: t.border }]}>
-              {([
+      {/* header options menu — bottom slide-up sheet */}
+      <Modal visible={menuOpen} transparent animationType="none" onRequestClose={() => setMenuOpen(false)}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close options menu"
+          style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)" }}
+          onPress={() => setMenuOpen(false)}
+        >
+          <View style={{ flex: 1, justifyContent: "flex-end" }}>
+            <View
+              accessible={false}
+              accessibilityViewIsModal
+              style={{ backgroundColor: t.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 16, paddingBottom: 32, paddingHorizontal: 16 }}
+            >
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 16, paddingHorizontal: 8 }}>
+                <Text style={{ color: t.sub, fontSize: 12, fontWeight: "700", letterSpacing: 1 }}>OPTIONS</Text>
+                <Pressable onPress={() => setMenuOpen(false)} hitSlop={8}>
+                  <Ionicons name="close" size={20} color={t.sub} />
+                </Pressable>
+              </View>
+              <TextInput
+                accessibilityRole="search"
+                accessibilityLabel="Search notes"
+                placeholder="Search notes, tags, folders…"
+                placeholderTextColor={t.sub}
+                value={search}
+                onChangeText={setSearch}
+                style={{
+                  backgroundColor: t.border + "40",
+                  borderRadius: 10,
+                  padding: 12,
+                  marginBottom: 16,
+                  color: t.text,
+                  fontSize: 16,
+                }}
+                autoFocus={false}
+              />
+              {[
                 { icon: selectMode ? "close" : "checkbox-outline", label: selectMode ? "Exit select" : "Select", accent: selectMode, onPress: () => { setSelectMode((v) => !v); setSelected(new Set()); } },
                 { icon: store.prefs.viewMode === "grid" ? "list" : "grid", label: store.prefs.viewMode === "grid" ? "List view" : "Grid view", onPress: () => store.setPrefs({ viewMode: store.prefs.viewMode === "grid" ? "list" : "grid" }) },
-                { icon: showSearch ? "close" : "search", label: showSearch ? "Hide search" : "Search", accent: showSearch, onPress: () => setShowSearch((v) => !v) },
+                { icon: "notifications-outline", label: "Notifications", onPress: () => router.push("/notifications") },
                 { icon: "add-circle-outline", label: "New Note", accent: true, onPress: () => setTemplateModal(true) },
                 { icon: "download-outline", label: "Import notes…", onPress: () => setImportSheet(true) },
                 { icon: "play-circle-outline", label: "Go to player", onPress: () => router.push("/voice") },
-              ]).map((m: any) => (
-                <PressableScale
-                  key={m.label}
-                  accessibilityRole="button"
-                  accessibilityLabel={m.label}
-                  accessibilityState={{ selected: !!m.accent }}
-                  onPress={() => { setMenuOpen(false); m.onPress(); }}
-                  style={styles.menuItem}
-                >
-                  <Ionicons name={m.icon as any} size={17} color={m.accent ? t.accent : t.text} />
-                  <Text style={{ color: m.accent ? t.accent : t.text, fontSize: 14, flex: 1 }}>{m.label}</Text>
-                </PressableScale>
-              ))}
+              ].map((m: any) => {
+                return (
+                  <PressableScale
+                    key={m.label}
+                    accessibilityRole="button"
+                    accessibilityLabel={m.label}
+                    accessibilityState={{ selected: !!m.accent }}
+                    onPress={() => { setMenuOpen(false); m.onPress(); }}
+                    style={{ flexDirection: "row", alignItems: "center", paddingVertical: 14, paddingHorizontal: 12 }}
+                  >
+                    <Ionicons name={m.icon as any} size={20} color={m.accent ? t.accent : t.text} />
+                    <Text style={{ color: m.accent ? t.accent : t.text, fontSize: 16 }}>{m.label}</Text>
+                  </PressableScale>
+                );
+              })}
             </View>
-            </PopIn>
           </View>
-        </View>
+        </Pressable>
       </Modal>
 
       {/* note long-press actions — themed sheet */}
@@ -1456,7 +1347,7 @@ function DragHandle({ noteId }: { noteId: string }) {
 const styles = StyleSheet.create({
   hbtn: { padding: 8 },
   fab: {
-    position: "absolute", right: 20, bottom: 24, width: 56, height: 56, borderRadius: 28,
+    position: "absolute", right: 20, bottom: 24, width: 56, height: 56, borderRadius: 18,
     alignItems: "center", justifyContent: "center", overflow: "hidden",
     borderWidth: StyleSheet.hairlineWidth, zIndex: 5,
   },

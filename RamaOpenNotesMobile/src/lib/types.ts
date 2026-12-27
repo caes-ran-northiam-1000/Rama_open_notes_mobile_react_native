@@ -3,6 +3,34 @@ import type { SmartCollection } from "./smartCollections";
 import type { InlineImagePosition } from "./inlineImages";
 import type { CanvasPosition } from "./freeformCanvas";
 
+export const MAX_NOTES_PER_COLLECTION = 8;
+export const DEFAULT_COLLECTION_NAME = "Default";
+
+export interface CollectionNote {
+  id: string;
+  title: string;
+  content: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface NoteCollection {
+  id: string;
+  name: string;
+  notes: CollectionNote[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+// Legacy type for migration compatibility
+export interface SubNote {
+  id: string;
+  title: string;
+  content: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface Note {
   id: string;
   title: string;
@@ -16,6 +44,8 @@ export interface Note {
   canvasLayout?: CanvasPosition[];
   miniImageIndices?: number[];
   files: NoteFile[];    // document attachments
+  subNotes?: SubNote[]; // sub-notes stored within the parent note (legacy)
+  collections?: NoteCollection[]; // collections of notes within the parent note
   remindAt: number | null;  // epoch ms for local reminder
   remindSilent?: boolean;   // reminder uses low-importance silent channel
   remindRepeat?: "daily" | "weekly" | null;

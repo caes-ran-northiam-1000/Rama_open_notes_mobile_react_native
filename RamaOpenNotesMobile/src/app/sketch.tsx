@@ -12,9 +12,9 @@ import { useTheme, useHeaderInset } from "../lib/hooks";
 import { eraseStrokes, HISTORY_LIMIT } from "../lib/sketchEraser";
 
 export interface Stroke { color: string; width: number; points: string; type?: "pen" | "eraser" }
-const COLORS = ["#0F172A", "#EF4444", "#3B82F6", "#22C55E", "#F59E0B", "#8B5CF6", "#FFFFFF"];
+const COLORS = ["#1E1E2E", "#EF4444", "#3B82F6", "#22C55E", "#F59E0B", "#8B5CF6", "#FFFFFF"];
 const COLOR_LABELS: Record<string, string> = {
-  "#0F172A": "Black", "#EF4444": "Red", "#3B82F6": "Blue", "#22C55E": "Green", "#F59E0B": "Orange", "#8B5CF6": "Purple", "#FFFFFF": "Eraser",
+  "#1E1E2E": "Black", "#EF4444": "Red", "#3B82F6": "Blue", "#22C55E": "Green", "#F59E0B": "Orange", "#8B5CF6": "Purple", "#FFFFFF": "Eraser",
 };
 
 /** Convert stroke points "M x y L x y ..." — kept as SVG path string. */
@@ -34,7 +34,7 @@ export function SketchCanvas({ strokes, onStroke, color, width, tool }: {
       setCurrent((c) => {
         if (c && latest.current.onStroke) {
           latest.current.onStroke!({
-            color: latest.current.tool === "eraser" ? "#64748B" : latest.current.color,
+            color: latest.current.tool === "eraser" ? "#3A3A4A" : latest.current.color,
             width: latest.current.width,
             points: c,
             type: latest.current.tool,

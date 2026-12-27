@@ -3,6 +3,7 @@ import { Dimensions, Image, Modal, Pressable, StyleSheet, Text, View } from "rea
 import { Ionicons } from "@expo/vector-icons";
 import { PressableScale } from "../Animated";
 import { PillScrollView } from "../PillScroll";
+import { GestureDetector, Gesture } from "react-native-gesture-handler";
 
 type ThemeColors = {
   bg: string; card: string; sidebar: string; border: string;
@@ -22,22 +23,27 @@ type Props = {
 export function NoteImageLibrarySheet({
   visible, images, theme: t, onClose, onAddPhotos, onPreview, onRemove,
 }: Props) {
+  const swipeDownGesture = Gesture.Pan()
+    .onEnd((e) => {
+      if (e.translationY > 50) {
+        onClose();
+      }
+    });
+
   return (
     <Modal accessibilityViewIsModal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.root}>
         <Pressable accessibilityRole="button" accessibilityLabel="Close images panel" style={[StyleSheet.absoluteFill, styles.backdrop]} onPress={onClose} />
-        <View style={[styles.sheet, { backgroundColor: t.bg, borderColor: t.border, height: Dimensions.get("window").height * 0.86, maxHeight: Dimensions.get("window").height * 0.9 }]}>
-          <View style={[styles.handle, { backgroundColor: t.sub + "66" }]} />
-          <View style={styles.header}>
-            <View style={{ flex: 1, gap: 3 }}>
-              <Text style={[styles.eyebrow, { color: t.accent }]}>NOTE LIBRARY</Text>
-              <Text accessibilityRole="header" style={{ color: t.text, fontSize: 21, fontWeight: "800", letterSpacing: -0.35 }}>Images</Text>
-              <Text style={{ color: t.sub, fontSize: 12 }}>{images.length} photo{images.length === 1 ? "" : "s"} saved with this note</Text>
+        <GestureDetector gesture={swipeDownGesture}>
+          <View style={[styles.sheet, { backgroundColor: t.bg, borderColor: t.border, height: Dimensions.get("window").height * 0.86, maxHeight: Dimensions.get("window").height * 0.9 }]}>
+            <View style={[styles.handle, { backgroundColor: t.sub + "66" }]} />
+            <View style={styles.header}>
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text style={[styles.eyebrow, { color: t.accent }]}>NOTE LIBRARY</Text>
+                <Text accessibilityRole="header" style={{ color: t.text, fontSize: 21, fontWeight: "800", letterSpacing: -0.35 }}>Images</Text>
+                <Text style={{ color: t.sub, fontSize: 12 }}>{images.length} photo{images.length === 1 ? "" : "s"} saved with this note</Text>
+              </View>
             </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close images panel" onPress={onClose} style={[styles.close, { backgroundColor: t.sidebar }]}>
-              <Ionicons name="close" size={20} color={t.text} />
-            </Pressable>
-          </View>
           <PillScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 28 }} keyboardShouldPersistTaps="handled">
             <PressableScale
               accessibilityRole="button"
@@ -109,6 +115,7 @@ export function NoteImageLibrarySheet({
             )}
           </PillScrollView>
         </View>
+        </GestureDetector>
       </View>
     </Modal>
   );
@@ -121,7 +128,6 @@ const styles = StyleSheet.create({
   handle: { width: 38, height: 4, borderRadius: 2, alignSelf: "center", marginBottom: 12 },
   header: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 18, paddingBottom: 12 },
   eyebrow: { fontSize: 9, fontWeight: "800", letterSpacing: 1.15 },
-  close: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 14 },
   addCard: { minHeight: 76, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, marginBottom: 18 },
   addIcon: { width: 40, height: 40, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   empty: { minHeight: 240, alignItems: "center", justifyContent: "center", gap: 10, padding: 24, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth },

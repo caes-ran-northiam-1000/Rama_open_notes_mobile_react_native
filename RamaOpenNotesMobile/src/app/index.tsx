@@ -120,7 +120,7 @@ export default function HomeScreen() {
   const [renameVal, setRenameVal] = useState("");
   const [smart, setSmart] = useState<((n: Note) => boolean) | null>(null);
   const [drawerClose, setDrawerClose] = useState(0);
-  const [recentOpen, setRecentOpen] = useState(true);
+  const [latestOpen, setLatestOpen] = useState(true);
   const closeDrawer = () => setDrawerClose((c) => c + 1);
 
   // share-sheet intake: shared text → note, shared files → file-notes
@@ -234,6 +234,10 @@ export default function HomeScreen() {
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- store.rev is the change signal; store.notes mutates in place
     [store, store.rev, folder, search, tagFilter, fileMode, smart, archivedMode]
+  );
+  const latestNotes = useMemo(
+    () => [...notes].sort((a, b) => b.createdAt - a.createdAt).slice(0, 6),
+    [notes]
   );
   // drag-reorder only makes sense for the unfiltered manual-sort list
   const canReorder = store.prefs.sortBy === "manual" && store.prefs.viewMode === "list"
@@ -442,7 +446,7 @@ export default function HomeScreen() {
 
   return (
     <Shell
-      title={smart ? ("Smart: " + (store.prefs.smartCollections.find((item) => item.id === (smart as any).colKey)?.name ?? BUILTIN_COLLECTIONS.find((item) => item.id === (smart as any).colKey)?.name ?? (smart as any).colKey ?? "filter")) : fileMode ? "File Notes" : archivedMode ? "Archived" : tagFilter ? `#${tagFilter}` : folder ?? "Rama Notes"}
+      title={smart ? ("Smart: " + (store.prefs.smartCollections.find((item) => item.id === (smart as any).colKey)?.name ?? BUILTIN_COLLECTIONS.find((item) => item.id === (smart as any).colKey)?.name ?? (smart as any).colKey ?? "filter")) : fileMode ? "File Notes" : archivedMode ? "Archived" : tagFilter ? `#${tagFilter}` : folder ?? ""}
       closeSignal={drawerClose}
       drawer={drawer}
       right={
@@ -641,18 +645,18 @@ export default function HomeScreen() {
         <View>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Recently edited notes"
-            accessibilityState={{ expanded: recentOpen }}
-            onPress={() => setRecentOpen((v) => !v)}
+            accessibilityLabel="Latest notes"
+            accessibilityState={{ expanded: latestOpen }}
+            onPress={() => setLatestOpen((v) => !v)}
             style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 14, paddingTop: 10, paddingBottom: 4 }}
           >
-            <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 0.8, textTransform: "uppercase", flex: 1 }}>Recently edited</Text>
-            <Ionicons name={recentOpen ? "chevron-down" : "chevron-up"} size={14} color={t.sub} />
+            <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 0.8, textTransform: "uppercase", flex: 1 }}>Latest</Text>
           </Pressable>
-          {recentOpen && <FlatList
+          {latestOpen && <FlatList
             horizontal
-            data={notes.slice(0, 6)}
+            data={latestNotes}
             keyExtractor={(n) => "r" + n.id}
+            keyboardShouldPersistTaps="always"
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 14, gap: 8 }}
             renderItem={({ item }) => (
@@ -698,6 +702,7 @@ export default function HomeScreen() {
             key="grid-rows"
             data={gridRows}
             keyExtractor={(r, i) => (r[0]?.id ?? "x") + "-" + i}
+            keyboardShouldPersistTaps="always"
             contentContainerStyle={styles.grid}
             scrollEventThrottle={16}
             windowSize={7}
@@ -728,6 +733,7 @@ export default function HomeScreen() {
             key="list"
             data={listData}
             keyExtractor={(it, i) => it.type === "header" ? `h-${it.label}` : it.note.id + "-" + i}
+            keyboardShouldPersistTaps="always"
             contentContainerStyle={styles.grid}
             scrollEventThrottle={16}
             windowSize={7}
@@ -1589,7 +1595,6 @@ const styles = StyleSheet.create({
     position: "absolute", right: 20, bottom: 24, width: 56, height: 56, borderRadius: 28,
     alignItems: "center", justifyContent: "center", overflow: "hidden",
     borderWidth: StyleSheet.hairlineWidth, zIndex: 5,
-    elevation: 8, shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 8, shadowOffset: { width: 0, height: 3 },
   },
   menuPanel: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, minWidth: 200, paddingVertical: 4, elevation: 12 },
   menuItem: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 11 },

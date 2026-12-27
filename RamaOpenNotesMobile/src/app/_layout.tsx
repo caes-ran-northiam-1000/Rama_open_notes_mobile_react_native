@@ -196,7 +196,7 @@ export default function RootLayout() {
           }}
         >
         <Stack.Screen name="index" />
-        <Stack.Screen name="note/[id]" options={{ presentation: "modal" }} />
+        <Stack.Screen name="note/[id]" options={{ presentation: "card" }} />
         <Stack.Screen name="new" />
         <Stack.Screen name="trash" />
         <Stack.Screen name="settings" />

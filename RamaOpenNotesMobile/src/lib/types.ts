@@ -1,14 +1,20 @@
 import type { CustomShellTheme } from "./shellTheme.ts";
 import type { SmartCollection } from "./smartCollections";
+import type { InlineImagePosition } from "./inlineImages";
+import type { CanvasPosition } from "./freeformCanvas";
 
 export interface Note {
   id: string;
   title: string;
   body: string;
+  widgets?: NoteWidget[];
   folder: string;
   tags: string[];
   color: string;        // "" | palette key
   images: string[];     // file URIs on disk (legacy data URIs migrated on load)
+  inlineImages?: InlineImagePosition[];
+  canvasLayout?: CanvasPosition[];
+  miniImageIndices?: number[];
   files: NoteFile[];    // document attachments
   remindAt: number | null;  // epoch ms for local reminder
   remindSilent?: boolean;   // reminder uses low-importance silent channel
@@ -28,6 +34,18 @@ export interface Note {
   incognito?: boolean;         // excluded from widgets/search/stats
 }
 
+export interface NoteWidgetTask {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export type NoteWidget =
+  | { id: string; type: "date"; format?: "long" | "short" | "iso" }
+  | { id: string; type: "tasks"; items: NoteWidgetTask[] }
+  | { id: string; type: "code"; code: string; lang: string }
+  | { id: string; type: "link"; url: string };
+
 export interface NoteFile {
   id: string;
   name: string;
@@ -36,7 +54,7 @@ export interface NoteFile {
   size: number;
 }
 
-export interface NoteRevision { ts: number; title: string; body: string; pinned?: boolean }
+export interface NoteRevision { ts: number; title: string; body: string; widgets?: NoteWidget[]; pinned?: boolean }
 
 export interface Folder {
   name: string;

@@ -152,6 +152,28 @@ test("serialization is canonical across key order and optional undefined fields"
   assert.deepEqual(parseSyncOperation(serializeSyncOperation(first)).note?.tags, ["z", "a"]);
 });
 
+test("standalone widgets round-trip as part of the note sync payload", () => {
+  const widgets = [
+    { id: "date-1", type: "date" as const, format: "short" as const },
+    { id: "tasks-1", type: "tasks" as const, items: [{ id: "task-1", text: "Ship it", done: true }] },
+    { id: "link-1", type: "link" as const, url: "https://example.com" },
+  ];
+  const restored = parseSyncOperation(serializeSyncOperation(operation({ note: note({ widgets }) })));
+
+  assert.deepEqual(restored.note?.widgets, widgets);
+});
+
+test("mini photo card sizes round-trip and reference existing images", () => {
+  const original = note({ images: ["file:///photo.jpg"], miniImageIndices: [0] });
+  const restored = parseSyncOperation(serializeSyncOperation(operation({ note: original })));
+
+  assert.deepEqual(restored.note?.miniImageIndices, [0]);
+  assert.throws(
+    () => operation({ note: note({ images: ["file:///photo.jpg"], miniImageIndices: [1] }) }),
+    /miniImageIndices/,
+  );
+});
+
 test("delete tombstones round-trip without a note payload", () => {
   const deleted = operation({ kind: "delete", operationId: "delete-1", timestamp: 1234 });
   const restored = parseSyncOperation(serializeSyncOperation(deleted));

@@ -159,19 +159,119 @@ function assertOptionalBoolean(value: unknown, label: string): void {
   if (value !== undefined && typeof value !== "boolean") invalid(`${label} must be a boolean`);
 }
 
-function assertStringArray(value: unknown, label: string): void {
+function assertStringArray(value: unknown, label: string): asserts value is string[] {
   if (!Array.isArray(value)) invalid(`${label} must be an array`);
   value.forEach((item, index) => assertString(item, `${label}[${index}]`));
+}
+
+function assertMiniImageIndices(value: unknown, imageCount: number): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value)) invalid("note.miniImageIndices must be an array");
+  const seen = new Set<number>();
+  value.forEach((item, index) => {
+    if (typeof item !== "number" || !Number.isSafeInteger(item) || item < 0 || item >= imageCount) {
+      invalid(`note.miniImageIndices[${index}] must reference an existing image`);
+    }
+    if (seen.has(item)) invalid("note.miniImageIndices must not contain duplicates");
+    seen.add(item);
+  });
+}
+
+function assertInlineImages(value: unknown, imageCount: number, bodyLength: number): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value)) invalid("note.inlineImages must be an array");
+  const seen = new Set<number>();
+  value.forEach((item, index) => {
+    const label = `note.inlineImages[${index}]`;
+    if (!isRecord(item)) invalid(`${label} must be an object`);
+    const { imageIndex, offset } = item;
+    if (typeof imageIndex !== "number" || !Number.isSafeInteger(imageIndex) || imageIndex < 0 || imageIndex >= imageCount) {
+      invalid(`${label}.imageIndex must reference an existing image`);
+    }
+    if (seen.has(imageIndex)) invalid("note.inlineImages must not contain duplicate image references");
+    seen.add(imageIndex);
+    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 || offset > bodyLength) {
+      invalid(`${label}.offset must reference a valid body position`);
+    }
+  });
+}
+
+function assertCanvasLayout(value: unknown, imageCount: number): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || value.length > 64) invalid("note.canvasLayout must be an array of at most 64 items");
+  const seen = new Set<string>();
+  value.forEach((item, index) => {
+    const label = `note.canvasLayout[${index}]`;
+    if (!isRecord(item)) invalid(`${label} must be an object`);
+    const { key, x, y, width } = item;
+    if (typeof key !== "string" || !/^(text|image)-\d+$/.test(key)) invalid(`${label}.key is invalid`);
+    if (seen.has(key)) invalid("note.canvasLayout keys must be unique");
+    seen.add(key);
+    const imageIndex = /^image-(\d+)$/.exec(key);
+    if (imageIndex && Number(imageIndex[1]) >= imageCount) invalid(`${label}.key must reference an existing image`);
+    for (const [name, number] of [["x", x], ["y", y]] as const) {
+      if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 0 || number > 1_000_000) {
+        invalid(`${label}.${name} is out of range`);
+      }
+    }
+    if (typeof width !== "number" || !Number.isSafeInteger(width) || width < 80 || width > 4096) {
+      invalid(`${label}.width is out of range`);
+    }
+  });
+}
+
+function assertWidgets(value: unknown): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value)) invalid("note.widgets must be an array");
+  value.forEach((item, index) => {
+    const label = `note.widgets[${index}]`;
+    if (!isRecord(item)) invalid(`${label} must be an object`);
+    assertString(item.id, `${label}.id`, true);
+    assertString(item.type, `${label}.type`, true);
+    if (item.type === "date") {
+      if (item.format !== undefined && item.format !== "long" && item.format !== "short" && item.format !== "iso") {
+        invalid(`${label}.format is invalid`);
+      }
+      return;
+    }
+    if (item.type === "tasks") {
+      if (!Array.isArray(item.items)) invalid(`${label}.items must be an array`);
+      item.items.forEach((task, taskIndex) => {
+        const taskLabel = `${label}.items[${taskIndex}]`;
+        if (!isRecord(task)) invalid(`${taskLabel} must be an object`);
+        assertString(task.id, `${taskLabel}.id`, true);
+        assertString(task.text, `${taskLabel}.text`);
+        if (typeof task.done !== "boolean") invalid(`${taskLabel}.done must be a boolean`);
+      });
+      return;
+    }
+    if (item.type === "code") {
+      assertString(item.code, `${label}.code`);
+      assertString(item.lang, `${label}.lang`);
+      return;
+    }
+    if (item.type === "link") {
+      assertString(item.url, `${label}.url`);
+      return;
+    }
+    invalid(`${label}.type is unsupported`);
+  });
 }
 
 function assertNote(value: unknown): asserts value is Note {
   if (!isRecord(value)) invalid("note must be an object");
   assertString(value.id, "note.id", true);
   assertString(value.title, "note.title");
-  assertString(value.body, "note.body");
+  const body = value.body;
+  if (typeof body !== "string") invalid("note.body must be a string");
+  assertWidgets(value.widgets);
   assertString(value.folder, "note.folder");
   assertStringArray(value.tags, "note.tags");
-  assertStringArray(value.images, "note.images");
+  const images = value.images;
+  assertStringArray(images, "note.images");
+  assertMiniImageIndices(value.miniImageIndices, images.length);
+  assertInlineImages(value.inlineImages, images.length, body.length);
+  assertCanvasLayout(value.canvasLayout, images.length);
   assertString(value.color, "note.color");
   if (!Array.isArray(value.files)) invalid("note.files must be an array");
   value.files.forEach((file, index) => {
@@ -258,6 +358,7 @@ function cloneNote(note: Note): Note {
     ...note,
     tags: [...note.tags],
     images: [...note.images],
+    ...(note.miniImageIndices ? { miniImageIndices: [...note.miniImageIndices] } : {}),
     files: note.files.map((file) => ({ ...file })),
   };
 }

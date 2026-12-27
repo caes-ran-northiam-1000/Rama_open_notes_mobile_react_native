@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import { saveImageToDisk, deleteFileIfLocal, deleteNoteArtifacts, noteArtifactPaths } from "./fileNotes";
 import { scheduleReminder, cancelReminder } from "./notifications";
-import { Note, Folder, NoteRevision, Preferences, SortOption } from "./types";
+import { Note, Folder, NoteRevision, NoteWidget, Preferences, SortOption } from "./types";
 import { uid } from "./id";
 import CryptoJS from "crypto-js";
 import { encryptField, decryptField, newPinSalt } from "./cryptoNotes.ts";
@@ -27,6 +27,7 @@ import {
   type SQLitePersistence,
 } from "./sqlitePersistence.ts";
 import { syncWidgetData } from "./widgetBridge";
+import { extractInlineWidgets } from "./widgets";
 
 const NOTES_KEY = "@rama/notes/v1";
 const NOTES_BACKUP_KEY = "@rama/notes/backup";
@@ -109,14 +110,24 @@ export class NoteStore {
 
   private serializeSnapshot(): NoteStoreSnapshot {
     const notes = JSON.stringify(this.notes.map((n) => n.locked && n.pinHash
-      ? { ...n, title: encryptField(n.title, n.pinHash), body: encryptField(n.body, n.pinHash) }
+      ? {
+          ...n,
+          title: encryptField(n.title, n.pinHash),
+          body: encryptField(n.body, n.pinHash),
+          widgets: encryptField(JSON.stringify(n.widgets ?? []), n.pinHash),
+        }
       : n));
     const byId = new Map(this.notes.map((n) => [n.id, n]));
-    const revisions: Record<string, NoteRevision[]> = {};
+    const revisions: Record<string, unknown> = {};
     for (const [nid, revs] of Object.entries(this.revisionsMap)) {
       const n = byId.get(nid);
       revisions[nid] = n?.locked && n.pinHash
-        ? revs.map((r) => ({ ...r, title: encryptField(r.title, n.pinHash), body: encryptField(r.body, n.pinHash) }))
+        ? revs.map((r) => ({
+            ...r,
+            title: encryptField(r.title, n.pinHash),
+            body: encryptField(r.body, n.pinHash),
+            widgets: encryptField(JSON.stringify(r.widgets ?? []), n.pinHash),
+          }))
         : revs;
     }
     return {
@@ -185,12 +196,36 @@ export class NoteStore {
         if (n.locked && n.pinHash) {
           n.title = decryptField(n.title, n.pinHash);
           n.body = decryptField(n.body, n.pinHash);
+          const storedWidgets = (n as Note & { widgets?: unknown }).widgets;
+          if (typeof storedWidgets === "string") {
+            n.widgets = JSON.parse(decryptField(storedWidgets, n.pinHash)) as NoteWidget[];
+          }
+        }
+        if (!Array.isArray(n.widgets)) {
+          n.widgets = [];
+          notesMigrated = true;
+        }
+        const extracted = extractInlineWidgets(n.body, uid);
+        if (extracted.body !== n.body) {
+          n.body = extracted.body;
+          n.widgets = [...n.widgets, ...extracted.widgets];
+          notesMigrated = true;
         }
       }
       for (const [nid, revs] of Object.entries(this.revisionsMap)) {
         const n = this.notes.find((x) => x.id === nid);
         if (n?.locked && n.pinHash) {
-          this.revisionsMap[nid] = revs.map((r) => ({ ...r, title: decryptField(r.title, n.pinHash), body: decryptField(r.body, n.pinHash) }));
+          this.revisionsMap[nid] = revs.map((r) => {
+            const storedWidgets = (r as NoteRevision & { widgets?: unknown }).widgets;
+            return {
+              ...r,
+              title: decryptField(r.title, n.pinHash),
+              body: decryptField(r.body, n.pinHash),
+              widgets: typeof storedWidgets === "string"
+                ? JSON.parse(decryptField(storedWidgets, n.pinHash)) as NoteWidget[]
+                : r.widgets,
+            };
+          });
         }
       }
       if ([40, 24, 19, 25].includes(this.prefs.translucency)) {
@@ -446,7 +481,7 @@ export class NoteStore {
   createNote(partial: Partial<Note> = {}): Note {
     const now = Date.now();
     const note: Note = {
-      id: uid(), title: "", body: "", folder: partial.folder ?? this.prefs.defaultFolder,
+      id: uid(), title: "", body: "", widgets: [], folder: partial.folder ?? this.prefs.defaultFolder,
       color: "", images: [], files: [], remindAt: null, locked: false, pinHash: "", pinSalt: "", pinned: false, createdAt: now, updatedAt: now,
       deletedAt: null, archivedAt: null, ...partial, tags: normalizeTags(partial.tags ?? []),
     };
@@ -464,14 +499,15 @@ export class NoteStore {
     if (i < 0) return;
     const prev = this.notes[i];
     const contentChanged = (patch.title !== undefined && patch.title !== prev.title) ||
-                           (patch.body !== undefined && patch.body !== prev.body);
+                           (patch.body !== undefined && patch.body !== prev.body) ||
+                           (patch.widgets !== undefined && JSON.stringify(patch.widgets) !== JSON.stringify(prev.widgets));
     if (contentChanged) {
       const list = this.revisionsMap[id] ?? [];
       const latest = list[0];
       const dupOfLatest = latest && latest.title === prev.title && latest.body === prev.body;
       // Skip snapshots identical to the newest revision (autosave bursts).
       if (!dupOfLatest) {
-        const entry: NoteRevision = { ts: Date.now(), title: prev.title, body: prev.body };
+        const entry: NoteRevision = { ts: Date.now(), title: prev.title, body: prev.body, widgets: prev.widgets };
         const merged = [entry, ...list].sort((a, b) => b.ts - a.ts);
         const pinned = merged.filter((r) => r.pinned);
         const rest = merged.filter((r) => !r.pinned);
@@ -499,12 +535,13 @@ export class NoteStore {
     this.notes = this.notes.map((note) => {
       if (!selected.has(note.id)) return note;
       const contentChanged = (normalizedPatch.title !== undefined && normalizedPatch.title !== note.title) ||
-        (normalizedPatch.body !== undefined && normalizedPatch.body !== note.body);
+        (normalizedPatch.body !== undefined && normalizedPatch.body !== note.body) ||
+        (normalizedPatch.widgets !== undefined && JSON.stringify(normalizedPatch.widgets) !== JSON.stringify(note.widgets));
       if (contentChanged) {
         const list = this.revisionsMap[note.id] ?? [];
         const latest = list[0];
         if (!latest || latest.title !== note.title || latest.body !== note.body) {
-          const merged = [{ ts: now, title: note.title, body: note.body }, ...list].sort((a, b) => b.ts - a.ts);
+          const merged = [{ ts: now, title: note.title, body: note.body, widgets: note.widgets }, ...list].sort((a, b) => b.ts - a.ts);
           const pinned = merged.filter((revision) => revision.pinned);
           this.revisionsMap[note.id] = [...pinned, ...merged.filter((revision) => !revision.pinned).slice(0, Math.max(0, 10 - pinned.length))];
           revisionsChanged = true;

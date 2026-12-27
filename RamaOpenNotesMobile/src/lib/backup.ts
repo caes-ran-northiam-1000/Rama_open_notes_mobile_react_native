@@ -9,13 +9,15 @@ import {
   deriveBackupKey, encryptBackupValue,
   type BackupCipherEnvelope,
 } from "./backupCrypto.ts";
-import type { Folder, Note, NoteRevision, Preferences } from "./types.ts";
+import type { Folder, Note, NoteRevision, NoteWidget, NoteWidgetTask, Preferences } from "./types.ts";
 import type { SmartCollection } from "./smartCollections.ts";
 import { normalizeTags } from "./tags.ts";
 import { DEFAULT_THEME_ID, normalizeCustomTheme, normalizeCustomThemes, normalizeThemeId } from "./shellTheme.ts";
 import { normalizeCustomTemplates } from "./templates.ts";
 import { normalizeSavedSearches } from "./savedSearches.ts";
 import { normalizeSmartCollections } from "./smartCollections.ts";
+import { uid } from "./id.ts";
+import { extractInlineWidgets } from "./widgets.ts";
 
 
 export const BACKUP_APP_NAME = "Rama Open Notes";
@@ -48,6 +50,8 @@ export const BACKUP_LIMITS = Object.freeze({
   MAX_REVISIONS_TOTAL: 50000,
   MAX_IMAGES_PER_NOTE: 200,
   MAX_FILES_PER_NOTE: 100,
+  MAX_WIDGETS_PER_NOTE: 100,
+  MAX_WIDGET_TASKS: 500,
   MAX_BODY_BYTES: 8 * MIB,
   MAX_TITLE_BYTES: 100 * 1024,
 });
@@ -462,8 +466,45 @@ function normalizeNote(value: unknown, index: number): Note {
   const raw = recordValue(value, `notes[${index}]`);
   const id = stringValue(raw.id, `notes[${index}].id`, 80);
   if (!validId(id)) invalid(`notes[${index}].id`);
+  const body = stringValue(raw.body, "note body", BACKUP_LIMITS.MAX_BODY_BYTES);
   const images = arrayValue(raw.images, `notes[${index}].images`, BACKUP_LIMITS.MAX_IMAGES_PER_NOTE)
     .map((uri, i) => safeReference(stringValue(uri, `notes[${index}].images[${i}]`, 4096), `notes[${index}].images[${i}]`));
+  const miniImageIndices = arrayValue(raw.miniImageIndices, `notes[${index}].miniImageIndices`, BACKUP_LIMITS.MAX_IMAGES_PER_NOTE)
+    .map((imageIndex, i) => integerValue(imageIndex, `notes[${index}].miniImageIndices[${i}]`, 0));
+  if (miniImageIndices.some((imageIndex) => imageIndex >= images.length) ||
+      new Set(miniImageIndices).size !== miniImageIndices.length) {
+    invalid(`notes[${index}].miniImageIndices must contain unique indices for existing images`);
+  }
+  const inlineImages = arrayValue(raw.inlineImages, `notes[${index}].inlineImages`, BACKUP_LIMITS.MAX_IMAGES_PER_NOTE)
+    .map((item, i) => {
+      const position = recordValue(item, `notes[${index}].inlineImages[${i}]`);
+      const label = `notes[${index}].inlineImages[${i}]`;
+      return {
+        imageIndex: integerValue(position.imageIndex, `${label}.imageIndex`, 0),
+        offset: integerValue(position.offset, `${label}.offset`, 0),
+      };
+    });
+  if (inlineImages.some(({ imageIndex, offset }) => imageIndex >= images.length || offset > body.length) ||
+      new Set(inlineImages.map(({ imageIndex }) => imageIndex)).size !== inlineImages.length) {
+    invalid(`notes[${index}].inlineImages must reference unique existing images and valid body offsets`);
+  }
+  const canvasLayout = arrayValue(raw.canvasLayout, `notes[${index}].canvasLayout`, 64)
+    .map((item, i) => {
+      const position = recordValue(item, `notes[${index}].canvasLayout[${i}]`);
+      const key = stringValue(position.key, `notes[${index}].canvasLayout[${i}].key`, 40);
+      const x = integerValue(position.x, `notes[${index}].canvasLayout[${i}].x`, 0);
+      const y = integerValue(position.y, `notes[${index}].canvasLayout[${i}].y`, 0);
+      const width = integerValue(position.width, `notes[${index}].canvasLayout[${i}].width`, 80);
+      const imageIndex = /^image-(\d+)$/.exec(key)?.[1];
+      if (!/^(text|image)-\d+$/.test(key) || x > 1_000_000 || y > 1_000_000 || width > 4096 ||
+          (imageIndex !== undefined && Number(imageIndex) >= images.length)) {
+        invalid(`notes[${index}].canvasLayout[${i}] is invalid`);
+      }
+      return { key, x, y, width };
+    });
+  if (new Set(canvasLayout.map(({ key }) => key)).size !== canvasLayout.length) {
+    invalid(`notes[${index}].canvasLayout keys must be unique`);
+  }
   const files = arrayValue(raw.files, `notes[${index}].files`, BACKUP_LIMITS.MAX_FILES_PER_NOTE)
     .map((item, i) => {
       const f = recordValue(item, `notes[${index}].files[${i}]`);
@@ -482,16 +523,25 @@ function normalizeNote(value: unknown, index: number): Note {
     ? safeReference(stringValue(raw.filePath, "filePath", 4096), "filePath") : undefined;
   const repeat = raw.remindRepeat === undefined ? null : raw.remindRepeat;
   if (repeat !== null && repeat !== "daily" && repeat !== "weekly") invalid("notes.remindRepeat");
+  const storedWidgets = hasOwn(raw, "widgets")
+    ? normalizeWidgets(raw.widgets, `notes[${index}].widgets`)
+    : [];
+  const extracted = extractInlineWidgets(body, uid);
+  const widgets = [...storedWidgets, ...extracted.widgets];
 
   return {
     id,
     title: stringValue(raw.title, "note title", BACKUP_LIMITS.MAX_TITLE_BYTES),
-    body: stringValue(raw.body, "note body", BACKUP_LIMITS.MAX_BODY_BYTES),
+    body: extracted.body,
+    ...(widgets.length || hasOwn(raw, "widgets") ? { widgets } : {}),
     folder: stringValue(raw.folder, "note folder", 500),
     tags: normalizeTags(arrayValue(raw.tags, "note tags", 10).map((tag, i) =>
       stringValue(tag, `note tag ${i}`, 60))),
     color: stringValue(raw.color, "note color", 60),
     images,
+    ...(hasOwn(raw, "inlineImages") ? { inlineImages } : {}),
+    ...(hasOwn(raw, "canvasLayout") ? { canvasLayout } : {}),
+    ...(hasOwn(raw, "miniImageIndices") ? { miniImageIndices } : {}),
     files,
     remindAt: nullableInteger(raw.remindAt, "note remindAt"),
     remindSilent: booleanValue(raw.remindSilent, "note remindSilent", false),
@@ -510,6 +560,44 @@ function normalizeNote(value: unknown, index: number): Note {
     archivedAt: nullableInteger(raw.archivedAt, "note archivedAt"),
     incognito: booleanValue(raw.incognito, "note incognito", false),
   };
+}
+
+function normalizeWidgets(value: unknown, path: string): NoteWidget[] {
+  return arrayValue(value, path, BACKUP_LIMITS.MAX_WIDGETS_PER_NOTE).map((item, index) => {
+    const raw = recordValue(item, `${path}[${index}]`);
+    const id = stringValue(raw.id, `${path}[${index}].id`, 80);
+    if (!id) invalid(`${path}[${index}].id`);
+    const type = stringValue(raw.type, `${path}[${index}].type`, 20);
+    if (type === "date") {
+      const format = raw.format === undefined ? undefined : stringValue(raw.format, `${path}[${index}].format`, 20);
+      if (format !== undefined && format !== "long" && format !== "short" && format !== "iso") invalid(`${path}[${index}].format`);
+      return { id, type, ...(format ? { format } : {}) };
+    }
+    if (type === "tasks") {
+      const items: NoteWidgetTask[] = arrayValue(raw.items, `${path}[${index}].items`, BACKUP_LIMITS.MAX_WIDGET_TASKS).map((task, taskIndex) => {
+        const taskRaw = recordValue(task, `${path}[${index}].items[${taskIndex}]`);
+        const taskId = stringValue(taskRaw.id, `${path}[${index}].items[${taskIndex}].id`, 80);
+        if (!taskId) invalid(`${path}[${index}].items[${taskIndex}].id`);
+        return {
+          id: taskId,
+          text: stringValue(taskRaw.text, `${path}[${index}].items[${taskIndex}].text`, 20_000),
+          done: booleanValue(taskRaw.done, `${path}[${index}].items[${taskIndex}].done`, false),
+        };
+      });
+      return { id, type, items };
+    }
+    if (type === "code") {
+      return {
+        id, type,
+        code: stringValue(raw.code, `${path}[${index}].code`, BACKUP_LIMITS.MAX_BODY_BYTES),
+        lang: stringValue(raw.lang, `${path}[${index}].lang`, 100),
+      };
+    }
+    if (type === "link") {
+      return { id, type, url: stringValue(raw.url, `${path}[${index}].url`, 4096) };
+    }
+    invalid(`${path}[${index}].type`);
+  });
 }
 
 function normalizeFolders(value: unknown): Folder[] {
@@ -565,6 +653,7 @@ function normalizeRevisions(value: unknown): Record<string, NoteRevision[]> {
         ts: integerValue(revision.ts, "revision ts", 0),
         title: stringValue(revision.title, "revision title", BACKUP_LIMITS.MAX_TITLE_BYTES),
         body: stringValue(revision.body, "revision body", BACKUP_LIMITS.MAX_BODY_BYTES),
+        ...(hasOwn(revision, "widgets") ? { widgets: normalizeWidgets(revision.widgets, `revisions.${key}[${i}].widgets`) } : {}),
         pinned: booleanValue(revision.pinned, "revision pinned", false),
       };
     });

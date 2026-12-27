@@ -120,6 +120,20 @@ test("export → inspect → parse roundtrip preserves notes, manifest and attac
   assert.equal(manifest.checksum.length, 64);
 });
 
+test("mini photo card sizes survive backup and reject invalid image indices", async () => {
+  const miniNote = mkNote({ id: "mini-photos", images: [`${ASSET_PREFIX}0`, `${ASSET_PREFIX}1`], miniImageIndices: [1] });
+  const restored = await parseBackupPayload(JSON.stringify(makePayload([miniNote])));
+  assert.deepEqual(restored.notes[0].miniImageIndices, [1]);
+
+  for (const miniImageIndices of [[2], [0, 0], [-1], [0.5]]) {
+    const invalidPayload = makePayload([mkNote({ id: "bad-mini-photos", images: [`${ASSET_PREFIX}0`], miniImageIndices })]);
+    await assert.rejects(
+      parseBackupPayload(JSON.stringify(invalidPayload)),
+      (error: any) => error instanceof BackupError && error.code === "invalid-file",
+    );
+  }
+});
+
 test("file-backed inspection preflights size and retains no attachment buffers", async () => {
   let oversizedOpens = 0;
   await assert.rejects(inspectBackupSource({
@@ -296,6 +310,34 @@ test("restore preserves saved searches, high contrast, and normalized tags", asy
   assert.equal(restored.prefs.highContrast, true);
   assert.deepEqual(restored.prefs.savedSearches, payload.prefs.savedSearches);
   assert.deepEqual(restored.notes[0].tags, ["work", "two-words"]);
+});
+
+test("restore migrates inline widgets and preserves standalone widget data", async () => {
+  const payload = JSON.parse(JSON.stringify(makePayload([
+    mkNote({
+      id: "widgets",
+      body: "Keep this text\n\n::date::\n\n::tasks::\n- [ ] Plan\n- [x] Ship\n::end::\n\n::link::https://example.com",
+    }),
+    mkNote({
+      id: "standalone",
+      widgets: [{ id: "widget-1", type: "code", lang: "ts", code: "const answer = 42;" }],
+    }),
+  ])));
+  payload.revisions = {
+    standalone: [{ ts: 1, title: "Earlier", body: "", widgets: [{ id: "date-old", type: "date", format: "iso" }] }],
+  };
+  const restored = await parseBackupPayload(JSON.stringify(payload));
+
+  assert.equal(restored.notes[0].body, "Keep this text");
+  assert.deepEqual(restored.notes[0].widgets?.map((widget) => widget.type), ["date", "tasks", "link"]);
+  const tasks = restored.notes[0].widgets?.find((widget) => widget.type === "tasks");
+  assert.equal(tasks?.type, "tasks");
+  if (tasks?.type === "tasks") assert.deepEqual(tasks.items.map(({ text, done }) => ({ text, done })), [
+    { text: "Plan", done: false },
+    { text: "Ship", done: true },
+  ]);
+  assert.deepEqual(restored.notes[1].widgets, [{ id: "widget-1", type: "code", lang: "ts", code: "const answer = 42;" }]);
+  assert.deepEqual(restored.revisions.standalone[0].widgets, [{ id: "date-old", type: "date", format: "iso" }]);
 });
 
 test("restore defaults optional saved searches and rejects malformed searches", async () => {

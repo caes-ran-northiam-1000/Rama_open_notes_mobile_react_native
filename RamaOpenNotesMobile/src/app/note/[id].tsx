@@ -871,7 +871,10 @@ export default function NoteEditorScreen() {
               hitSlop={8}
               style={{ minHeight: 32, justifyContent: "center", paddingHorizontal: 4 }}
             >
-              <Text style={{ color: t.text, fontSize: 13, fontWeight: "600" }}>Style</Text>
+              <View style={[styles.formatToggle, { backgroundColor: styleToolbarOpen ? t.accent + "16" : t.card, borderColor: t.border }]}>
+                <Ionicons name="text-outline" size={14} color={styleToolbarOpen ? t.accent : t.text} />
+                <Text style={{ color: styleToolbarOpen ? t.accent : t.text, fontSize: 12, fontWeight: "700" }}>Format</Text>
+              </View>
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -888,24 +891,36 @@ export default function NoteEditorScreen() {
       )}
 
       {!focusMode && styleToolbarOpen && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 6 }}
-        >
-          {styleToolbarItemsFor("body").map((item) => (
-            <Pressable
-              key={item.label}
-              accessibilityRole="button"
-              accessibilityLabel={item.label}
-              onPress={item.onPress}
-              hitSlop={4}
-              style={{ minWidth: 36, height: 34, alignItems: "center", justifyContent: "center", paddingHorizontal: 8, borderRadius: 9, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, backgroundColor: t.card }}
-            >
-              <Text style={{ color: t.text, fontSize: 12, fontWeight: item.label === "Bold" ? "700" : "500" }}>{item.mark}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
+        <View style={[styles.formatToolbar, { backgroundColor: t.bg, borderBottomColor: t.border }]}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ alignItems: "center", gap: 5, paddingHorizontal: 12 }}
+          >
+            {styleToolbarItemsFor("body").map((item, index, items) => (
+              <React.Fragment key={item.label}>
+                {index > 0 && item.group !== items[index - 1].group && (
+                  <View style={[styles.formatDivider, { backgroundColor: t.border }]} />
+                )}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={item.label}
+                  accessibilityHint={item.label === "Highlight" ? "Highlights the selected text" : undefined}
+                  onPress={item.onPress}
+                  hitSlop={4}
+                  style={({ pressed }) => [
+                    styles.formatButton,
+                    { backgroundColor: pressed ? t.accent + "18" : t.card, borderColor: t.border },
+                  ]}
+                >
+                  {item.icon
+                    ? <Ionicons name={item.icon as any} size={16} color={item.label.includes("highlight") || item.label === "Highlight" ? t.accent : t.text} />
+                    : <Text style={{ color: t.text, fontSize: 12, fontWeight: item.label === "Bold" ? "800" : "600" }}>{item.mark}</Text>}
+                </Pressable>
+              </React.Fragment>
+            ))}
+          </ScrollView>
+        </View>
       )}
 
       {focusMode && (
@@ -2427,19 +2442,21 @@ export default function NoteEditorScreen() {
   function styleToolbarItemsFor(key: string) {
     const editor = () => inlineInputRefs.current.get(key);
     return [
-      { label: "Bold", mark: "B", onPress: () => editor()?.toggleBold() },
-      { label: "Italic", mark: "I", onPress: () => editor()?.toggleItalic() },
-      { label: "Underline", mark: "U", onPress: () => editor()?.toggleUnderline() },
-      { label: "Strikethrough", mark: "S", onPress: () => editor()?.toggleStrikeThrough() },
-      { label: "Inline code", mark: "</>", onPress: () => editor()?.toggleInlineCode() },
-      { label: "Heading 1", mark: "H1", onPress: () => editor()?.toggleH1() },
-      { label: "Heading 2", mark: "H2", onPress: () => editor()?.toggleH2() },
-      { label: "Heading 3", mark: "H3", onPress: () => editor()?.toggleH3() },
-      { label: "Bullet list", mark: "•", onPress: () => editor()?.toggleUnorderedList() },
-      { label: "Numbered list", mark: "1.", onPress: () => editor()?.toggleOrderedList() },
-      { label: "Checklist", mark: "☑", onPress: () => editor()?.toggleCheckboxList(false) },
-      { label: "Quote", mark: "❝", onPress: () => editor()?.toggleBlockQuote() },
-      { label: "Code block", mark: "{ }", onPress: () => editor()?.toggleCodeBlock() },
+      { group: "Text", label: "Bold", mark: "B", onPress: () => editor()?.toggleBold() },
+      { group: "Text", label: "Italic", mark: "I", onPress: () => editor()?.toggleItalic() },
+      { group: "Text", label: "Underline", mark: "U", onPress: () => editor()?.toggleUnderline() },
+      { group: "Text", label: "Strikethrough", mark: "S", onPress: () => editor()?.toggleStrikeThrough() },
+      { group: "Text", label: "Inline code", mark: "</>", onPress: () => editor()?.toggleInlineCode() },
+      { group: "Text", label: "Highlight", icon: "color-fill-outline", mark: "", onPress: () => editor()?.setStyle({ backgroundColor: t.accent + "40" }) },
+      { group: "Text", label: "Clear highlight", icon: "remove-circle-outline", mark: "", onPress: () => editor()?.setStyle({ backgroundColor: null }) },
+      { group: "Blocks", label: "Heading 1", mark: "H1", onPress: () => editor()?.toggleH1() },
+      { group: "Blocks", label: "Heading 2", mark: "H2", onPress: () => editor()?.toggleH2() },
+      { group: "Blocks", label: "Heading 3", mark: "H3", onPress: () => editor()?.toggleH3() },
+      { group: "Blocks", label: "Bullet list", mark: "•", onPress: () => editor()?.toggleUnorderedList() },
+      { group: "Blocks", label: "Numbered list", mark: "1.", onPress: () => editor()?.toggleOrderedList() },
+      { group: "Blocks", label: "Checklist", mark: "☑", onPress: () => editor()?.toggleCheckboxList(false) },
+      { group: "Blocks", label: "Quote", mark: "❝", onPress: () => editor()?.toggleBlockQuote() },
+      { group: "Blocks", label: "Code block", mark: "{ }", onPress: () => editor()?.toggleCodeBlock() },
     ];
   }
   function removeImage(i: number) {
@@ -2633,8 +2650,12 @@ const styles = StyleSheet.create({
   headerTitle: { flex: 1, fontSize: 14, marginLeft: 6 },
   modeBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingHorizontal: 12, paddingBottom: 6 },
   modeActions: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8, marginLeft: "auto" },
-  toolToggle: { width: 22, height: 22, alignItems: "center", justifyContent: "center" },
-  sideOptionsPanel: { width: "75%", height: "100%", borderLeftWidth: StyleSheet.hairlineWidth, borderRadius: 28, borderCurve: "continuous", paddingBottom: 16, overflow: "hidden" },
+  toolToggle: { width: 38, height: 38, alignItems: "center", justifyContent: "center", borderRadius: 13, borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
+  formatToggle: { minHeight: 36, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 11, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth },
+  formatToolbar: { paddingVertical: 7, borderBottomWidth: StyleSheet.hairlineWidth },
+  formatButton: { width: 40, height: 38, alignItems: "center", justifyContent: "center", borderRadius: 11, borderWidth: StyleSheet.hairlineWidth },
+  formatDivider: { width: 1, height: 23, marginHorizontal: 4 },
+  sideOptionsPanel: { width: "86%", maxWidth: 420, height: "100%", borderLeftWidth: StyleSheet.hairlineWidth, borderRadius: 28, borderCurve: "continuous", paddingBottom: 16, overflow: "hidden" },
   insertSheet: { width: "100%", flexShrink: 1, borderTopLeftRadius: 26, borderTopRightRadius: 26, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10, paddingBottom: 24, overflow: "hidden" },
   detailSheet: { flex: 1, width: "100%", borderTopLeftRadius: 26, borderTopRightRadius: 26, borderTopWidth: StyleSheet.hairlineWidth, borderLeftWidth: StyleSheet.hairlineWidth, borderRightWidth: StyleSheet.hairlineWidth, paddingTop: 10, paddingBottom: 16, overflow: "hidden" },
   sheetHandle: { width: 38, height: 4, borderRadius: 2, alignSelf: "center", marginBottom: 12 },
@@ -2988,8 +3009,9 @@ function NoteRichEditor({
         h1: { fontSize: 27, bold: true },
         h2: { fontSize: 22, bold: true },
         h3: { fontSize: 19, bold: true },
-        blockquote: { borderColor: t.text, borderWidth: 3, gapWidth: 10, color: t.text },
-        code: { color: t.accent, backgroundColor: t.card },
+        blockquote: { borderColor: t.accent, borderWidth: 3, gapWidth: 12, color: t.text },
+        codeblock: { color: t.text, backgroundColor: t.sidebar, borderRadius: 14 },
+        code: { color: t.accent, backgroundColor: t.sidebar },
         a: { color: t.accent, textDecorationLine: "underline" },
         ol: { markerColor: t.text },
         ul: { bulletColor: t.text },

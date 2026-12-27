@@ -31,3 +31,8 @@ test("media search includes embedded images and the note primary file", () => {
   assert.equal(noteHasMedia({ ...note, fileName: "lecture.webm" }, "attachment"), true);
   assert.equal(noteHasMedia(note, "audio"), false);
 });
+
+test("primary file-kind metadata is considered when the name has no extension", () => {
+  assert.equal(noteHasMedia({ ...note, fileName: "Voice memo", fileKind: "m4a" }, "audio"), true);
+  assert.equal(noteHasMedia({ ...note, fileName: "Screen capture", fileKind: "video/mp4" }, "video"), true);
+});

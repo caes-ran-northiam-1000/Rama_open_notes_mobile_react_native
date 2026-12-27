@@ -32,8 +32,14 @@ export function noteHasMedia(note: Note, kind: NoteMediaKind): boolean {
   if (kind === "image" && note.images.length > 0) return true;
   if (note.files.some((file) => matchesFile(file, kind))) return true;
 
-  const extension = (note.fileKind ?? "").replace(/^\./u, "").toLocaleLowerCase();
-  const primaryName = note.fileName ?? (extension ? `primary.${extension}` : note.filePath ?? "");
-  const primaryMime = (note.fileKind ?? "").includes("/") ? note.fileKind! : "";
-  return matchesFile({ id: "primary", name: primaryName, path: note.filePath ?? "", mime: primaryMime, size: 0 }, kind);
+  const kindValue = (note.fileKind ?? "").toLocaleLowerCase();
+  const extension = kindValue.replace(/^\./u, "").split(/[?#]/u, 1)[0];
+  const primaryName = note.fileName ?? note.filePath ?? (extension ? `primary.${extension}` : "");
+  const primaryMime = kindValue.includes("/") ? note.fileKind! : "";
+  const primary: Pick<NoteFile, "name" | "mime"> = { name: primaryName, mime: primaryMime };
+  if (matchesFile(primary, kind)) return true;
+  if (kind === "image") return IMAGE_EXTENSIONS.has(extension);
+  if (kind === "audio") return AUDIO_EXTENSIONS.has(extension);
+  if (kind === "video") return VIDEO_EXTENSIONS.has(extension);
+  return false;
 }

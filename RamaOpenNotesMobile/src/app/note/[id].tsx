@@ -451,7 +451,7 @@ export default function NoteEditorScreen() {
         if (!uri) throw new Error("The recorder did not produce an audio file.");
 
         destination = `${FileSystem.documentDirectory}files/voice_${uid()}_${Date.now()}.m4a`;
-        await FileSystem.makeDirectoryAsync(`${FileSystem.documentDirectory}files/`, { intermediates: true });
+        await FileSystem.makeDirectoryAsync(`${FileSystem.documentDirectory}files/`, { intermediates: true }).catch(() => {});
         await FileSystem.copyAsync({ from: uri, to: destination });
         const info = await FileSystem.getInfoAsync(destination);
         const nextFile = {

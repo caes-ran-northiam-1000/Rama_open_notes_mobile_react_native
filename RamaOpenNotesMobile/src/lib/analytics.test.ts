@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calculateWritingStats } from "./analytics.ts";
+import { calculateLibraryStats, calculateWritingStats } from "./analytics.ts";
 import type { Note } from "./types.ts";
 
 function note(overrides: Partial<Note> = {}): Note {
@@ -86,4 +86,70 @@ test("invalid timestamps and empty libraries produce safe zero metrics", () => {
   assert.equal(stats.currentStreakDays, 0);
   assert.equal(stats.longestStreakDays, 0);
   assert.equal(stats.mostProductiveDay, "N/A");
+});
+
+
+test("library summary separates public active, archive and trash counts", () => {
+  const now = localDate(2026, 10, 19);
+  const result = calculateLibraryStats([
+    note({ id: "active", body: "one two", updatedAt: now }),
+    note({ id: "archived", archivedAt: now, updatedAt: now }),
+    note({ id: "trash", deletedAt: now, updatedAt: now }),
+    note({ id: "locked", locked: true, updatedAt: now }),
+    note({ id: "incognito", incognito: true, updatedAt: now }),
+  ], now);
+  assert.equal(result.activeNotes, 1);
+  assert.equal(result.archivedNotes, 1);
+  assert.equal(result.trashedNotes, 1);
+  assert.equal(result.writing.totalWords, 2);
+});
+
+test("library breakdown counts organization, journal, reminders and attachment kinds", () => {
+  const now = localDate(2026, 10, 19);
+  const result = calculateLibraryStats([
+    note({
+      id: "one",
+      folder: "Journal",
+      body: "one two three",
+      tags: ["work", "work", "mood:😊"],
+      pinned: true,
+      favorite: true,
+      remindAt: now + 60_000,
+      widgets: [{ id: "widget-a", type: "date" }],
+      images: ["file:///image-a.jpg"],
+      files: [
+        { id: "audio", name: "memo.m4a", mime: "audio/mp4", size: 1200 },
+        { id: "pdf", name: "brief.pdf", mime: "application/pdf", size: 800 },
+      ],
+      updatedAt: now,
+      createdAt: now,
+    }),
+    note({ id: "two", folder: "Work", tags: ["work", "idea"], updatedAt: now, createdAt: now }),
+  ], now);
+  assert.equal(result.activeNotes, 2);
+  assert.equal(result.pinnedNotes, 1);
+  assert.equal(result.favoriteNotes, 1);
+  assert.equal(result.notesWithReminders, 1);
+  assert.equal(result.notesWithWidgets, 1);
+  assert.equal(result.journalNotes, 1);
+  assert.equal(result.journalWords, 3);
+  assert.equal(result.imageAttachments, 1);
+  assert.equal(result.fileAttachments, 2);
+  assert.equal(result.audioAttachments, 1);
+  assert.equal(result.documentAttachments, 1);
+  assert.equal(result.knownFileAttachmentBytes, 2000);
+  assert.equal(result.uniqueTags, 2);
+  assert.deepEqual(result.tagBreakdown.map((tag) => [tag.name, tag.count]), [["work", 2], ["idea", 1]]);
+  assert.equal(result.moodBreakdown[0].name, "😊");
+  assert.equal(result.folderCount, 2);
+});
+
+test("mood summaries ignore old updates and private notes", () => {
+  const now = localDate(2026, 10, 19);
+  const result = calculateLibraryStats([
+    note({ id: "recent", tags: ["mood:😌"], updatedAt: now }),
+    note({ id: "old", tags: ["mood:😔"], updatedAt: now - 45 * 86_400_000 }),
+    note({ id: "private", tags: ["mood:😤"], incognito: true, updatedAt: now }),
+  ], now);
+  assert.deepEqual(result.moodBreakdown.map((item) => item.name), ["😌"]);
 });

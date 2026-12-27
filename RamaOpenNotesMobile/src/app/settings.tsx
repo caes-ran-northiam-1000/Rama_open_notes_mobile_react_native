@@ -14,16 +14,14 @@ import { SortOption } from "../lib/types";
 import { useSnackbar } from "../components/Snackbar";
 import { EdgeFadeOverlay } from "../components/EdgeFade";
 import { APP_FONTS, useAllFonts } from "../lib/fonts";
-import { writingStreak, digestNoteBody, JOURNAL_FOLDER, promptOfDay} from "../lib/journal";
+import { digestNoteBody, JOURNAL_FOLDER } from "../lib/journal";
 import { STRINGS } from "../lib/strings";
 import { scheduleJournalPrompt, syncAmbientNotifications } from "../lib/notifications";
 import { success } from "../lib/haptics";
 import { applyInspectedBackup, backupErrorMessage, exportBackup, inspectBackupFile } from "../lib/cloudBackup";
-import { calculateWritingStats } from "../lib/analytics";
 import { BackupError, type InspectedBackup } from "../lib/backup";
 import { clearDiagnostics, exportDiagnostics, snapshotDiagnostics } from "../lib/diagnostics";
 import { REVIEW_INTERVAL_OPTIONS, REVIEW_MIN_WORD_OPTIONS } from "../lib/review";
-import { isNoteVisibleInInsights } from "../lib/notePrivacy";
 
 function Section({ title, t, children }: any) {
   return (
@@ -81,37 +79,8 @@ export default function SettingsScreen() {
   const [jsonRestorePass, setJsonRestorePass] = useState("");
   const [jsonRestoreBusy, setJsonRestoreBusy] = useState(false);
   const [diagnosticCount, setDiagnosticCount] = useState(() => snapshotDiagnostics().length);
-  const todayPrompt = React.useMemo(() => promptOfDay(), []);
-  const moodStats = React.useMemo(() => {
-    const moods = new Map<string, number>();
-    // eslint-disable-next-line react-hooks/purity -- cutoff is render-stable enough for stats
-    const now = Date.now();
-    const cutoff = now - 30 * 86400_000;
-    store.notes.forEach((n) => {
-      if (!isNoteVisibleInInsights(n) || !Number.isFinite(n.updatedAt) || n.updatedAt < cutoff || n.updatedAt > now) return;
-      n.tags.filter((tg) => tg.startsWith("mood:")).forEach((tg) => moods.set(tg, (moods.get(tg) ?? 0) + 1));
-    });
-    return [...moods.entries()].sort((a, b) => b[1] - a[1]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- store.rev is the change signal; store.notes mutates in place
-  }, [revision]);
   const folders = store.folderNames();
-  const activeNoteCount = React.useMemo(() => store.activeNotes().length, [revision]);
-  const insightNotes = React.useMemo(
-    () => store.notes.filter(isNoteVisibleInInsights),
-    [revision],
-  );
-  const writingStats = React.useMemo(
-    () => calculateWritingStats(insightNotes),
-    [insightNotes],
-  );
-  const visiblePinnedCount = React.useMemo(
-    () => insightNotes.filter((note) => note.pinned).length,
-    [insightNotes],
-  );
-  const visibleAttachmentCount = React.useMemo(
-    () => insightNotes.reduce((count, note) => count + (note.images?.length ?? 0) + (note.files?.length ?? 0), 0),
-    [insightNotes],
-  );
+
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
@@ -135,19 +104,21 @@ export default function SettingsScreen() {
               </Text>
             </View>
           </View>
-          <View style={[styles.heroStats, { borderTopColor: t.border }]}>
-            <View style={styles.heroStat}>
-              <Text style={[styles.heroStatValue, { color: t.text }]}>{activeNoteCount.toLocaleString()}</Text>
-              <Text style={[styles.heroStatLabel, { color: t.sub }]}>ACTIVE NOTES</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open library statistics"
+            onPress={() => router.push("/stats")}
+            style={[styles.statsLink, { backgroundColor: t.accent + "12", borderColor: t.accent + "35" }]}
+          >
+            <View style={[styles.statsLinkIcon, { backgroundColor: t.accent + "20" }]}>
+              <Ionicons name="stats-chart-outline" size={18} color={t.accent} />
             </View>
-            <View style={styles.heroStat}>
-              <Text style={[styles.heroStatValue, { color: t.text }]}>{folders.length.toLocaleString()}</Text>
-              <Text style={[styles.heroStatLabel, { color: t.sub }]}>FOLDERS</Text>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ color: t.text, fontSize: 13, fontWeight: "700" }}>View your Stats</Text>
+              <Text style={{ color: t.sub, fontSize: 11 }}>Writing activity, library, journal and attachments</Text>
             </View>
-            <View style={styles.heroStat}>
-              <Text style={[styles.heroStatValue, { color: t.text }]}>{store.prefs.passcodeHash ? "On" : "Off"}</Text>
-              <Text style={[styles.heroStatLabel, { color: t.sub }]}>APP LOCK</Text>
-            </View>
+            <Ionicons name="arrow-forward" size={17} color={t.accent} />
+          </Pressable>
           </View>
         </View>
         <Section title={STRINGS.appearance} t={t}>
@@ -247,33 +218,6 @@ export default function SettingsScreen() {
           </Row>
         </Section>
 
-        <Section title="Writing stats" t={t}>
-          <Row label="Total notes" t={t}>
-            <Text style={{ color: t.text, fontSize: 14 }}>{writingStats.totalNotes.toLocaleString()}</Text>
-          </Row>
-          <Row label="Total words" t={t}>
-            <Text style={{ color: t.text, fontSize: 14 }}>{writingStats.totalWords.toLocaleString()}</Text>
-          </Row>
-          <Row label="Avg words / note" t={t}>
-            <Text style={{ color: t.text, fontSize: 14 }}>{writingStats.averageWordsPerNote.toLocaleString()}</Text>
-          </Row>
-          <Row label="Words this week" t={t}>
-            <Text style={{ color: t.text, fontSize: 14 }}>{writingStats.wordsThisWeek.toLocaleString()}</Text>
-          </Row>
-          <Row label="Most productive day" t={t}>
-            <Text style={{ color: t.text, fontSize: 14, flexShrink: 1, textAlign: "right" }}>{writingStats.mostProductiveDay}</Text>
-          </Row>
-          <Row label="Current streak" t={t}>
-            <Text style={{ color: t.text, fontSize: 14 }}>{writingStats.currentStreakDays} day{writingStats.currentStreakDays === 1 ? "" : "s"}</Text>
-          </Row>
-          <Row label="Pinned notes" t={t}>
-            <Text style={{ color: t.text, fontSize: 14 }}>{visiblePinnedCount.toLocaleString()}</Text>
-          </Row>
-          <Row label="Attachments" t={t}>
-            <Text style={{ color: t.text, fontSize: 14 }}>{visibleAttachmentCount.toLocaleString()}</Text>
-          </Row>
-        </Section>
-
 <Section title={STRINGS.folders} t={t}>
           {folders.length === 0 && <Text style={{ color: t.sub, fontSize: 13 }}>No folders yet</Text>}
           {folders.map((f) => (
@@ -291,110 +235,29 @@ export default function SettingsScreen() {
         </Section>
 
         <Section title={STRINGS.journal} t={t}>
-          {(() => { const st = writingStreak(store.notes, !!(store.prefs as any).streakFreeze); return (
-            <>
-              <Row label={STRINGS.writingStreak} t={t}>
-                <Text style={{ color: t.text, fontSize: 14 }}>{st.current}d current · best {st.best}d · {st.totalDays} active days</Text>
-              </Row>
-              <Row label={STRINGS.dailyPrompt} t={t}>
-                <Text style={{ color: t.sub, fontSize: 13, flex: 1 }}>{todayPrompt}</Text>
-              </Row>
-              <Row label={STRINGS.shareToJournal} t={t}>
-                <Pressable accessibilityRole="switch" accessibilityLabel={STRINGS.shareToJournal} accessibilityState={{ checked: !!(store.prefs as any).shareToJournal }} onPress={() => { const on = !(store.prefs as any).shareToJournal; store.setPrefs({ shareToJournal: on } as any); success(); }} style={{ minHeight: 40, justifyContent: "center" }}>
-                  <Text style={{ color: (store.prefs as any).shareToJournal ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>{(store.prefs as any).shareToJournal ? "On" : "Off"}</Text>
-                </Pressable>
-              </Row>
-              <Row label={STRINGS.streakFreeze} t={t}>
-                <Pressable accessibilityRole="switch" accessibilityLabel={STRINGS.streakFreeze} accessibilityState={{ checked: !!(store.prefs as any).streakFreeze }} onPress={() => { store.setPrefs({ streakFreeze: !(store.prefs as any).streakFreeze } as any); success(); }} style={{ minHeight: 40, justifyContent: "center" }}>
-                  <Text style={{ color: (store.prefs as any).streakFreeze ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>{(store.prefs as any).streakFreeze ? "On · 1 rest day/wk" : "Off"}</Text>
-                </Pressable>
-              </Row>
-              <Row label={STRINGS.autoDailyNote} t={t}>
-                <Pressable accessibilityRole="switch" accessibilityLabel={STRINGS.autoDailyNote} accessibilityState={{ checked: !!(store.prefs as any).dailyNoteAuto }} onPress={() => { store.setPrefs({ dailyNoteAuto: !(store.prefs as any).dailyNoteAuto } as any); success(); }} style={{ minHeight: 40, justifyContent: "center" }}>
-                  <Text style={{ color: (store.prefs as any).dailyNoteAuto ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>{(store.prefs as any).dailyNoteAuto ? "On" : "Off"}</Text>
-                </Pressable>
-              </Row>
-              <Row label={STRINGS.promptReminder} t={t}>
-                <Pressable accessibilityRole="switch" accessibilityLabel={STRINGS.promptReminder} accessibilityState={{ checked: !!(store.prefs as any).journalPrompt }} onPress={async () => { const on = !(store.prefs as any).journalPrompt; store.setPrefs({ journalPrompt: on } as any); await scheduleJournalPrompt(on); success(); }} style={{ minHeight: 40, justifyContent: "center" }}>
-                  <Text style={{ color: (store.prefs as any).journalPrompt ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>{(store.prefs as any).journalPrompt ? "On · 9:00 daily" : "Off"}</Text>
-                </Pressable>
-              </Row>
-              {moodStats.length > 0 && (
-                <Row label={STRINGS.mood30d} t={t}>
-                  <Text style={{ fontSize: 15 }}>{moodStats.map(([k, c]) => `${k.slice(5)}${c > 1 ? `×${c}` : ""}`).join("  ")}</Text>
-                </Row>
-              )}
-              {(() => {
-                const dayKey = (value: Date) => `${value.getFullYear()}-${value.getMonth()}-${value.getDate()}`;
-                const now = new Date();
-                const nowTs = now.getTime();
-                const days = new Set(store.notes
-                  .filter((n) => isNoteVisibleInInsights(n) && n.folder === JOURNAL_FOLDER &&
-                    Number.isFinite(n.createdAt) && n.createdAt <= nowTs)
-                  .map((n) => dayKey(new Date(n.createdAt))));
-                const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-                const first = new Date(now.getFullYear(), now.getMonth(), 1).getDay();
-                return (
-                  <Row label={`Journal · ${now.toLocaleString(undefined, { month: "long" })}`} t={t}>
-                    <View style={{ flex: 1 }}>
-                      <View style={{ flexDirection: "row", flexWrap: "wrap", width: 168 }}>
-                        {Array.from({ length: first }, (_, i) => <View key={"b" + i} style={{ width: 24, height: 24 }} />)}
-                        {Array.from({ length: dim }, (_, i) => (
-                          <View key={i} style={{ width: 24, height: 24, alignItems: "center", justifyContent: "center" }}>
-                            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: days.has(dayKey(new Date(now.getFullYear(), now.getMonth(), i + 1))) ? t.accent : t.border }} />
-                          </View>
-                        ))}
-                      </View>
-                    </View>
-                  </Row>
-                );
-              })()}
-              {/* writing-activity heatmap: last 12 weeks, words written per day (est.) */}
-              {(() => {
-                const perDay = new Map<string, number>();
-                const now = new Date();
-                const nowTs = now.getTime();
-                for (const n of store.notes) {
-                  if (!isNoteVisibleInInsights(n) || !Number.isFinite(n.updatedAt) || n.updatedAt > nowTs) continue;
-                  const d = new Date(n.updatedAt); d.setHours(0,0,0,0);
-                  const k = d.toDateString();
-                  perDay.set(k, (perDay.get(k) ?? 0) + (n.body.trim() ? n.body.trim().split(/\s+/).length : 0));
-                }
-                const weeks: { label: string; cells: { k: string; v: number }[] }[] = [];
-                const today = new Date(now); today.setHours(0,0,0,0);
-                const start = new Date(today); start.setDate(start.getDate() - 7 * 11 - today.getDay());
-                const max = Math.max(1, ...perDay.values());
-                for (let w = 0; w < 12; w++) {
-                  const cells: { k: string; v: number }[] = [];
-                  for (let d = 0; d < 7; d++) {
-                    const day = new Date(start); day.setDate(start.getDate() + w * 7 + d);
-                    cells.push({ k: day.toDateString(), v: perDay.get(day.toDateString()) ?? 0 });
-                  }
-                  weeks.push({ label: "", cells });
-                }
-                const intensity = (v: number) => v === 0 ? t.border : v < max * 0.25 ? t.accent + "44" : v < max * 0.5 ? t.accent + "77" : v < max * 0.75 ? t.accent + "aa" : t.accent;
-                return (
-                  <Row label={STRINGS.activity12wk} t={t}>
-                    <View>
-                      <View style={{ flexDirection: "row", gap: 3 }}>
-                        {weeks.map((wk, wi) => (
-                          <View key={wi} style={{ gap: 3 }}>
-                            {wk.cells.map((c) => (
-                              <View key={c.k} style={{ width: 11, height: 11, borderRadius: 2, backgroundColor: intensity(c.v) }} />
-                            ))}
-                          </View>
-                        ))}
-                      </View>
-                      <Text style={{ color: t.sub, fontSize: 10, marginTop: 4 }}>Darker = more words written</Text>
-                    </View>
-                  </Row>
-                );
-              })()}
-            </>
-          ); })()}
+          <Row label={STRINGS.shareToJournal} t={t}>
+            <Pressable accessibilityRole="switch" accessibilityLabel={STRINGS.shareToJournal} accessibilityState={{ checked: !!(store.prefs as any).shareToJournal }} onPress={() => { const on = !(store.prefs as any).shareToJournal; store.setPrefs({ shareToJournal: on } as any); success(); }} style={{ minHeight: 40, justifyContent: "center" }}>
+              <Text style={{ color: (store.prefs as any).shareToJournal ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>{(store.prefs as any).shareToJournal ? "On" : "Off"}</Text>
+            </Pressable>
+          </Row>
+          <Row label={STRINGS.streakFreeze} t={t}>
+            <Pressable accessibilityRole="switch" accessibilityLabel={STRINGS.streakFreeze} accessibilityState={{ checked: !!(store.prefs as any).streakFreeze }} onPress={() => { store.setPrefs({ streakFreeze: !(store.prefs as any).streakFreeze } as any); success(); }} style={{ minHeight: 40, justifyContent: "center" }}>
+              <Text style={{ color: (store.prefs as any).streakFreeze ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>{(store.prefs as any).streakFreeze ? "On · 1 rest day/wk" : "Off"}</Text>
+            </Pressable>
+          </Row>
+          <Row label={STRINGS.autoDailyNote} t={t}>
+            <Pressable accessibilityRole="switch" accessibilityLabel={STRINGS.autoDailyNote} accessibilityState={{ checked: !!(store.prefs as any).dailyNoteAuto }} onPress={() => { store.setPrefs({ dailyNoteAuto: !(store.prefs as any).dailyNoteAuto } as any); success(); }} style={{ minHeight: 40, justifyContent: "center" }}>
+              <Text style={{ color: (store.prefs as any).dailyNoteAuto ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>{(store.prefs as any).dailyNoteAuto ? "On" : "Off"}</Text>
+            </Pressable>
+          </Row>
+          <Row label={STRINGS.promptReminder} t={t}>
+            <Pressable accessibilityRole="switch" accessibilityLabel={STRINGS.promptReminder} accessibilityState={{ checked: !!(store.prefs as any).journalPrompt }} onPress={async () => { const on = !(store.prefs as any).journalPrompt; store.setPrefs({ journalPrompt: on } as any); await scheduleJournalPrompt(on); success(); }} style={{ minHeight: 40, justifyContent: "center" }}>
+              <Text style={{ color: (store.prefs as any).journalPrompt ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>{(store.prefs as any).journalPrompt ? "On · 9:00 daily" : "Off"}</Text>
+            </Pressable>
+          </Row>
           <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => {
-            const n = store.createNote({ folder: JOURNAL_FOLDER, title: `Digest — ${new Date().toLocaleDateString()}`, body: digestNoteBody(store.notes) });
-            snack.show("Digest note created"); success(); router.push(`/note/${n.id}`);
+            const n = store.createNote({ folder: JOURNAL_FOLDER, title: "Digest — " + new Date().toLocaleDateString(), body: digestNoteBody(store.notes) });
+            snack.show("Digest note created"); success(); router.push("/note/" + n.id);
           }}>
             <Ionicons name="newspaper-outline" size={18} color={t.accent} />
             <Text style={{ color: t.text, fontSize: 15 }}>{STRINGS.generateDigest}</Text>
@@ -673,37 +536,7 @@ export default function SettingsScreen() {
             <Ionicons name="sparkles-outline" size={18} color={t.accent} />
             <Text style={{ color: t.text, fontSize: 15 }}>Scan &amp; clean orphaned files</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" style={styles.actionRow} onPress={async () => {
-            const fs = await import("expo-file-system/legacy");
-            const lines: string[] = [];
-            let total = 0;
-            for (const f of store.folders) {
-              const notes = store.activeNotes().filter((n) => n.folder === f.name);
-              const words = notes.reduce((a, n) => a + (n.body.trim() ? n.body.trim().split(/\s+/).length : 0), 0);
-              lines.push(`${f.name || "Root"}: ${notes.length} notes · ${words} words`);
-            }
-            const root = store.activeNotes().filter((n) => !n.folder);
-            if (root.length) lines.unshift(`Root: ${root.length} notes`);
-            for (const sub of ["images", "files", "attachments", "dup"]) {
-              try {
-                const dir = `${fs.documentDirectory}${sub}/`;
-                let bytes = 0;
-                for (const f2 of (await fs.readDirectoryAsync(dir)).slice(0, 300)) {
-                  const info = await fs.getInfoAsync(`${dir}${f2}`);
-                  if (info.exists) bytes += (info as any).size ?? 0;
-                }
-                total += bytes;
-                lines.push(`${sub}/: ${(bytes / 1048576).toFixed(1)} MB on disk`);
-              } catch {}
-            }
-            lines.push(`Attachments total: ${(total / 1048576).toFixed(1)} MB`);
-            const largest = [...store.activeNotes()].sort((a, b) => b.body.length - a.body.length).slice(0, 3);
-            largest.forEach((n) => lines.push(`Largest: "${(n.title || "Untitled").slice(0, 30)}" ${Math.round(n.body.length / 1024)}KB`));
-            Alert.alert("Storage", lines.join("\n"));
-          }}>
-            <Ionicons name="pie-chart-outline" size={18} color={t.accent} />
-            <Text style={{ color: t.text, fontSize: 15 }}>Storage breakdown</Text>
-          </Pressable>
+          
           <Pressable accessibilityRole="button" style={styles.actionRow} onPress={() => {
             Alert.alert("Reset all data?", "This permanently deletes every note, folder, tag, template, and preference. This cannot be undone.", [
               { text: "Cancel", style: "cancel" },
@@ -872,10 +705,8 @@ const styles = StyleSheet.create({
   heroIcon: { width: 48, height: 48, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   heroTitle: { fontSize: 17, fontWeight: "700", letterSpacing: -0.35 },
   heroDescription: { fontSize: 12, lineHeight: 18 },
-  heroStats: { flexDirection: "row", justifyContent: "space-between", gap: 10, borderTopWidth: StyleSheet.hairlineWidth, marginTop: 16, paddingTop: 14 },
-  heroStat: { flex: 1, gap: 3 },
-  heroStatValue: { fontSize: 18, fontWeight: "700", fontVariant: ["tabular-nums"] },
-  heroStatLabel: { fontSize: 9, fontWeight: "700", letterSpacing: 0.8 },
+  statsLink: { minHeight: 66, flexDirection: "row", alignItems: "center", gap: 11, marginTop: 16, padding: 11, borderRadius: 15, borderWidth: StyleSheet.hairlineWidth },
+  statsLinkIcon: { width: 38, height: 38, alignItems: "center", justifyContent: "center", borderRadius: 12 },
   sectionHeading: { flexDirection: "row", alignItems: "center", gap: 8, marginLeft: 3, marginBottom: 9 },
   sectionMarker: { width: 6, height: 6, borderRadius: 3 },
   section: { fontSize: 10, fontWeight: "800", letterSpacing: 1.15 },

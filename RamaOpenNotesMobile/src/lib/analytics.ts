@@ -20,6 +20,7 @@ export interface WritingStats {
   notesThisWeek: number;
   wordsThisWeek: number;
   weeklyActivity: DailyWritingStat[];
+  activityCalendar: DailyWritingStat[];
 }
 
 const DAY_MS = 86_400_000;
@@ -133,6 +134,19 @@ export function calculateWritingStats(notes: readonly Note[], now = Date.now()):
     wordsThisWeek += value.words;
   }
 
+  const activityCalendar: DailyWritingStat[] = [];
+  for (let offset = 83; offset >= 0; offset -= 1) {
+    const day = today - offset;
+    const value = days.get(day) ?? { notes: 0, words: 0 };
+    const date = dateFromDayNumber(day);
+    activityCalendar.push({
+      dateKey: dateKey(date),
+      label: date.toLocaleDateString(undefined, { weekday: "short" }),
+      notes: value.notes,
+      words: value.words,
+    });
+  }
+
   return {
     totalNotes,
     totalWords,
@@ -146,5 +160,167 @@ export function calculateWritingStats(notes: readonly Note[], now = Date.now()):
     notesThisWeek,
     wordsThisWeek,
     weeklyActivity,
+    activityCalendar,
+  };
+}
+
+
+export interface BreakdownRow {
+  name: string;
+  notes: number;
+  words: number;
+}
+
+export interface LibraryStats {
+  activeNotes: number;
+  archivedNotes: number;
+  trashedNotes: number;
+  createdThisMonth: number;
+  pinnedNotes: number;
+  favoriteNotes: number;
+  notesWithReminders: number;
+  notesWithWidgets: number;
+  folderCount: number;
+  unfiledNotes: number;
+  uniqueTags: number;
+  imageAttachments: number;
+  fileAttachments: number;
+  audioAttachments: number;
+  documentAttachments: number;
+  knownFileAttachmentBytes: number;
+  journalNotes: number;
+  journalWords: number;
+  folderBreakdown: BreakdownRow[];
+  tagBreakdown: { name: string; count: number }[];
+  moodBreakdown: { name: string; count: number }[];
+  writing: WritingStats;
+}
+
+function attachmentKind(name: string, mime = ""): "image" | "audio" | "document" {
+  const normalizedMime = mime.toLowerCase();
+  if (normalizedMime.startsWith("image/")) return "image";
+  if (normalizedMime.startsWith("audio/")) return "audio";
+  const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? "";
+  if (["png", "jpg", "jpeg", "gif", "webp", "bmp", "heic"].includes(extension)) return "image";
+  if (["mp3", "m4a", "wav", "aac", "ogg", "opus", "flac", "aiff", "caf", "mp4", "mov", "m4v"].includes(extension)) return "audio";
+  return "document";
+}
+
+/**
+ * Summarize the active, non-private library. Archive and trash counts are
+ * separate and only count non-private notes; no note content is returned.
+ */
+export function calculateLibraryStats(notes: readonly Note[], now = Date.now()): LibraryStats {
+  const publicNotes = notes.filter((note) => note && note.locked !== true && note.incognito !== true);
+  const active = publicNotes.filter((note) => note.deletedAt == null && note.archivedAt == null);
+  const archivedNotes = publicNotes.filter((note) => note.deletedAt == null && note.archivedAt != null).length;
+  const trashedNotes = publicNotes.filter((note) => note.deletedAt != null).length;
+  const writing = calculateWritingStats(active, now);
+  const folders = new Map<string, { notes: number; words: number }>();
+  const tags = new Map<string, { name: string; count: number }>();
+  const moods = new Map<string, number>();
+  let pinnedNotes = 0;
+  let favoriteNotes = 0;
+  let notesWithReminders = 0;
+  let notesWithWidgets = 0;
+  let createdThisMonth = 0;
+  let unfiledNotes = 0;
+  let imageAttachments = 0;
+  let fileAttachments = 0;
+  let audioAttachments = 0;
+  let documentAttachments = 0;
+  let knownFileAttachmentBytes = 0;
+  let journalNotes = 0;
+  let journalWords = 0;
+  const monthStart = new Date(now);
+  monthStart.setDate(1);
+  monthStart.setHours(0, 0, 0, 0);
+  const moodCutoff = now - 30 * DAY_MS;
+
+  for (const note of active) {
+    const words = wordsIn(note.body);
+    const folderName = note.folder?.trim() || "Unfiled";
+    const folderStats = folders.get(folderName) ?? { notes: 0, words: 0 };
+    folderStats.notes += 1;
+    folderStats.words += words;
+    folders.set(folderName, folderStats);
+    if (folderName === "Unfiled") unfiledNotes += 1;
+    if (note.pinned) pinnedNotes += 1;
+    if (note.favorite) favoriteNotes += 1;
+    if (note.remindAt != null && note.remindAt >= now) notesWithReminders += 1;
+    if ((note.widgets?.length ?? 0) > 0) notesWithWidgets += 1;
+    if (Number.isFinite(note.createdAt) && note.createdAt >= monthStart.getTime() && note.createdAt <= now) createdThisMonth += 1;
+    if (folderName === "Journal") {
+      journalNotes += 1;
+      journalWords += words;
+    }
+    imageAttachments += note.images?.length ?? 0;
+
+    const seenTags = new Set<string>();
+    for (const tag of note.tags ?? []) {
+      const normalized = tag.trim();
+      if (!normalized) continue;
+      const key = normalized.toLocaleLowerCase();
+      if (seenTags.has(key)) continue;
+      seenTags.add(key);
+      if (key.startsWith("mood:")) {
+        if (Number.isFinite(note.updatedAt) && note.updatedAt >= moodCutoff && note.updatedAt <= now) {
+          const name = normalized.slice(5);
+          moods.set(name, (moods.get(name) ?? 0) + 1);
+        }
+      } else {
+        const current = tags.get(key) ?? { name: normalized, count: 0 };
+        current.count += 1;
+        tags.set(key, current);
+      }
+    }
+
+    const fileEntries = [
+      ...(note.files ?? []).map((file) => ({ name: file.name, mime: file.mime, size: file.size })),
+      ...(note.fileName ? [{ name: note.fileName, mime: note.fileKind ?? "", size: 0 }] : []),
+    ];
+    for (const file of fileEntries) {
+      fileAttachments += 1;
+      const kind = attachmentKind(file.name, file.mime);
+      if (kind === "image") imageAttachments += 1;
+      else if (kind === "audio") audioAttachments += 1;
+      else documentAttachments += 1;
+      if (Number.isFinite(file.size) && file.size > 0) knownFileAttachmentBytes += file.size;
+    }
+  }
+
+  const folderBreakdown = [...folders.entries()]
+    .map(([name, value]) => ({ name, notes: value.notes, words: value.words }))
+    .sort((a, b) => b.notes - a.notes || a.name.localeCompare(b.name));
+  const tagBreakdown = [...tags.values()]
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+    .slice(0, 12);
+  const moodBreakdown = [...moods.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+
+  return {
+    activeNotes: active.length,
+    archivedNotes,
+    trashedNotes,
+    createdThisMonth,
+    pinnedNotes,
+    favoriteNotes,
+    notesWithReminders,
+    notesWithWidgets,
+    folderCount: [...folders.keys()].filter((name) => name !== "Unfiled").length,
+    unfiledNotes,
+    uniqueTags: tags.size,
+    imageAttachments,
+    fileAttachments,
+    audioAttachments,
+    documentAttachments,
+    knownFileAttachmentBytes,
+    journalNotes,
+    journalWords,
+    folderBreakdown,
+    tagBreakdown,
+    moodBreakdown,
+    writing,
   };
 }

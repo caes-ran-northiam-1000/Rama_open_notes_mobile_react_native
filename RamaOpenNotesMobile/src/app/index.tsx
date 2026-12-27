@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { View, Text, TextInput, Pressable, StyleSheet, Alert, Modal, Animated, Image, ActivityIndicator, Share, PanResponder, BackHandler, Platform } from "react-native";
+import { View, Text, TextInput, Pressable, StyleSheet, Alert, Modal, Animated, ActivityIndicator, Share, PanResponder, BackHandler, Platform } from "react-native";
 import { PillFlatList as FlatList, PillScrollView as ScrollView } from "../components/PillScroll";
 import { router, useLocalSearchParams, useFocusEffect } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
@@ -12,7 +12,7 @@ import { store as appStore } from "../lib/store";
 import { useTheme } from "../lib/hooks";
 import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../lib/noteColors";
 import { NoteCard, NoteRow } from "../components/home/NoteListItems";
-import { importFiles, kindOf, KIND_ICONS, isTextKind, isImageKind, downscaleImageUri, saveImageUriToDisk } from "../lib/fileNotes";
+import { importFiles, isTextKind, downscaleImageUri, saveImageUriToDisk } from "../lib/fileNotes";
 import { Note } from "../lib/types";
 import { Shell, DrawerSection, DrawerItem } from "../components/shell/Shell";
 import { useSnackbar } from "../components/Snackbar";

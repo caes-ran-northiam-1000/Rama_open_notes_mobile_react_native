@@ -1,5 +1,5 @@
 import React from "react";
-import { Dimensions, Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Dimensions, Image, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { PressableScale } from "../Animated";
 import { PillScrollView } from "../PillScroll";

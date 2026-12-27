@@ -39,28 +39,33 @@ function FilePreviewMessage({ message, t }: { message: string; t: PreviewTheme }
 
 export function CsvViewer({ uri }: { uri: string }) {
   const t = useTheme();
-  const [rows, setRows] = useState<string[][] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ uri: string; rows?: string[][]; error?: string } | null>(null);
   useEffect(() => {
     let active = true;
-    setRows(null);
-    setError(null);
     void readText(uri).then((result) => {
       if (!active) return;
       if (result.error) {
-        setError(result.error);
+        setPreview({ uri, error: result.error });
         return;
       }
       try {
-        setRows(parseCsv(result.text));
-      } catch {
-        setError("This CSV contains an incomplete or malformed quoted field, so it cannot be shown safely.");
+        setPreview({ uri, rows: parseCsv(result.text) });
+      } catch (error) {
+        setPreview({
+          uri,
+          error: error instanceof Error && error.message.includes("preview limit")
+            ? error.message
+            : "This CSV contains an incomplete or malformed quoted field, so it cannot be shown safely.",
+        });
       }
     });
     return () => { active = false; };
   }, [uri]);
-  if (error) return <FilePreviewMessage message={error} t={t} />;
-  if (!rows) return <ActivityIndicator color={t.accent} />;
+
+  const current = preview?.uri === uri ? preview : null;
+  if (!current) return <ActivityIndicator color={t.accent} />;
+  if (current.error) return <FilePreviewMessage message={current.error} t={t} />;
+  const rows = current.rows ?? [];
   if (rows.length === 0) return <FilePreviewMessage message="This CSV file is empty." t={t} />;
   return (
     <ScrollView horizontal contentContainerStyle={{ padding: 12 }}>
@@ -84,25 +89,25 @@ export function CsvViewer({ uri }: { uri: string }) {
 
 export function JsonViewer({ uri }: { uri: string }) {
   const t = useTheme();
-  const [txt, setTxt] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ uri: string; text?: string; error?: string } | null>(null);
   useEffect(() => {
     let active = true;
-    setTxt(null);
-    setError(null);
     void readText(uri).then((result) => {
       if (!active) return;
       if (result.error) {
-        setError(result.error);
+        setPreview({ uri, error: result.error });
         return;
       }
-      try { setTxt(JSON.stringify(JSON.parse(result.text), null, 2)); }
-      catch { setTxt(result.text); }
+      try { setPreview({ uri, text: JSON.stringify(JSON.parse(result.text), null, 2) }); }
+      catch { setPreview({ uri, text: result.text }); }
     });
     return () => { active = false; };
   }, [uri]);
-  if (error) return <FilePreviewMessage message={error} t={t} />;
-  if (txt === null) return <ActivityIndicator color={t.accent} />;
+
+  const current = preview?.uri === uri ? preview : null;
+  if (!current) return <ActivityIndicator color={t.accent} />;
+  if (current.error) return <FilePreviewMessage message={current.error} t={t} />;
+  const txt = current.text ?? "";
   if (!txt.trim()) return <FilePreviewMessage message="This JSON file is empty." t={t} />;
   return <ScrollView horizontal contentContainerStyle={{ padding: 12 }}><Text style={{ color: t.text, fontSize: 12, fontFamily: "Menlo" }}>{txt}</Text></ScrollView>;
 }
@@ -115,21 +120,20 @@ const LANG_BY_EXT: Record<string, string> = {
 
 export function CodeViewer({ uri, kind }: { uri: string; kind?: string }) {
   const t = useTheme();
-  const [txt, setTxt] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ uri: string; text?: string; error?: string } | null>(null);
   useEffect(() => {
     let active = true;
-    setTxt(null);
-    setError(null);
     void readText(uri).then((result) => {
       if (!active) return;
-      if (result.error) setError(result.error);
-      else setTxt(result.text);
+      setPreview(result.error ? { uri, error: result.error } : { uri, text: result.text });
     });
     return () => { active = false; };
   }, [uri]);
-  if (error) return <FilePreviewMessage message={error} t={t} />;
-  if (txt === null) return <ActivityIndicator color={t.accent} />;
+
+  const current = preview?.uri === uri ? preview : null;
+  if (!current) return <ActivityIndicator color={t.accent} />;
+  if (current.error) return <FilePreviewMessage message={current.error} t={t} />;
+  const txt = current.text ?? "";
   if (!txt.trim()) return <FilePreviewMessage message="This code file is empty." t={t} />;
 
   const extension = (kind ?? uri.split(".").pop() ?? "").toLowerCase();

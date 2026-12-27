@@ -59,3 +59,26 @@ test("incognito notes are excluded from text and token-only search candidates", 
   assert.deepEqual(filterSearchCandidates(notes, parseAdvancedSearch("ordinary words")).map((note) => note.id), ["public"]);
   assert.deepEqual(filterSearchCandidates(notes, parseAdvancedSearch("")).map((note) => note.id), ["public", "private"]);
 });
+
+
+test("quoted phrases remain one searchable phrase and do not activate operators", () => {
+  const result = parseAdvancedSearch('plan "project update" "has:image" has:audio');
+  assert.equal(result.query, "plan project update has:image");
+  assert.equal(result.hasImage, undefined);
+  assert.equal(result.hasAudio, true);
+});
+
+test("media and attachment operators are parsed as token-only searches", () => {
+  const result = parseAdvancedSearch("has:audio has:video has:attachment");
+  assert.equal(result.query, "");
+  assert.equal(result.hasAudio, true);
+  assert.equal(result.hasVideo, true);
+  assert.equal(result.hasAttachment, true);
+  assert.equal(result.hasSearchInput, true);
+});
+
+test("an unclosed quote remains ordinary text rather than activating an operator", () => {
+  const result = parseAdvancedSearch('"has:image and audio');
+  assert.equal(result.hasImage, undefined);
+  assert.equal(result.query, "has:image and audio");
+});

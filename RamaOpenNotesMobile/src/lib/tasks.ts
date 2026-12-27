@@ -11,85 +11,63 @@ export interface Task {
   priority?: "low" | "medium" | "high";
 }
 
-/**
- * Extract tasks from a note's markdown content.
- */
+const TASK_LINE = /^(\s*)([-*+])\s+\[([ xX])\]\s+(.+?)\s*$/u;
+
+function isTaskSourceVisible(note: Note): boolean {
+  return note.deletedAt == null && note.archivedAt == null &&
+    note.locked !== true && note.incognito !== true && !note.fileName;
+}
+
+/** Extract GFM-style checklist items, including nested lists and uppercase X. */
 export function extractTasks(note: Note): Task[] {
+  if (!note || typeof note.body !== "string") return [];
   const tasks: Task[] = [];
-  const lines = note.body.split("\n");
-
-  for (const line of lines) {
-    const match = line.match(/^[-*+]\s+\[([ x])\]\s+(.+)$/);
-    if (match) {
-      tasks.push({
-        id: `${note.id}_${tasks.length}`,
-        noteId: note.id,
-        text: match[2],
-        completed: match[1] === "x",
-        createdAt: note.createdAt,
-      });
-    }
+  for (const line of note.body.split("\n")) {
+    const match = TASK_LINE.exec(line);
+    if (!match || !match[4].trim()) continue;
+    tasks.push({
+      id: \`\${note.id}_\${tasks.length}\`,
+      noteId: note.id,
+      text: match[4].trim(),
+      completed: match[3].toLocaleLowerCase() === "x",
+      createdAt: note.createdAt,
+    });
   }
-
   return tasks;
 }
 
-/**
- * Toggle a task's completion status.
- */
+/** Toggle one checklist item without changing its indentation or list marker. */
 export function toggleTaskCompletion(note: Note, taskIndex: number): Note {
-  if (!Number.isSafeInteger(taskIndex) || taskIndex < 0) return note;
-
-  const lines = note.body.split("\n");
+  if (!Number.isSafeInteger(taskIndex) || taskIndex < 0 || typeof note.body !== "string") return note;
   let taskCount = 0;
   let changed = false;
-
-  const newBody = lines
-    .map((line) => {
-      const match = line.match(/^([-*+])\s+\[([ x])\]\s+(.+)$/);
-      if (!match) return line;
-
-      const currentIndex = taskCount;
-      taskCount += 1;
-      if (currentIndex !== taskIndex) return line;
-
-      changed = true;
-      const newStatus = match[2] === "x" ? " " : "x";
-      return `${match[1]} [${newStatus}] ${match[3]}`;
-    })
-    .join("\n");
-
+  const newBody = note.body.split("\n").map((line) => {
+    const match = TASK_LINE.exec(line);
+    if (!match || !match[4].trim()) return line;
+    const currentIndex = taskCount;
+    taskCount += 1;
+    if (currentIndex !== taskIndex) return line;
+    changed = true;
+    const newStatus = match[3].toLocaleLowerCase() === "x" ? " " : "x";
+    return \`\${match[1]}\${match[2]} [\${newStatus}] \${match[4]}\`;
+  }).join("\n");
   return changed ? { ...note, body: newBody, updatedAt: Date.now() } : note;
 }
 
-/**
- * Get all tasks across all notes.
- */
-export function getAllTasks(notes: Note[]): Task[] {
-  return notes.flatMap((note) => extractTasks(note));
+/** Get task items from active, public Markdown notes only. */
+export function getAllTasks(notes: readonly Note[]): Task[] {
+  return notes.filter(isTaskSourceVisible).flatMap((note) => extractTasks(note));
 }
 
-/**
- * Get completed tasks.
- */
-export function getCompletedTasks(notes: Note[]): Task[] {
-  return getAllTasks(notes).filter((t) => t.completed);
+export function getCompletedTasks(notes: readonly Note[]): Task[] {
+  return getAllTasks(notes).filter((task) => task.completed);
 }
 
-/**
- * Get pending tasks.
- */
-export function getPendingTasks(notes: Note[]): Task[] {
-  return getAllTasks(notes).filter((t) => !t.completed);
+export function getPendingTasks(notes: readonly Note[]): Task[] {
+  return getAllTasks(notes).filter((task) => !task.completed);
 }
 
-/**
- * Count tasks in a note.
- */
 export function countTasks(note: Note): { total: number; completed: number } {
   const tasks = extractTasks(note);
-  return {
-    total: tasks.length,
-    completed: tasks.filter((t) => t.completed).length,
-  };
+  return { total: tasks.length, completed: tasks.filter((task) => task.completed).length };
 }

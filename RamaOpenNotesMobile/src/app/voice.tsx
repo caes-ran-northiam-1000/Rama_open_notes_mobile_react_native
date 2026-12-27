@@ -6,13 +6,14 @@ import { Ionicons } from "@expo/vector-icons";
 import { FadeIn, PressableScale } from "../components/Animated";
 import { nowPlaying } from "../lib/nowPlaying";
 import { useStore } from "../lib/useStore";
+import { store } from "../lib/store";
 import { useTheme, useHeaderInset } from "../lib/hooks";
 import { isAudioKind, kindOf } from "../lib/fileNotes";
 import type { Note } from "../lib/types";
 import { isNoteVisibleInAudioLibrary, isPrivateNote } from "../lib/notePrivacy";
 
 const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-const isMemo = (path: string, name: string) => /\\/voice_[^/]*\\.m4a$/i.test(path) || /voice|memo|record/i.test(name);
+const isMemo = (path: string, name: string) => { const normalized = path.toLowerCase(); return (normalized.includes("/voice_") && normalized.endsWith(".m4a")) || /voice|memo|record/i.test(name); };
 
 interface AudioRow {
   uri: string;
@@ -211,7 +212,6 @@ function BottomPlayer({ theme, playback }: { theme: Theme; playback: PlaybackSta
 
 export default function VoiceMemos() {
   const revision = useStore((state) => state.rev);
-  const store = useStore();
   const theme = useTheme();
   const headerInset = useHeaderInset();
   const params = useLocalSearchParams<{ note?: string; uri?: string }>();

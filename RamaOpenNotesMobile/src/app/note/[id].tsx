@@ -37,6 +37,7 @@ import { expandTemplate } from "../../lib/template";
 import { normalizeTags } from "../../lib/tags";
 import { isSafeImageUrl, isSafeLinkUrl } from "../../lib/safeUrl";
 import { tokenizeCode, getTokenColor } from "../../lib/syntaxHighlight";
+import { parseCsv } from "../../lib/csv";
 import { useSpeechToText } from "../../lib/speechToText";
 import { extractNoteLinks, findBacklinks } from "../../lib/noteLinks";
 import { BUILTIN_TEMPLATES } from "../../lib/templates";
@@ -2695,16 +2696,60 @@ try {
   PdfLib = require("react-native-pdf").default;
 } catch {}
 
-async function readText(uri: string): Promise<string> { try { return await FileSystem.readAsStringAsync(uri); } catch { return ""; } }
+type TextPreviewResult = { text: string; error?: string };
+const MAX_TEXT_PREVIEW_BYTES = 4 * 1024 * 1024;
+
+async function readText(uri: string): Promise<TextPreviewResult> {
+  try {
+    const info = await FileSystem.getInfoAsync(uri);
+    if (!info.exists) return { text: "", error: "This attachment could not be found on this device." };
+    const size = (info as { size?: number }).size;
+    if (typeof size === "number" && size > MAX_TEXT_PREVIEW_BYTES) {
+      return { text: "", error: "This file is larger than the 4 MB preview limit. Export it or open it in another app to view the full file." };
+    }
+    return { text: await FileSystem.readAsStringAsync(uri) };
+  } catch {
+    return { text: "", error: "Rama Notes could not read this attachment. The file may have been moved or damaged." };
+  }
+}
+
+function FilePreviewMessage({ message, t }: { message: string; t: any }) {
+  return (
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 28, gap: 10 }}>
+      <View style={{ width: 48, height: 48, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: t.danger + "14" }}>
+        <Ionicons name="document-text-outline" size={23} color={t.danger} />
+      </View>
+      <Text style={{ color: t.text, fontSize: 15, fontWeight: "700", textAlign: "center" }}>Preview unavailable</Text>
+      <Text style={{ color: t.sub, fontSize: 12, lineHeight: 18, textAlign: "center", maxWidth: 310 }}>{message}</Text>
+    </View>
+  );
+}
 
 function CsvViewer({ uri }: { uri: string }) {
   const t = useTheme();
   const [rows, setRows] = useState<string[][] | null>(null);
-  useEffect(() => { readText(uri).then((txt) => {
-    const parse = (line: string) => { const out: string[] = []; let cur = "", q = false; for (let i = 0; i < line.length; i++) { const c = line[i]; if (c === '"') { if (q && line[i+1] === '"') { cur += '"'; i++; } else q = !q; } else if (c === "," && !q) { out.push(cur); cur = ""; } else cur += c; } out.push(cur); return out; };
-    setRows(txt.split("\n").filter((l) => l.trim()).map(parse));
-  }); }, [uri]);
-  if (!rows) return <ActivityIndicator color="#64748B" />;
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    setRows(null);
+    setError(null);
+    void readText(uri).then((result) => {
+      if (!active) return;
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      try {
+        setRows(parseCsv(result.text));
+      } catch {
+        setError("This CSV contains an incomplete or malformed quoted field, so it cannot be shown safely.");
+      }
+    });
+    return () => { active = false; };
+  }, [uri]);
+  if (error) return <FilePreviewMessage message={error} t={t} />;
+  if (!rows) return <ActivityIndicator color={t.accent} />;
+  if (rows.length === 0) return <FilePreviewMessage message="This CSV file is empty." t={t} />;
   return <ScrollView horizontal contentContainerStyle={{ padding: 12 }}><View>
     {rows.map((r, i) => <View key={i} style={{ flexDirection: "row", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}>
       {r.map((c, j) => <Text key={j} style={{ color: i === 0 ? t.accent : t.text, fontSize: 12, fontFamily: "Menlo", padding: 6, minWidth: 90, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: t.border, fontWeight: i === 0 ? "700" : "400" }} numberOfLines={1}>{c}</Text>)}
@@ -2715,8 +2760,24 @@ function CsvViewer({ uri }: { uri: string }) {
 function JsonViewer({ uri }: { uri: string }) {
   const t = useTheme();
   const [txt, setTxt] = useState<string | null>(null);
-  useEffect(() => { readText(uri).then((raw) => { try { setTxt(JSON.stringify(JSON.parse(raw), null, 2)); } catch { setTxt(raw); } }); }, [uri]);
-  if (txt === null) return <ActivityIndicator color="#64748B" />;
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    setTxt(null);
+    setError(null);
+    void readText(uri).then((result) => {
+      if (!active) return;
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      try { setTxt(JSON.stringify(JSON.parse(result.text), null, 2)); }
+      catch { setTxt(result.text); }
+    });
+    return () => { active = false; };
+  }, [uri]);
+  if (error) return <FilePreviewMessage message={error} t={t} />;
+  if (txt === null) return <ActivityIndicator color={t.accent} />;
   return <ScrollView horizontal contentContainerStyle={{ padding: 12 }}><Text style={{ color: t.text, fontSize: 12, fontFamily: "Menlo" }}>{txt}</Text></ScrollView>;
 }
 
@@ -2729,8 +2790,20 @@ const LANG_BY_EXT: Record<string, string> = {
 function CodeViewer({ uri, kind }: { uri: string; kind?: string }) {
   const t = useTheme();
   const [txt, setTxt] = useState<string | null>(null);
-  useEffect(() => { readText(uri).then(setTxt); }, [uri]);
-  if (txt === null) return <ActivityIndicator color="#64748B" />;
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    setTxt(null);
+    setError(null);
+    void readText(uri).then((result) => {
+      if (!active) return;
+      if (result.error) setError(result.error);
+      else setTxt(result.text);
+    });
+    return () => { active = false; };
+  }, [uri]);
+  if (error) return <FilePreviewMessage message={error} t={t} />;
+  if (txt === null) return <ActivityIndicator color={t.accent} />;
   const ext = (kind ?? uri.split(".").pop() ?? "").toLowerCase();
   const lang = LANG_BY_EXT[ext];
   const dark = t.dark === true;
@@ -2743,20 +2816,20 @@ function CodeViewer({ uri, kind }: { uri: string; kind?: string }) {
       const color = getTokenColor(tok.type, dark ? "dark" : "light");
       const segs = tok.value.split("\n");
       segs.forEach((seg, si) => {
-        if (si > 0) { nodes.push("\n"); pushLineNo(`ln${i}_${si}`); }
-        if (seg) nodes.push(<Text key={`t${i}_${si}`} style={{ color }}>{seg}</Text>);
+        if (si > 0) { nodes.push("\n"); pushLineNo(\`ln\${i}_\${si}\`); }
+        if (seg) nodes.push(<Text key={\`t\${i}_\${si}\`} style={{ color }}>{seg}</Text>);
       });
     });
   } else {
     let line = 1;
     txt.split("\n").forEach((l, i) => {
-      nodes.push(<Text key={`r${i}`} style={{ color: t.sub, marginRight: 10 }}>{String(line++).padStart(3)}</Text>);
+      nodes.push(<Text key={\`r\${i}\`} style={{ color: t.sub, marginRight: 10 }}>{String(line++).padStart(3)}</Text>);
       l.split(CODE_RE).forEach((part, j) => {
         const isKw = /^(const|let|var|function|return|if|else|for|while|import|export|from|class|def|try|catch|async|await|new|true|false|null|undefined|SELECT|FROM|WHERE|INSERT|INTO|VALUES)$/.test(part);
         const isStr = /^["']/.test(part);
         const isCom = /^[/#]/.test(part);
         const isNum = /^\d+$/.test(part);
-        nodes.push(<Text key={`p${i}_${j}`} style={{ color: isKw ? "#C084FC" : isStr ? "#4ADE80" : isCom ? "#64748B" : isNum ? "#FBBF24" : t.text }}>{part}</Text>);
+        nodes.push(<Text key={\`p\${i}_\${j}\`} style={{ color: isKw ? "#C084FC" : isStr ? "#4ADE80" : isCom ? "#64748B" : isNum ? "#FBBF24" : t.text }}>{part}</Text>);
       });
       nodes.push("\n");
     });

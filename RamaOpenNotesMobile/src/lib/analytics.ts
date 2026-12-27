@@ -1,4 +1,5 @@
 import type { Note } from "./types.ts";
+import { extractTasks } from "./tasks.ts";
 
 export interface DailyWritingStat {
   dateKey: string;
@@ -181,7 +182,18 @@ export interface LibraryStats {
   pinnedNotes: number;
   favoriteNotes: number;
   notesWithReminders: number;
+  overdueReminders: number;
   notesWithWidgets: number;
+  notesCreatedLast7Days: number;
+  notesCreatedLast30Days: number;
+  notesUpdatedLast30Days: number;
+  notesWithAttachments: number;
+  notesWithImages: number;
+  notesWithAudio: number;
+  tasksTotal: number;
+  tasksDone: number;
+  tasksOpen: number;
+  notesWithTasks: number;
   folderCount: number;
   unfiledNotes: number;
   uniqueTags: number;
@@ -227,8 +239,18 @@ export function calculateLibraryStats(notes: readonly Note[], now = Date.now(), 
   let pinnedNotes = 0;
   let favoriteNotes = 0;
   let notesWithReminders = 0;
+  let overdueReminders = 0;
   let notesWithWidgets = 0;
   let createdThisMonth = 0;
+  let notesCreatedLast7Days = 0;
+  let notesCreatedLast30Days = 0;
+  let notesUpdatedLast30Days = 0;
+  let notesWithAttachments = 0;
+  let notesWithImages = 0;
+  let notesWithAudio = 0;
+  let tasksTotal = 0;
+  let tasksDone = 0;
+  let notesWithTasks = 0;
   let unfiledNotes = 0;
   let imageAttachments = 0;
   let fileAttachments = 0;
@@ -242,6 +264,8 @@ export function calculateLibraryStats(notes: readonly Note[], now = Date.now(), 
   monthStart.setDate(1);
   monthStart.setHours(0, 0, 0, 0);
   const moodCutoff = now - 30 * DAY_MS;
+  const sevenDayCutoff = now - 7 * DAY_MS;
+  const thirtyDayCutoff = moodCutoff;
 
   for (const note of active) {
     const words = wordsIn(note.body);
@@ -253,13 +277,28 @@ export function calculateLibraryStats(notes: readonly Note[], now = Date.now(), 
     if (folderName === "Unfiled") unfiledNotes += 1;
     if (note.pinned) pinnedNotes += 1;
     if (note.favorite) favoriteNotes += 1;
-    if (note.remindAt != null && note.remindAt >= now) notesWithReminders += 1;
+    if (typeof note.remindAt === "number" && Number.isFinite(note.remindAt) && note.remindAt > 0) {
+      if (note.remindAt > now) notesWithReminders += 1;
+      else overdueReminders += 1;
+    }
     if ((note.widgets?.length ?? 0) > 0) notesWithWidgets += 1;
     if (Number.isFinite(note.createdAt) && note.createdAt >= monthStart.getTime() && note.createdAt <= now) createdThisMonth += 1;
+    if (Number.isFinite(note.createdAt) && note.createdAt >= sevenDayCutoff && note.createdAt <= now) notesCreatedLast7Days += 1;
+    if (Number.isFinite(note.createdAt) && note.createdAt >= thirtyDayCutoff && note.createdAt <= now) notesCreatedLast30Days += 1;
+    if (Number.isFinite(note.updatedAt) && note.updatedAt >= thirtyDayCutoff && note.updatedAt <= now) notesUpdatedLast30Days += 1;
+
+    const tasks = extractTasks(note);
+    if (tasks.length > 0) notesWithTasks += 1;
+    tasksTotal += tasks.length;
+    tasksDone += tasks.filter((task) => task.completed).length;
     if (folderName === "Journal") {
       journalNotes += 1;
       journalWords += words;
     }
+    const noteHasImages = (note.images?.length ?? 0) > 0;
+    let hasImageAttachment = noteHasImages;
+    let hasAudioAttachment = false;
+    const hasAnyAttachment = noteHasImages || (note.files?.length ?? 0) > 0 || !!note.fileName;
     imageAttachments += note.images?.length ?? 0;
 
     const seenTags = new Set<string>();
@@ -288,12 +327,20 @@ export function calculateLibraryStats(notes: readonly Note[], now = Date.now(), 
     for (const file of fileEntries) {
       fileAttachments += 1;
       const kind = attachmentKind(file.name, file.mime);
-      if (kind === "image") imageAttachments += 1;
-      else if (kind === "audio") audioAttachments += 1;
-      else if (kind === "video") videoAttachments += 1;
+      if (kind === "image") {
+        imageAttachments += 1;
+        hasImageAttachment = true;
+      } else if (kind === "audio") {
+        audioAttachments += 1;
+        hasAudioAttachment = true;
+      } else if (kind === "video") videoAttachments += 1;
       else documentAttachments += 1;
       if (Number.isFinite(file.size) && file.size > 0) knownFileAttachmentBytes += file.size;
     }
+
+    if (hasAnyAttachment) notesWithAttachments += 1;
+    if (hasImageAttachment) notesWithImages += 1;
+    if (hasAudioAttachment) notesWithAudio += 1;
   }
 
   const folderBreakdown = [...folders.entries()]
@@ -314,7 +361,18 @@ export function calculateLibraryStats(notes: readonly Note[], now = Date.now(), 
     pinnedNotes,
     favoriteNotes,
     notesWithReminders,
+    overdueReminders,
     notesWithWidgets,
+    notesCreatedLast7Days,
+    notesCreatedLast30Days,
+    notesUpdatedLast30Days,
+    notesWithAttachments,
+    notesWithImages,
+    notesWithAudio,
+    tasksTotal,
+    tasksDone,
+    tasksOpen: tasksTotal - tasksDone,
+    notesWithTasks,
     folderCount: new Set([...folderNames.map((name) => name.trim()).filter(Boolean), ...[...folders.keys()].filter((name) => name !== "Unfiled")]).size,
     unfiledNotes,
     uniqueTags: tags.size,

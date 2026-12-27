@@ -183,3 +183,71 @@ test("video attachments are counted separately from audio files", () => {
   assert.equal(result.documentAttachments, 0);
   assert.equal(result.fileAttachments, 2);
 });
+
+
+test("library summary aggregates Markdown tasks and separates scheduled and overdue reminders", () => {
+  const now = localDate(2026, 10, 19);
+  const result = calculateLibraryStats([
+    note({
+      id: "tasks-reminders",
+      body: "- [ ] Draft\n- [x] Review\n- [ ] Publish",
+      remindAt: now + 60_000,
+      createdAt: now - 2 * 86_400_000,
+      updatedAt: now,
+    }),
+    note({
+      id: "overdue",
+      body: "- [x] Already done",
+      remindAt: now - 60_000,
+      createdAt: now - 12 * 86_400_000,
+      updatedAt: now - 12 * 86_400_000,
+    }),
+    note({
+      id: "no-reminder",
+      body: "A note with no checklist.",
+      remindAt: null,
+      createdAt: now - 40 * 86_400_000,
+      updatedAt: now - 40 * 86_400_000,
+    }),
+  ], now);
+
+  assert.equal(result.tasksTotal, 4);
+  assert.equal(result.tasksDone, 2);
+  assert.equal(result.tasksOpen, 2);
+  assert.equal(result.notesWithTasks, 2);
+  assert.equal(result.notesWithReminders, 1);
+  assert.equal(result.overdueReminders, 1);
+});
+
+test("library summary reports recent creation, updates and attachment-bearing notes", () => {
+  const now = localDate(2026, 10, 19);
+  const result = calculateLibraryStats([
+    note({
+      id: "recent",
+      images: ["file:///image.jpg"],
+      files: [{ id: "audio", name: "memo.m4a", path: "/memo.m4a", mime: "audio/mp4", size: 100 }],
+      createdAt: now - 2 * 86_400_000,
+      updatedAt: now,
+    }),
+    note({
+      id: "older-created",
+      fileName: "brief.pdf",
+      filePath: "/brief.pdf",
+      fileKind: "pdf",
+      createdAt: now - 20 * 86_400_000,
+      updatedAt: now - 2 * 86_400_000,
+    }),
+    note({
+      id: "very-old",
+      createdAt: now - 45 * 86_400_000,
+      updatedAt: now - 45 * 86_400_000,
+    }),
+  ], now);
+
+  assert.equal(result.notesCreatedLast7Days, 1);
+  assert.equal(result.notesCreatedLast30Days, 2);
+  assert.equal(result.notesUpdatedLast30Days, 2);
+  assert.equal(result.notesWithAttachments, 2);
+  assert.equal(result.notesWithImages, 1);
+  assert.equal(result.notesWithAudio, 1);
+});

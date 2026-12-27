@@ -79,10 +79,7 @@ export default function SettingsScreen() {
   const [jsonRestorePass, setJsonRestorePass] = useState("");
   const [jsonRestoreBusy, setJsonRestoreBusy] = useState(false);
   const [diagnosticCount, setDiagnosticCount] = useState(() => snapshotDiagnostics().length);
-  const folders = store.folderNames();
-
-
-  return (
+return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
       <View style={[styles.header, { backgroundColor: t.bg, borderBottomColor: t.border, paddingTop: headerInset }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => router.back()} hitSlop={8} style={[styles.hbtn, { backgroundColor: t.card, borderColor: t.border }]}>
@@ -119,16 +116,23 @@ export default function SettingsScreen() {
             </View>
             <Ionicons name="arrow-forward" size={17} color={t.accent} />
           </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Manage folders"
+            accessibilityHint="Open the folder manager"
+            onPress={() => router.push("/folders")}
+            style={[styles.statsLink, { marginTop: 8, backgroundColor: t.card, borderColor: t.border }]}
+          >
+            <View style={[styles.statsLinkIcon, { backgroundColor: t.accent + "14" }]}>
+              <Ionicons name="folder-open-outline" size={18} color={t.accent} />
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ color: t.text, fontSize: 13, fontWeight: "700" }}>Manage folders</Text>
+              <Text style={{ color: t.sub, fontSize: 11 }}>Create, organize and maintain your folders</Text>
+            </View>
+            <Ionicons name="arrow-forward" size={17} color={t.sub} />
+          </Pressable>
         </View>
-        <Section title={STRINGS.appearance} t={t}>
-          <View style={{ gap: 6, padding: 2 }}>
-            <Text style={{ color: t.text, fontSize: 14, fontWeight: "600" }}>Automatic</Text>
-            <Text style={{ color: t.sub, fontSize: 13, lineHeight: 19 }}>
-              Follows your device appearance: white with blue accents in light mode, graphite grey in dark mode.
-            </Text>
-          </View>
-        </Section>
-
         <Section title="Accessibility" t={t}>
           <Row label="High contrast" t={t}>
             <Pressable accessibilityRole="switch" accessibilityLabel="High contrast" accessibilityState={{ checked: store.prefs.highContrast }} onPress={() => store.setPrefs({ highContrast: !store.prefs.highContrast })} style={{ minHeight: 40, justifyContent: "center" }}>
@@ -217,23 +221,7 @@ export default function SettingsScreen() {
           </Row>
         </Section>
 
-<Section title={STRINGS.folders} t={t}>
-          {folders.length === 0 && <Text style={{ color: t.sub, fontSize: 13 }}>No folders yet</Text>}
-          {folders.map((f) => (
-            <View key={f} style={styles.row}>
-              <Ionicons name="folder-outline" size={16} color={t.sub} />
-              <Text style={[styles.rowLabel, { color: t.text, flex: 1 }]}>{f}</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Delete folder ${f}`} onPress={() => Alert.alert("Delete folder?", `Notes in "${f}" move to All Notes.`, [
-                { text: "Cancel", style: "cancel" },
-                { text: "Delete", style: "destructive", onPress: () => store.deleteFolder(f) },
-              ])} hitSlop={8}>
-                <Ionicons name="trash-outline" size={16} color={t.danger} />
-              </Pressable>
-            </View>
-          ))}
-        </Section>
-
-        <Section title={STRINGS.journal} t={t}>
+<Section title={STRINGS.journal} t={t}>
           <Row label={STRINGS.shareToJournal} t={t}>
             <Pressable accessibilityRole="switch" accessibilityLabel={STRINGS.shareToJournal} accessibilityState={{ checked: !!(store.prefs as any).shareToJournal }} onPress={() => { const on = !(store.prefs as any).shareToJournal; store.setPrefs({ shareToJournal: on } as any); success(); }} style={{ minHeight: 40, justifyContent: "center" }}>
               <Text style={{ color: (store.prefs as any).shareToJournal ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>{(store.prefs as any).shareToJournal ? "On" : "Off"}</Text>
@@ -274,7 +262,7 @@ export default function SettingsScreen() {
             <Text style={{ color: t.text, fontSize: 14 }}>{Constants.expoConfig?.sdkVersion ?? "—"}</Text>
           </Row>
           <Row label="Storage engine" t={t}>
-            <Text style={{ color: t.text, fontSize: 14 }}>{Platform.OS === "web" ? "AsyncStorage (web)" : "SQLite (transactional)"} · {store.notes.length} notes · {Object.keys(store.revisionsMap).length} revision sets</Text>
+            <Text style={{ color: t.text, fontSize: 14 }}>{Platform.OS === "web" ? "AsyncStorage (web)" : "SQLite (transactional)"}</Text>
           </Row>
         </Section>
 

@@ -118,7 +118,7 @@ export default function RootLayout() {
         return;
       }
       if (data?.streakRisk) { router.push("/"); return; }
-      if (data?.weeklyReport) { router.push("/settings"); return; }
+      if (data?.weeklyReport) { router.push("/stats"); return; }
       if (data?.review) { router.push("/review"); return; }
       if (data?.focusSession) { router.push("/focus"); return; }
       if (data?.noteId) { router.push(`/note/${data.noteId}`); return; }
@@ -209,6 +209,7 @@ export default function RootLayout() {
         <Stack.Screen name="dupes" options={{ presentation: "card" }} />
         <Stack.Screen name="focus" options={{ presentation: "card" }} />
         <Stack.Screen name="review" options={{ presentation: "card" }} />
+        <Stack.Screen name="stats" options={{ presentation: "card" }} />
         <Stack.Screen name="insights" options={{ presentation: "card" }} />
         <Stack.Screen name="collections" options={{ presentation: "card" }} />
         <Stack.Screen name="tag-manager" options={{ presentation: "card" }} />

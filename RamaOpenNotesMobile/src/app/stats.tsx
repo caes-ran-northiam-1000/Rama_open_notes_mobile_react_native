@@ -71,6 +71,7 @@ export default function StatsScreen() {
   const maxFolderCount = Math.max(1, ...summary.folderBreakdown.map((folder) => folder.notes));
   const maxTagCount = Math.max(1, ...summary.tagBreakdown.map((tag) => tag.count));
   const [activeRange, setActiveRange] = useState<"week" | "twelve-weeks">("week");
+  const taskProgress = summary.tasksTotal > 0 ? summary.tasksDone / summary.tasksTotal : 0;
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: headerInset }}>
@@ -100,7 +101,11 @@ export default function StatsScreen() {
             <Metric theme={t} label="Pinned notes" value={summary.pinnedNotes.toLocaleString()} icon="pin-outline" />
             <Metric theme={t} label="Favorites" value={summary.favoriteNotes.toLocaleString()} icon="star-outline" />
             <Metric theme={t} label="Upcoming reminders" value={summary.notesWithReminders.toLocaleString()} icon="alarm-outline" />
+            <Metric theme={t} label="Overdue reminders" value={summary.overdueReminders.toLocaleString()} icon="alert-circle-outline" />
             <Metric theme={t} label="Created this month" value={summary.createdThisMonth.toLocaleString()} icon="calendar-outline" />
+            <Metric theme={t} label="Created · 7 days" value={summary.notesCreatedLast7Days.toLocaleString()} />
+            <Metric theme={t} label="Created · 30 days" value={summary.notesCreatedLast30Days.toLocaleString()} />
+            <Metric theme={t} label="Updated · 30 days" value={summary.notesUpdatedLast30Days.toLocaleString()} />
             <Metric theme={t} label="Unfiled notes" value={summary.unfiledNotes.toLocaleString()} icon="file-tray-outline" />
           </View>
         </View>
@@ -182,6 +187,35 @@ export default function StatsScreen() {
           </View>
         </Section>
 
+        <Section theme={t} title="Tasks" subtitle="Markdown checklists across your active notes. Completing a task in the app updates its original note.">
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 9 }}>
+            <Metric theme={t} label="Total tasks" value={summary.tasksTotal.toLocaleString()} />
+            <Metric theme={t} label="Still open" value={summary.tasksOpen.toLocaleString()} />
+            <Metric theme={t} label="Completed" value={summary.tasksDone.toLocaleString()} />
+            <Metric theme={t} label="Notes with tasks" value={summary.notesWithTasks.toLocaleString()} />
+          </View>
+          <View style={{ gap: 7 }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700" }}>Completion</Text>
+              <Text style={{ color: t.accent, fontSize: 12, fontWeight: "800" }}>{Math.round(taskProgress * 100)}%</Text>
+            </View>
+            <View style={{ height: 7, borderRadius: 4, backgroundColor: t.sidebar, overflow: "hidden" }}>
+              <View style={{ height: "100%", width: (taskProgress * 100) + "%", backgroundColor: t.accent, borderRadius: 4 }} />
+            </View>
+          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel="Open task workspace" onPress={() => router.push("/tasks")} style={{ minHeight: 38, flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text style={{ color: t.accent, fontSize: 12, fontWeight: "700" }}>Open task workspace</Text>
+            <Ionicons name="arrow-forward" size={14} color={t.accent} />
+          </Pressable>
+        </Section>
+
+        <Section theme={t} title="Reminders" subtitle="Upcoming and overdue reminders on active, non-private notes.">
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 9 }}>
+            <Metric theme={t} label="Upcoming" value={summary.notesWithReminders.toLocaleString()} icon="alarm-outline" />
+            <Metric theme={t} label="Overdue" value={summary.overdueReminders.toLocaleString()} icon="alert-circle-outline" />
+          </View>
+        </Section>
+
         <Section theme={t} title="Where your notes live" subtitle="Distribution across active folders and unfiled notes.">
           {summary.folderBreakdown.length ? summary.folderBreakdown.slice(0, 10).map((folder) => (
             <Breakdown key={folder.name} theme={t} label={folder.name} count={folder.notes} total={maxFolderCount} />
@@ -237,6 +271,24 @@ export default function StatsScreen() {
             <View style={{ flex: 1, minWidth: 105, gap: 3 }}>
               <Text style={{ color: t.sub, fontSize: 11 }}>Documents</Text>
               <Text style={{ color: t.text, fontSize: 18, fontWeight: "800" }}>{summary.documentAttachments.toLocaleString()}</Text>
+            </View>
+          </View>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <View style={{ flex: 1, minWidth: 90, gap: 3 }}>
+              <Text style={{ color: t.sub, fontSize: 11 }}>Video</Text>
+              <Text style={{ color: t.text, fontSize: 18, fontWeight: "800" }}>{summary.videoAttachments.toLocaleString()}</Text>
+            </View>
+            <View style={{ flex: 1, minWidth: 90, gap: 3 }}>
+              <Text style={{ color: t.sub, fontSize: 11 }}>Notes with files</Text>
+              <Text style={{ color: t.text, fontSize: 18, fontWeight: "800" }}>{summary.notesWithAttachments.toLocaleString()}</Text>
+            </View>
+            <View style={{ flex: 1, minWidth: 90, gap: 3 }}>
+              <Text style={{ color: t.sub, fontSize: 11 }}>Notes with images</Text>
+              <Text style={{ color: t.text, fontSize: 18, fontWeight: "800" }}>{summary.notesWithImages.toLocaleString()}</Text>
+            </View>
+            <View style={{ flex: 1, minWidth: 90, gap: 3 }}>
+              <Text style={{ color: t.sub, fontSize: 11 }}>Notes with audio</Text>
+              <Text style={{ color: t.text, fontSize: 18, fontWeight: "800" }}>{summary.notesWithAudio.toLocaleString()}</Text>
             </View>
           </View>
           <View style={{ height: 1, backgroundColor: t.border }} />

@@ -88,6 +88,11 @@ export function htmlToMarkdownWithImages(
 
 function inlineMd(s: string): string {
   return s
+    // The rich editor emits a styled span for custom text highlighting.
+    // Preserve that formatting in the app's portable Markdown representation.
+    .replace(/<mark\b[^>]*>([\s\S]*?)<\/mark>/gi, "==$1==")
+    .replace(/<span\b([^>]*)>([\s\S]*?)<\/span>/gi, (_whole, attrs: string, inner: string) =>
+      /background-color\s*:/i.test(attrs) ? `==${inner}==` : inner)
     .replace(/<strong[^>]*>([\s\S]*?)<\/strong>/gi, "**$1**")
     .replace(/<b[^>]*>([\s\S]*?)<\/b>/gi, "**$1**")
     .replace(/<em[^>]*>([\s\S]*?)<\/em>/gi, "*$1*")

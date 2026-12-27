@@ -330,7 +330,7 @@ export default function VoiceMemos() {
             >
               <Ionicons name="radio-button-on" size={17} color="#FFFFFF" />
               <Text style={styles.recordButtonText}>Record a voice memo</Text>
-              <Ionicons name="arrow-up-right" size={16} color="#FFFFFF" />
+              <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
             </PressableScale>
           </View>
         </FadeIn>

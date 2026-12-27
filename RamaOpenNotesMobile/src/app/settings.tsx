@@ -96,6 +96,22 @@ export default function SettingsScreen() {
   }, [revision]);
   const folders = store.folderNames();
   const activeNoteCount = React.useMemo(() => store.activeNotes().length, [revision]);
+  const insightNotes = React.useMemo(
+    () => store.notes.filter(isNoteVisibleInInsights),
+    [revision],
+  );
+  const writingStats = React.useMemo(
+    () => calculateWritingStats(insightNotes),
+    [insightNotes],
+  );
+  const visiblePinnedCount = React.useMemo(
+    () => insightNotes.filter((note) => note.pinned).length,
+    [insightNotes],
+  );
+  const visibleAttachmentCount = React.useMemo(
+    () => insightNotes.reduce((count, note) => count + (note.images?.length ?? 0) + (note.files?.length ?? 0), 0),
+    [insightNotes],
+  );
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
@@ -231,21 +247,33 @@ export default function SettingsScreen() {
           </Row>
         </Section>
 
-                <Section title="Writing stats" t={t}>
-          {(() => {
-            const stats = calculateWritingStats(store.notes.filter((n) => !n.deletedAt && !n.incognito));
-            return (
-              <View style={{ gap: 6 }}>
-                <Row label="Total notes" t={t}><Text style={{ color: t.text, fontSize: 14 }}>{stats.totalNotes}</Text></Row>
-                <Row label="Total words" t={t}><Text style={{ color: t.text, fontSize: 14 }}>{stats.totalWords.toLocaleString()}</Text></Row>
-                <Row label="Avg words / note" t={t}><Text style={{ color: t.text, fontSize: 14 }}>{stats.averageWordsPerNote}</Text></Row>
-                <Row label="Words this week" t={t}><Text style={{ color: t.text, fontSize: 14 }}>{stats.wordsThisWeek.toLocaleString()}</Text></Row>
-                <Row label="Most productive day" t={t}><Text style={{ color: t.text, fontSize: 14, flexShrink: 1, textAlign: "right" }}>{stats.mostProductiveDay}</Text></Row>
-                <Row label="Day streak" t={t}><Text style={{ color: t.text, fontSize: 14 }}>{stats.streakDays} day{stats.streakDays === 1 ? "" : "s"}</Text></Row>
-              </View>
-            );
-          })()}
+        <Section title="Writing stats" t={t}>
+          <Row label="Total notes" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{writingStats.totalNotes.toLocaleString()}</Text>
+          </Row>
+          <Row label="Total words" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{writingStats.totalWords.toLocaleString()}</Text>
+          </Row>
+          <Row label="Avg words / note" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{writingStats.averageWordsPerNote.toLocaleString()}</Text>
+          </Row>
+          <Row label="Words this week" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{writingStats.wordsThisWeek.toLocaleString()}</Text>
+          </Row>
+          <Row label="Most productive day" t={t}>
+            <Text style={{ color: t.text, fontSize: 14, flexShrink: 1, textAlign: "right" }}>{writingStats.mostProductiveDay}</Text>
+          </Row>
+          <Row label="Current streak" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{writingStats.currentStreakDays} day{writingStats.currentStreakDays === 1 ? "" : "s"}</Text>
+          </Row>
+          <Row label="Pinned notes" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{visiblePinnedCount.toLocaleString()}</Text>
+          </Row>
+          <Row label="Attachments" t={t}>
+            <Text style={{ color: t.text, fontSize: 14 }}>{visibleAttachmentCount.toLocaleString()}</Text>
+          </Row>
         </Section>
+
 <Section title={STRINGS.folders} t={t}>
           {folders.length === 0 && <Text style={{ color: t.sub, fontSize: 13 }}>No folders yet</Text>}
           {folders.map((f) => (
@@ -448,27 +476,6 @@ export default function SettingsScreen() {
               </Pressable>
             </View>
           ))}
-        </Section>
-
-        <Section title="STATISTICS" t={t}>
-          <Row label="Notes" t={t}>
-            <Text style={{ color: t.text, fontSize: 14 }}>{store.activeNotes().length} active · {store.notes.filter((n) => n.deletedAt !== null).length} in trash</Text>
-          </Row>
-          <Row label="Folders" t={t}>
-            <Text style={{ color: t.text, fontSize: 14 }}>{store.folderNames().length}</Text>
-          </Row>
-          <Row label="Words" t={t}>
-            <Text style={{ color: t.text, fontSize: 14 }}>{store.activeNotes().reduce((a, n) => a + (n.body.trim() ? n.body.trim().split(/\s+/).length : 0), 0).toLocaleString()}</Text>
-          </Row>
-          <Row label="Pinned" t={t}>
-            <Text style={{ color: t.text, fontSize: 14 }}>{store.activeNotes().filter((n) => n.pinned).length}</Text>
-          </Row>
-          <Row label="Locked" t={t}>
-            <Text style={{ color: t.text, fontSize: 14 }}>{store.activeNotes().filter((n) => n.locked).length}</Text>
-          </Row>
-          <Row label="Attachments" t={t}>
-            <Text style={{ color: t.text, fontSize: 14 }}>{store.activeNotes().reduce((a, n) => a + n.images.length + n.files.length, 0)}</Text>
-          </Row>
         </Section>
 
         <Section title="NOTIFICATIONS" t={t}>

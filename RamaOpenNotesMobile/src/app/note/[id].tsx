@@ -2071,44 +2071,154 @@ export default function NoteEditorScreen() {
         </View>
       </Modal>
 
-      {/* voice memo controls, separate from widgets and file attachments */}
-      <Modal accessibilityViewIsModal visible={recordingOpen || recording} transparent animationType="slide" onRequestClose={() => setRecordingOpen(false)}>
+      {/* Voice memo studio */}
+      <Modal
+        accessibilityViewIsModal
+        visible={recordingOpen || recording}
+        transparent
+        animationType="slide"
+        onRequestClose={() => { if (!recording && !recordingBusy) setRecordingOpen(false); }}
+      >
         <View style={{ flex: 1, justifyContent: "flex-end" }}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close voice memo panel" style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.48)" }]} onPress={() => setRecordingOpen(false)} />
-          <View style={[styles.insertSheet, { backgroundColor: t.bg, borderColor: t.border, height: Dimensions.get("window").height * 0.9, maxHeight: Dimensions.get("window").height * 0.9 }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close voice memo panel"
+            disabled={recording || recordingBusy}
+            style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.52)" }]}
+            onPress={() => setRecordingOpen(false)}
+          />
+          <View style={[styles.recordingSheet, { backgroundColor: t.bg, borderColor: t.border, height: Math.min(Dimensions.get("window").height * 0.78, 620) }]}>
             <View style={[styles.sheetHandle, { backgroundColor: t.sub + "66" }]} />
             <View style={styles.sheetHeader}>
-              <View style={{ flex: 1 }}>
-                <Text accessibilityRole="header" style={{ color: t.text, fontSize: 20, fontWeight: "700" }}>Voice memo</Text>
-                <Text style={{ color: recording ? t.danger : t.sub, fontSize: 12, marginTop: 3 }}>{recording ? "Recording in progress" : "Record audio to attach to this note"}</Text>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={[styles.sheetEyebrow, { color: recording ? t.danger : t.accent }]}>VOICE CAPTURE</Text>
+                <Text accessibilityRole="header" style={{ color: t.text, fontSize: 21, fontWeight: "800", letterSpacing: -0.35 }}>Voice memo</Text>
+                <Text style={{ color: t.sub, fontSize: 12 }}>
+                  {recording ? "A new thought is being captured" : "Save a moment directly to this note"}
+                </Text>
               </View>
-              {!recording && (
+              {!recording && !recordingBusy && (
                 <Pressable accessibilityRole="button" accessibilityLabel="Close voice memo panel" onPress={() => setRecordingOpen(false)} style={[styles.sheetClose, { backgroundColor: t.sidebar }]}>
                   <Ionicons name="close" size={20} color={t.text} />
                 </Pressable>
               )}
             </View>
+
+            <View style={styles.recordingHero}>
+              <View style={[styles.recordingHalo, { borderColor: (recording ? t.danger : t.accent) + "35" }]}>
+                <View style={[styles.recordingOrb, { backgroundColor: (recording ? t.danger : t.accent) + "16" }]}>
+                  <View style={[styles.recordingOrbInner, { backgroundColor: recording ? t.danger : t.accent }]}>
+                    <Ionicons name={recording ? "radio-button-on" : "mic"} size={27} color="#FFFFFF" />
+                  </View>
+                </View>
+              </View>
+              <Text style={[styles.recordingHeadline, { color: t.text }]}>
+                {recording ? (recPaused ? "Take a breath" : "We're listening") : "A thought worth keeping"}
+              </Text>
+              <Text style={[styles.recordingSubhead, { color: t.sub }]}>
+                {recording
+                  ? (recPaused ? "Your memo is safely paused." : "Speak naturally. Your recording stays attached to this note.")
+                  : "Capture a quick idea, reflection or reminder without leaving your writing."}
+              </Text>
+            </View>
+
             {!recording ? (
-              <Pressable accessibilityRole="button" accessibilityLabel="Start voice memo recording" onPress={() => { void toggleRecording(); }} style={[styles.insertOption, { width: "auto", marginHorizontal: 16, backgroundColor: t.card, borderColor: t.border }]}>
-                <Ionicons name="mic-outline" size={20} color={t.accent} />
-                <Text style={{ color: t.text, fontSize: 13, fontWeight: "600" }}>Record voice memo</Text>
-              </Pressable>
-            ) : (
-              <View style={[styles.recordingControls, { backgroundColor: t.card, borderColor: t.border, marginHorizontal: 16, marginTop: 4 }]}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 3, flex: 1, height: 22 }}>
-                  {recWave.slice(-32).map((value, index) => <View key={index} style={{ width: 3, height: 4 + value * 16, borderRadius: 2, backgroundColor: t.danger }} />)}
-                  <Text style={{ color: t.danger, fontSize: 12, fontVariant: ["tabular-nums"], marginLeft: 8 }}>
-                    {Math.floor(recSecs / 60)}:{String(recSecs % 60).padStart(2, "0")}{recPaused ? " ‖" : " ●"}
+              <View style={styles.recordingIdleActions}>
+                <PressableScale
+                  accessibilityRole="button"
+                  accessibilityLabel="Start voice memo recording"
+                  disabled={recordingBusy}
+                  onPress={() => { void toggleRecording(); }}
+                  style={[styles.recordStartButton, { backgroundColor: t.accent, opacity: recordingBusy ? 0.72 : 1 }]}
+                >
+                  {recordingBusy
+                    ? <ActivityIndicator size="small" color="#FFFFFF" />
+                    : <Ionicons name="mic-outline" size={19} color="#FFFFFF" />}
+                  <Text style={styles.recordStartText}>{recordingBusy ? "Preparing microphone…" : "Start recording"}</Text>
+                  {!recordingBusy && <Ionicons name="arrow-forward" size={17} color="#FFFFFF" />}
+                </PressableScale>
+                {recordingError ? (
+                  <View style={[styles.recordingError, { backgroundColor: t.danger + "12", borderColor: t.danger + "44" }]}>
+                    <Ionicons name="alert-circle-outline" size={16} color={t.danger} />
+                    <Text style={{ color: t.danger, fontSize: 12, flex: 1, lineHeight: 17 }}>{recordingError}</Text>
+                  </View>
+                ) : null}
+                <View style={styles.recordingPrivacyHint}>
+                  <Ionicons name="shield-checkmark-outline" size={15} color={t.sub} />
+                  <Text style={{ color: t.sub, fontSize: 10, lineHeight: 15, flex: 1 }}>
+                    Saved as an audio attachment in this note. Nothing is uploaded.
                   </Text>
                 </View>
-                <Pressable accessibilityRole="button" accessibilityLabel="Stop voice memo recording" onPress={() => { void toggleRecording(); }} hitSlop={6} style={styles.recordingAction}>
-                  <Ionicons name="stop" size={18} color={t.danger} />
-                </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel={recPaused ? "Resume voice memo recording" : "Pause voice memo recording"} onPress={() => { void toggleRecPause(); }} hitSlop={6} style={styles.recordingAction}>
-                  <Ionicons name={recPaused ? "play" : "pause"} size={18} color={t.text} />
-                </Pressable>
-                <Pressable accessibilityRole="button" accessibilityLabel="Discard voice memo recording" onPress={() => { void cancelRecording(); setRecordingOpen(false); }} hitSlop={6} style={styles.recordingAction}>
-                  <Ionicons name="trash-outline" size={18} color={t.danger} />
+              </View>
+            ) : (
+              <View style={styles.recordingLivePanel}>
+                <View style={styles.recordingLiveTop}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+                    <View style={[styles.recordingLiveDot, { backgroundColor: recPaused ? t.sub : t.danger }]} />
+                    <Text style={{ color: recPaused ? t.sub : t.danger, fontSize: 10, fontWeight: "800", letterSpacing: 1 }}>
+                      {recPaused ? "PAUSED" : "RECORDING"}
+                    </Text>
+                  </View>
+                  <Text style={[styles.recordingTimer, { color: t.text }]}>
+                    {String(Math.floor(recSecs / 60)).padStart(2, "0")}:{String(recSecs % 60).padStart(2, "0")}
+                  </Text>
+                </View>
+                <View style={[styles.recordingWavePanel, { backgroundColor: t.sidebar, borderColor: t.border }]}>
+                  {Array.from({ length: 34 }, (_, index) => recWave.slice(-34)[index] ?? 0.12).map((value, index) => (
+                    <View
+                      key={index}
+                      style={{
+                        width: 3,
+                        height: 5 + value * 34,
+                        borderRadius: 3,
+                        backgroundColor: recPaused ? t.sub : t.danger,
+                        opacity: recWave.length ? 0.45 + value * 0.55 : 0.28,
+                      }}
+                    />
+                  ))}
+                </View>
+                {recordingError ? (
+                  <Text style={{ color: t.danger, fontSize: 11, marginTop: 9 }}>{recordingError}</Text>
+                ) : null}
+                <View style={styles.recordingButtons}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={recPaused ? "Resume voice memo recording" : "Pause voice memo recording"}
+                    disabled={recordingBusy}
+                    onPress={() => { void toggleRecPause(); }}
+                    style={[styles.recordPauseButton, { backgroundColor: t.card, borderColor: t.border, opacity: recordingBusy ? 0.55 : 1 }]}
+                  >
+                    <Ionicons name={recPaused ? "play" : "pause"} size={17} color={t.text} />
+                    <Text style={{ color: t.text, fontSize: 12, fontWeight: "700" }}>{recPaused ? "Resume" : "Pause"}</Text>
+                  </Pressable>
+                  <PressableScale
+                    accessibilityRole="button"
+                    accessibilityLabel="Save voice memo"
+                    disabled={recordingBusy}
+                    onPress={async () => {
+                      const saved = await toggleRecording();
+                      if (saved) setRecordingOpen(false);
+                    }}
+                    style={[styles.recordSaveButton, { backgroundColor: t.accent, opacity: recordingBusy ? 0.65 : 1 }]}
+                  >
+                    {recordingBusy
+                      ? <ActivityIndicator size="small" color="#FFFFFF" />
+                      : <Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF" />}
+                    <Text style={styles.recordStartText}>{recordingBusy ? "Saving…" : "Save memo"}</Text>
+                  </PressableScale>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Discard voice memo recording"
+                  disabled={recordingBusy}
+                  onPress={() => Alert.alert("Discard this memo?", "This recording will be deleted and not attached to the note.", [
+                    { text: "Keep recording", style: "cancel" },
+                    { text: "Discard memo", style: "destructive", onPress: () => { void cancelRecording(); setRecordingOpen(false); } },
+                  ])}
+                  style={styles.recordDiscardButton}
+                >
+                  <Ionicons name="trash-outline" size={14} color={t.danger} />
+                  <Text style={{ color: t.danger, fontSize: 11, fontWeight: "700" }}>Discard recording</Text>
                 </Pressable>
               </View>
             )}
@@ -2802,6 +2912,27 @@ const styles = StyleSheet.create({
   imagePreviewHint: { position: "absolute", right: 8, bottom: 8, width: 27, height: 27, borderRadius: 10, backgroundColor: "rgba(15,23,42,0.64)", alignItems: "center", justifyContent: "center" },
   imageCardFooter: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 8 },
   imageDelete: { width: 32, height: 32, borderRadius: 11, alignItems: "center", justifyContent: "center" },
+  recordingSheet: { width: "100%", borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10, paddingBottom: 28, overflow: "hidden" },
+  recordingHero: { alignItems: "center", paddingHorizontal: 26, paddingTop: 14, paddingBottom: 20, gap: 8 },
+  recordingHalo: { width: 118, height: 118, borderRadius: 42, borderWidth: 1, alignItems: "center", justifyContent: "center", marginBottom: 4 },
+  recordingOrb: { width: 92, height: 92, borderRadius: 32, alignItems: "center", justifyContent: "center" },
+  recordingOrbInner: { width: 64, height: 64, borderRadius: 23, alignItems: "center", justifyContent: "center", shadowColor: "#000000", shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.16, shadowRadius: 10, elevation: 4 },
+  recordingHeadline: { fontSize: 18, fontWeight: "800", letterSpacing: -0.35, textAlign: "center" },
+  recordingSubhead: { fontSize: 12, lineHeight: 18, textAlign: "center", maxWidth: 300 },
+  recordingIdleActions: { paddingHorizontal: 18, gap: 12 },
+  recordStartButton: { minHeight: 52, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, borderRadius: 16, paddingHorizontal: 16 },
+  recordStartText: { color: "#FFFFFF", fontSize: 13, fontWeight: "800" },
+  recordingError: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: 8 },
+  recordingPrivacyHint: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, paddingTop: 3 },
+  recordingLivePanel: { paddingHorizontal: 18, paddingTop: 2, gap: 12 },
+  recordingLiveTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  recordingLiveDot: { width: 7, height: 7, borderRadius: 4 },
+  recordingTimer: { fontSize: 31, fontWeight: "800", letterSpacing: 1.1, fontVariant: ["tabular-nums"] },
+  recordingWavePanel: { minHeight: 86, borderRadius: 17, borderWidth: StyleSheet.hairlineWidth, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3, paddingHorizontal: 10, paddingVertical: 12 },
+  recordingButtons: { flexDirection: "row", alignItems: "center", gap: 9 },
+  recordPauseButton: { minHeight: 50, minWidth: 102, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderRadius: 15, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 13 },
+  recordSaveButton: { flex: 1, minHeight: 50, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderRadius: 15, paddingHorizontal: 12 },
+  recordDiscardButton: { alignSelf: "center", minHeight: 35, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: 12 },
   recordingControls: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 58, marginTop: 14, padding: 8, borderWidth: StyleSheet.hairlineWidth, borderRadius: 14 },
   recordingAction: { minWidth: 40, minHeight: 40, alignItems: "center", justifyContent: "center", borderRadius: 12 },
   fileRow: { height: 106, flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 10, paddingVertical: 8 },

@@ -14,6 +14,17 @@ test("rich editor conversion keeps a trailing space while the user is typing", (
   assert.equal(htmlToMarkdown("<p>hello </p>"), "hello");
 });
 
+test("rich editor highlight spans persist as portable Markdown marks", () => {
+  assert.equal(
+    htmlToMarkdown('<p>Remember <span style="background-color: rgb(96, 165, 250)">this detail</span> tomorrow</p>'),
+    "Remember ==this detail== tomorrow",
+  );
+  assert.equal(
+    htmlToMarkdown('<p><mark>important</mark> and <span style="color: #2563eb">ordinary</span></p>'),
+    "==important== and ordinary",
+  );
+});
+
 test("legacy note HTML converts to Markdown and ignores an empty editor heading", () => {
   assert.equal(
     htmlToMarkdown("<h1></h1><p>It was a <strong>great</strong> day</p>"),

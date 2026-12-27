@@ -1901,56 +1901,90 @@ export default function NoteEditorScreen() {
         </View>
       </Modal>
 
-      {/* Photo collection, kept separate from the text editor */}
+      {/* Photo library sheet */}
       <Modal accessibilityViewIsModal visible={imagesOpen} transparent animationType="slide" onRequestClose={() => setImagesOpen(false)}>
         <View style={{ flex: 1, justifyContent: "flex-end" }}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close images panel" style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.48)" }]} onPress={() => setImagesOpen(false)} />
-          <View style={[styles.insertSheet, { backgroundColor: t.bg, borderColor: t.border, height: Dimensions.get("window").height * 0.9, maxHeight: Dimensions.get("window").height * 0.9 }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close images panel" style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.5)" }]} onPress={() => setImagesOpen(false)} />
+          <View style={[styles.insertSheet, { backgroundColor: t.bg, borderColor: t.border, height: Dimensions.get("window").height * 0.86, maxHeight: Dimensions.get("window").height * 0.9 }]}>
             <View style={[styles.sheetHandle, { backgroundColor: t.sub + "66" }]} />
             <View style={styles.sheetHeader}>
-              <View style={{ flex: 1 }}>
-                <Text accessibilityRole="header" style={{ color: t.text, fontSize: 20, fontWeight: "700" }}>Images</Text>
-                <Text style={{ color: t.sub, fontSize: 12, marginTop: 3 }}>{images.length} photo{images.length === 1 ? "" : "s"} attached to this note</Text>
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text style={[styles.sheetEyebrow, { color: t.accent }]}>NOTE LIBRARY</Text>
+                <Text accessibilityRole="header" style={{ color: t.text, fontSize: 21, fontWeight: "800", letterSpacing: -0.35 }}>Images</Text>
+                <Text style={{ color: t.sub, fontSize: 12 }}>{images.length} photo{images.length === 1 ? "" : "s"} saved with this note</Text>
               </View>
               <Pressable accessibilityRole="button" accessibilityLabel="Close images panel" onPress={() => setImagesOpen(false)} style={[styles.sheetClose, { backgroundColor: t.sidebar }]}>
                 <Ionicons name="close" size={20} color={t.text} />
               </Pressable>
             </View>
-            <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
-              <Pressable
+            <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 28 }} keyboardShouldPersistTaps="handled">
+              <PressableScale
                 accessibilityRole="button"
                 accessibilityLabel="Add photos"
                 onPress={() => { setImagesOpen(false); void pickImages(); }}
-                style={[styles.insertOption, { width: "100%", backgroundColor: t.card, borderColor: t.border, marginBottom: 18 }]}
+                style={[styles.imageAddCard, { backgroundColor: t.accent + "12", borderColor: t.accent + "55" }]}
               >
-                <Ionicons name="add-circle-outline" size={20} color={t.accent} />
-                <Text style={{ color: t.text, fontSize: 13, fontWeight: "600" }}>Add photos</Text>
+                <View style={[styles.imageAddIcon, { backgroundColor: t.accent + "20" }]}>
+                  <Ionicons name="add" size={22} color={t.accent} />
+                </View>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <Text style={{ color: t.text, fontSize: 14, fontWeight: "700" }}>Add to this collection</Text>
+                  <Text style={{ color: t.sub, fontSize: 11 }}>Choose photos from your library</Text>
+                </View>
+                <Ionicons name="arrow-forward" size={17} color={t.accent} />
               </Pressable>
               {images.length === 0 ? (
-                <Text style={{ color: t.sub, fontSize: 13, paddingVertical: 16 }}>No images yet. Add photos to keep them together here.</Text>
-              ) : (
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-                  {images.map((uri, index) => (
-                    <View key={`${uri}-${index}`} style={{ width: "48%", position: "relative" }}>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`View photo ${index + 1} of ${images.length}`}
-                        onPress={() => { setViewerIdx(index); setViewerImg(uri); }}
-                      >
-                        <Image source={{ uri }} style={{ width: "100%", height: 160, borderRadius: 14, backgroundColor: t.sidebar }} resizeMode="cover" />
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Remove photo ${index + 1}`}
-                        hitSlop={6}
-                        onPress={() => removeImage(index)}
-                        style={[styles.imgDel, { borderColor: t.border, borderWidth: StyleSheet.hairlineWidth }]}
-                      >
-                        <Ionicons name="close" size={14} color="#334155" />
-                      </Pressable>
-                    </View>
-                  ))}
+                <View style={[styles.imageEmpty, { backgroundColor: t.card, borderColor: t.border }]}>
+                  <View style={[styles.imageEmptyIcon, { backgroundColor: t.sidebar }]}>
+                    <Ionicons name="images-outline" size={25} color={t.sub} />
+                  </View>
+                  <Text style={{ color: t.text, fontSize: 15, fontWeight: "700" }}>A little more visual</Text>
+                  <Text style={{ color: t.sub, fontSize: 12, lineHeight: 18, textAlign: "center", maxWidth: 260 }}>
+                    Add reference photos, snapshots or inspiration. They will stay attached to this note.
+                  </Text>
                 </View>
+              ) : (
+                <>
+                  <View style={styles.imageLibraryHeading}>
+                    <Text style={[styles.actionGroupLabel, { color: t.sub }]}>YOUR PHOTOS</Text>
+                    <Text style={{ color: t.sub, fontSize: 10, fontVariant: ["tabular-nums"] }}>{images.length} ITEMS</Text>
+                  </View>
+                  <View style={styles.imageGrid}>
+                    {images.map((uri, index) => (
+                      <View key={`${uri}-${index}`} style={[styles.imageCard, { backgroundColor: t.card, borderColor: t.border }]}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Preview photo ${index + 1} of ${images.length}`}
+                          onPress={() => { setViewerIdx(index); setViewerImg(uri); }}
+                          style={styles.imageCardPreview}
+                        >
+                          <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+                          <View style={[styles.imageNumber, { backgroundColor: "rgba(15,23,42,0.72)" }]}>
+                            <Text style={styles.imageNumberText}>{String(index + 1).padStart(2, "0")}</Text>
+                          </View>
+                          <View style={styles.imagePreviewHint}>
+                            <Ionicons name="expand-outline" size={13} color="#FFFFFF" />
+                          </View>
+                        </Pressable>
+                        <View style={styles.imageCardFooter}>
+                          <View style={{ flex: 1, gap: 2 }}>
+                            <Text numberOfLines={1} style={{ color: t.text, fontSize: 12, fontWeight: "700" }}>Photo {index + 1}</Text>
+                            <Text style={{ color: t.sub, fontSize: 10 }}>Tap to preview</Text>
+                          </View>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove photo ${index + 1}`}
+                            hitSlop={7}
+                            onPress={() => removeImage(index)}
+                            style={[styles.imageDelete, { backgroundColor: t.sidebar }]}
+                          >
+                            <Ionicons name="trash-outline" size={14} color={t.danger} />
+                          </Pressable>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                </>
               )}
             </ScrollView>
           </View>
@@ -2674,9 +2708,22 @@ const styles = StyleSheet.create({
   mdBtn: { minWidth: 42, minHeight: 42, alignItems: "center", justifyContent: "center", paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12 },
   insertGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   insertOption: { width: "48%", minHeight: 56, flexDirection: "row", alignItems: "center", gap: 10, borderWidth: StyleSheet.hairlineWidth, borderRadius: 14, paddingHorizontal: 12 },
+  sheetEyebrow: { fontSize: 9, fontWeight: "800", letterSpacing: 1.15 },
+  imageAddCard: { minHeight: 76, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, marginBottom: 18 },
+  imageAddIcon: { width: 40, height: 40, borderRadius: 14, alignItems: "center", justifyContent: "center" },
+  imageEmpty: { minHeight: 240, alignItems: "center", justifyContent: "center", gap: 10, padding: 24, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth },
+  imageEmptyIcon: { width: 58, height: 58, borderRadius: 19, alignItems: "center", justifyContent: "center", marginBottom: 3 },
+  imageLibraryHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10, marginHorizontal: 2 },
+  imageGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 12 },
+  imageCard: { width: "48.5%", borderRadius: 17, borderWidth: StyleSheet.hairlineWidth, overflow: "hidden" },
+  imageCardPreview: { width: "100%", height: 132, overflow: "hidden", backgroundColor: "#CBD5E1" },
+  imageNumber: { position: "absolute", top: 8, left: 8, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
+  imageNumberText: { color: "#FFFFFF", fontSize: 9, fontWeight: "800", fontVariant: ["tabular-nums"] },
+  imagePreviewHint: { position: "absolute", right: 8, bottom: 8, width: 27, height: 27, borderRadius: 10, backgroundColor: "rgba(15,23,42,0.64)", alignItems: "center", justifyContent: "center" },
+  imageCardFooter: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 8 },
+  imageDelete: { width: 32, height: 32, borderRadius: 11, alignItems: "center", justifyContent: "center" },
   recordingControls: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 58, marginTop: 14, padding: 8, borderWidth: StyleSheet.hairlineWidth, borderRadius: 14 },
   recordingAction: { minWidth: 40, minHeight: 40, alignItems: "center", justifyContent: "center", borderRadius: 12 },
-  imgDel: { position: "absolute", top: -6, right: -6, backgroundColor: "white", borderRadius: 10, padding: 2 },
   fileRow: { height: 106, flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 10, paddingVertical: 8 },
 });
 

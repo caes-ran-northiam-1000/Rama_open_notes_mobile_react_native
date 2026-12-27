@@ -468,7 +468,7 @@ export default function NoteEditorScreen() {
         setRecPaused(false);
         setRecSecs(0);
         setRecWave([]);
-        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+        void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
         success();
         return true;
       }
@@ -501,6 +501,7 @@ export default function NoteEditorScreen() {
         setRecordingError("The memo could not be saved. Please try recording again.");
         Alert.alert("Couldn't save voice memo", "The recording could not be attached to this note.");
       } else {
+        void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
         setRecordingError("Recording couldn't start. Check microphone access and try again.");
         Alert.alert("Recording unavailable", "Check microphone access and try again.");
       }

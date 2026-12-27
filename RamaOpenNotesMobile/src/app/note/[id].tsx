@@ -2013,7 +2013,7 @@ export default function NoteEditorScreen() {
                   <Text style={{ color: t.sub, fontSize: 11 }}>Choose photos from your library</Text>
                 </View>
                 <Ionicons name="arrow-forward" size={17} color={t.accent} />
-              </Pressable>
+                </PressableScale>
               {images.length === 0 ? (
                 <View style={[styles.imageEmpty, { backgroundColor: t.card, borderColor: t.border }]}>
                   <View style={[styles.imageEmptyIcon, { backgroundColor: t.sidebar }]}>

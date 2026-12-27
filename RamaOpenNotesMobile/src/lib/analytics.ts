@@ -188,6 +188,7 @@ export interface LibraryStats {
   imageAttachments: number;
   fileAttachments: number;
   audioAttachments: number;
+  videoAttachments: number;
   documentAttachments: number;
   knownFileAttachmentBytes: number;
   journalNotes: number;
@@ -198,13 +199,15 @@ export interface LibraryStats {
   writing: WritingStats;
 }
 
-function attachmentKind(name: string, mime = ""): "image" | "audio" | "document" {
+function attachmentKind(name: string, mime = ""): "image" | "audio" | "video" | "document" {
   const normalizedMime = mime.toLowerCase();
   if (normalizedMime.startsWith("image/")) return "image";
   if (normalizedMime.startsWith("audio/")) return "audio";
+  if (normalizedMime.startsWith("video/")) return "video";
   const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? "";
   if (["png", "jpg", "jpeg", "gif", "webp", "bmp", "heic"].includes(extension)) return "image";
-  if (["mp3", "m4a", "wav", "aac", "ogg", "opus", "flac", "aiff", "caf", "mp4", "mov", "m4v"].includes(extension)) return "audio";
+  if (["mp3", "m4a", "wav", "aac", "ogg", "opus", "flac", "aiff", "caf", "wma", "midi"].includes(extension)) return "audio";
+  if (["mp4", "mov", "m4v", "avi", "mkv", "webm"].includes(extension)) return "video";
   return "document";
 }
 
@@ -212,7 +215,7 @@ function attachmentKind(name: string, mime = ""): "image" | "audio" | "document"
  * Summarize the active, non-private library. Archive and trash counts are
  * separate and only count non-private notes; no note content is returned.
  */
-export function calculateLibraryStats(notes: readonly Note[], now = Date.now()): LibraryStats {
+export function calculateLibraryStats(notes: readonly Note[], now = Date.now(), folderNames: readonly string[] = []): LibraryStats {
   const publicNotes = notes.filter((note) => note && note.locked !== true && note.incognito !== true);
   const active = publicNotes.filter((note) => note.deletedAt == null && note.archivedAt == null);
   const archivedNotes = publicNotes.filter((note) => note.deletedAt == null && note.archivedAt != null).length;
@@ -230,6 +233,7 @@ export function calculateLibraryStats(notes: readonly Note[], now = Date.now()):
   let imageAttachments = 0;
   let fileAttachments = 0;
   let audioAttachments = 0;
+  let videoAttachments = 0;
   let documentAttachments = 0;
   let knownFileAttachmentBytes = 0;
   let journalNotes = 0;
@@ -286,6 +290,7 @@ export function calculateLibraryStats(notes: readonly Note[], now = Date.now()):
       const kind = attachmentKind(file.name, file.mime);
       if (kind === "image") imageAttachments += 1;
       else if (kind === "audio") audioAttachments += 1;
+      else if (kind === "video") videoAttachments += 1;
       else documentAttachments += 1;
       if (Number.isFinite(file.size) && file.size > 0) knownFileAttachmentBytes += file.size;
     }
@@ -310,12 +315,13 @@ export function calculateLibraryStats(notes: readonly Note[], now = Date.now()):
     favoriteNotes,
     notesWithReminders,
     notesWithWidgets,
-    folderCount: [...folders.keys()].filter((name) => name !== "Unfiled").length,
+    folderCount: new Set([...folderNames.map((name) => name.trim()).filter(Boolean), ...[...folders.keys()].filter((name) => name !== "Unfiled")]).size,
     unfiledNotes,
     uniqueTags: tags.size,
     imageAttachments,
     fileAttachments,
     audioAttachments,
+    videoAttachments,
     documentAttachments,
     knownFileAttachmentBytes,
     journalNotes,

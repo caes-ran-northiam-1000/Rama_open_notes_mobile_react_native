@@ -65,7 +65,7 @@ export default function StatsScreen() {
   const t = useTheme();
   const headerInset = useHeaderInset();
   const [refreshTime, setRefreshTime] = useState(() => Date.now());
-  const summary = useMemo(() => calculateLibraryStats(store.notes, refreshTime), [revision, refreshTime]);
+  const summary = useMemo(() => calculateLibraryStats(store.notes, refreshTime, store.folderNames()), [revision, refreshTime]);
   const stats = summary.writing;
   const maxActivity = Math.max(1, ...stats.weeklyActivity.map((day) => day.notes));
   const maxFolderCount = Math.max(1, ...summary.folderBreakdown.map((folder) => folder.notes));
@@ -229,6 +229,10 @@ export default function StatsScreen() {
             <View style={{ flex: 1, minWidth: 105, gap: 3 }}>
               <Text style={{ color: t.sub, fontSize: 11 }}>Audio</Text>
               <Text style={{ color: t.text, fontSize: 18, fontWeight: "800" }}>{summary.audioAttachments.toLocaleString()}</Text>
+            </View>
+            <View style={{ flex: 1, minWidth: 105, gap: 3 }}>
+              <Text style={{ color: t.sub, fontSize: 11 }}>Videos</Text>
+              <Text style={{ color: t.text, fontSize: 18, fontWeight: "800" }}>{summary.videoAttachments.toLocaleString()}</Text>
             </View>
             <View style={{ flex: 1, minWidth: 105, gap: 3 }}>
               <Text style={{ color: t.sub, fontSize: 11 }}>Documents</Text>

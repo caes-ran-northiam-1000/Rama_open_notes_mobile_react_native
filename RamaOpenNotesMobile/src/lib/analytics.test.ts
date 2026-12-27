@@ -125,7 +125,7 @@ test("library breakdown counts organization, journal, reminders and attachment k
       createdAt: now,
     }),
     note({ id: "two", folder: "Work", tags: ["work", "idea"], updatedAt: now, createdAt: now }),
-  ], now);
+  ], now, ["Journal", "Work", "Empty"]);
   assert.equal(result.activeNotes, 2);
   assert.equal(result.pinnedNotes, 1);
   assert.equal(result.favoriteNotes, 1);
@@ -141,7 +141,7 @@ test("library breakdown counts organization, journal, reminders and attachment k
   assert.equal(result.uniqueTags, 2);
   assert.deepEqual(result.tagBreakdown.map((tag) => [tag.name, tag.count]), [["work", 2], ["idea", 1]]);
   assert.equal(result.moodBreakdown[0].name, "😊");
-  assert.equal(result.folderCount, 2);
+  assert.equal(result.folderCount, 3);
 });
 
 test("mood summaries ignore old updates and private notes", () => {
@@ -163,4 +163,23 @@ test("twelve-week activity calendar is aligned to Sunday and contains 84 days", 
   assert.equal(first.getDay(), 0);
   const last = new Date(stats.activityCalendar.at(-1)!.dateKey + "T12:00:00");
   assert.equal(last.getDay(), 6);
+});
+
+
+test("video attachments are counted separately from audio files", () => {
+  const now = localDate(2026, 10, 19);
+  const result = calculateLibraryStats([
+    note({
+      id: "media",
+      files: [
+        { id: "video", name: "clip.mp4", mime: "video/mp4", size: 1000 },
+        { id: "audio", name: "voice.m4a", mime: "audio/mp4", size: 500 },
+      ],
+      updatedAt: now,
+    }),
+  ], now);
+  assert.equal(result.videoAttachments, 1);
+  assert.equal(result.audioAttachments, 1);
+  assert.equal(result.documentAttachments, 0);
+  assert.equal(result.fileAttachments, 2);
 });

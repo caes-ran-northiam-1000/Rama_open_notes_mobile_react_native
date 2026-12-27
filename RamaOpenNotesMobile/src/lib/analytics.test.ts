@@ -153,3 +153,14 @@ test("mood summaries ignore old updates and private notes", () => {
   ], now);
   assert.deepEqual(result.moodBreakdown.map((item) => item.name), ["😌"]);
 });
+
+
+test("twelve-week activity calendar is aligned to Sunday and contains 84 days", () => {
+  const now = localDate(2026, 10, 19);
+  const stats = calculateWritingStats([note({ updatedAt: now })], now);
+  assert.equal(stats.activityCalendar.length, 84);
+  const first = new Date(stats.activityCalendar[0].dateKey + "T12:00:00");
+  assert.equal(first.getDay(), 0);
+  const last = new Date(stats.activityCalendar.at(-1)!.dateKey + "T12:00:00");
+  assert.equal(last.getDay(), 6);
+});

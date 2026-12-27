@@ -135,8 +135,10 @@ export function calculateWritingStats(notes: readonly Note[], now = Date.now()):
   }
 
   const activityCalendar: DailyWritingStat[] = [];
-  for (let offset = 83; offset >= 0; offset -= 1) {
-    const day = today - offset;
+  const localToday = new Date(now);
+  const alignedStart = today - (77 + localToday.getDay());
+  for (let offset = 0; offset < 84; offset += 1) {
+    const day = alignedStart + offset;
     const value = days.get(day) ?? { notes: 0, words: 0 };
     const date = dateFromDayNumber(day);
     activityCalendar.push({

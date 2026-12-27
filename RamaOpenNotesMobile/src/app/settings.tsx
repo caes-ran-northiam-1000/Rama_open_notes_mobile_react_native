@@ -61,7 +61,7 @@ function ChoiceChip({ label, selected, onPress, t, children }: any) {
 }
 
 export default function SettingsScreen() {
-  const revision = useStore((state) => state.rev);
+  useStore((state) => state.rev);
   const t = useTheme();
   const headerInset = useHeaderInset();
   useAllFonts(); // load every face so font-picker previews render correctly

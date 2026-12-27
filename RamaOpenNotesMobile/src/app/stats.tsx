@@ -161,14 +161,18 @@ export default function StatsScreen() {
           </View>
           {activeRange === "twelve-weeks" ? (
             <View style={{ gap: 7 }}>
-              <Text style={{ color: t.sub, fontSize: 10 }}>Each square is one local calendar day; darker means more notes were updated.</Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-                {stats.activityCalendar.map((day) => {
-                  const opacity = day.notes === 0 ? 0.2 : Math.min(1, 0.25 + day.notes / Math.max(1, maxActivity) * 0.75);
-                  return (
-                    <View key={day.dateKey} accessibilityRole="image" accessibilityLabel={day.dateKey + ": " + day.notes + " notes updated"} style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: t.accent, opacity }} />
-                  );
-                })}
+              <Text style={{ color: t.sub, fontSize: 10 }}>Each column is a week, Sunday to Saturday. Darker squares mean more notes were updated.</Text>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 3 }}>
+                {Array.from({ length: 12 }, (_, weekIndex) => (
+                  <View key={weekIndex} style={{ gap: 4 }}>
+                    {stats.activityCalendar.slice(weekIndex * 7, weekIndex * 7 + 7).map((day) => {
+                      const opacity = day.notes === 0 ? 0.18 : Math.min(1, 0.25 + day.notes / Math.max(1, maxActivity) * 0.75);
+                      return (
+                        <View key={day.dateKey} accessibilityRole="image" accessibilityLabel={day.dateKey + ": " + day.notes + " notes updated"} style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: t.accent, opacity }} />
+                      );
+                    })}
+                  </View>
+                ))}
               </View>
             </View>
           ) : null}

@@ -119,7 +119,6 @@ export default function SettingsScreen() {
             </View>
             <Ionicons name="arrow-forward" size={17} color={t.accent} />
           </Pressable>
-          </View>
         </View>
         <Section title={STRINGS.appearance} t={t}>
           <View style={{ gap: 6, padding: 2 }}>

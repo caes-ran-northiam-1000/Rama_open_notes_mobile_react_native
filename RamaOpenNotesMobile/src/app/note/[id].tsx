@@ -2816,20 +2816,20 @@ function CodeViewer({ uri, kind }: { uri: string; kind?: string }) {
       const color = getTokenColor(tok.type, dark ? "dark" : "light");
       const segs = tok.value.split("\n");
       segs.forEach((seg, si) => {
-        if (si > 0) { nodes.push("\n"); pushLineNo(\`ln\${i}_\${si}\`); }
-        if (seg) nodes.push(<Text key={\`t\${i}_\${si}\`} style={{ color }}>{seg}</Text>);
+        if (si > 0) { nodes.push("\n"); pushLineNo("ln" + i + "_" + si); }
+        if (seg) nodes.push(<Text key={"t" + i + "_" + si} style={{ color }}>{seg}</Text>);
       });
     });
   } else {
     let line = 1;
     txt.split("\n").forEach((l, i) => {
-      nodes.push(<Text key={\`r\${i}\`} style={{ color: t.sub, marginRight: 10 }}>{String(line++).padStart(3)}</Text>);
+      nodes.push(<Text key={"r" + i} style={{ color: t.sub, marginRight: 10 }}>{String(line++).padStart(3)}</Text>);
       l.split(CODE_RE).forEach((part, j) => {
         const isKw = /^(const|let|var|function|return|if|else|for|while|import|export|from|class|def|try|catch|async|await|new|true|false|null|undefined|SELECT|FROM|WHERE|INSERT|INTO|VALUES)$/.test(part);
         const isStr = /^["']/.test(part);
         const isCom = /^[/#]/.test(part);
         const isNum = /^\d+$/.test(part);
-        nodes.push(<Text key={\`p\${i}_\${j}\`} style={{ color: isKw ? "#C084FC" : isStr ? "#4ADE80" : isCom ? "#64748B" : isNum ? "#FBBF24" : t.text }}>{part}</Text>);
+        nodes.push(<Text key={"p" + i + "_" + j} style={{ color: isKw ? "#C084FC" : isStr ? "#4ADE80" : isCom ? "#64748B" : isNum ? "#FBBF24" : t.text }}>{part}</Text>);
       });
       nodes.push("\n");
     });

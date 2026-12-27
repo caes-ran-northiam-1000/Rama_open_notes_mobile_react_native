@@ -256,5 +256,5 @@ const styles = StyleSheet.create({
   taskCard: { flexDirection: "row", alignItems: "center", gap: 11, minHeight: 76, borderWidth: StyleSheet.hairlineWidth, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 12, marginBottom: 9 },
   checkButton: { width: 38, height: 38, borderRadius: 13, alignItems: "center", justifyContent: "center" },
   emptyState: { minHeight: 220, flex: 1, alignItems: "center", justifyContent: "center", gap: 10, borderWidth: StyleSheet.hairlineWidth, borderRadius: 20, padding: 24 },
-  emptyIcon: { width: 58, height: 58, borderRadius: 19, alignItems: "center", justifyContent: "center", borderRadius: 19 },
+  emptyIcon: { width: 58, height: 58, borderRadius: 19, alignItems: "center", justifyContent: "center" },
 });

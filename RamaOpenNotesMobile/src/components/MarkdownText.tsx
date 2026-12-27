@@ -34,7 +34,7 @@ export function renderInline(text: string, keyPrefix = "", query = "", hiColor =
     if (p.startsWith("~~") && p.endsWith("~~") && p.length > 4)
       return <Text key={key} style={{ textDecorationLine: "line-through" }}>{p.slice(2, -2)}</Text>;
     if (p.startsWith("==") && p.endsWith("==") && p.length > 4)
-      return <Text key={key} style={{ backgroundColor: "rgba(250,204,21,0.35)" }}>{p.slice(2, -2)}</Text>;
+      return <Text key={key} style={{ backgroundColor: "rgba(250,204,21,0.35)" }}>{renderInline(p.slice(2, -2), `${key}m`, query, hiColor, onWikiLink)}</Text>;
     if (p.startsWith("*") && p.endsWith("*") && p.length > 2 && !p.startsWith("**"))
       return <Text key={key} style={{ fontStyle: "italic" }}>{p.slice(1, -1)}</Text>;
     if (p.startsWith("`") && p.endsWith("`") && p.length > 2)

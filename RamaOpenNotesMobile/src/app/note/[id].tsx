@@ -555,13 +555,34 @@ export default function NoteEditorScreen() {
   }, [record]);
 
 
+  async function shareExportFile(
+    path: string,
+    options: { mimeType?: string; dialogTitle?: string } = {},
+  ): Promise<boolean> {
+    if (!(await Sharing.isAvailableAsync())) {
+      Alert.alert("Sharing unavailable", "This device does not currently provide a share service. Your note has not been changed.");
+      return false;
+    }
+    await Sharing.shareAsync(path, options);
+    return true;
+  }
+
+  function reportExportFailure(format: string) {
+    Alert.alert(
+      `${format} export failed`,
+      "Rama Open Notes could not prepare or share this file. Check available device storage and try again.",
+    );
+  }
+
   async function exportFileNote() {
     if (!note?.filePath) return;
     try {
       const dest = `${FileSystem.cacheDirectory}${note.fileName ?? "file"}`;
       await FileSystem.copyAsync({ from: note.filePath, to: dest });
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(dest, { dialogTitle: note.fileName });
-    } catch {}
+      if (await shareExportFile(dest, { dialogTitle: note.fileName })) success();
+    } catch {
+      reportExportFailure("File");
+    }
   }
 
   async function shareImage(uri: string) {
@@ -571,8 +592,10 @@ export default function NoteEditorScreen() {
         const b64 = uri.split(",")[1] ?? "";
         path = await saveImageToDisk(b64);
       }
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(path);
-    } catch {}
+      if (await shareExportFile(path, { dialogTitle: "Share image" })) success();
+    } catch {
+      Alert.alert("Image sharing failed", "The image could not be prepared for sharing. Try again.");
+    }
   }
 
   const wordStats = React.useMemo(() => {
@@ -2294,8 +2317,10 @@ export default function NoteEditorScreen() {
       const fname = `${(title || "note").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "note"}.md`;
       const path = `${FileSystem.cacheDirectory}${fname}`;
       await FileSystem.writeAsStringAsync(path, `# ${title || "Untitled"}\n\n${body}`);
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(path, { mimeType: "text/markdown", dialogTitle: "Export note" });
-    } catch { /* ignore */ }
+      if (await shareExportFile(path, { mimeType: "text/markdown", dialogTitle: "Export note" })) success();
+    } catch {
+      reportExportFailure("Markdown");
+    }
   }
 
   async function exportObsidian() {
@@ -2305,9 +2330,10 @@ export default function NoteEditorScreen() {
       const fname = `${(title || "note").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").toLowerCase() || "note"}.md`;
       const path = `${FileSystem.cacheDirectory}${fname}`;
       await FileSystem.writeAsStringAsync(path, fm + (title ? `# ${title}\n\n` : "") + body);
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(path, { mimeType: "text/markdown", dialogTitle: "Export Obsidian note" });
-      success();
-    } catch { /* ignore */ }
+      if (await shareExportFile(path, { mimeType: "text/markdown", dialogTitle: "Export Obsidian note" })) success();
+    } catch {
+      reportExportFailure("Obsidian");
+    }
   }
 
   async function exportImagesZip() {
@@ -2327,14 +2353,18 @@ export default function NoteEditorScreen() {
           entries.push({ name: `image_${i + 1}.${ext}`, data: bytes });
         } catch { /* skip unreadable image */ }
       }
-      if (!entries.length) return;
+      if (!entries.length) {
+        Alert.alert("No images to export", "No attached images could be read from this device.");
+        return;
+      }
       const zip = createZip(entries);
       const b64 = bytesToB64(zip);
       const path = `${FileSystem.cacheDirectory}${(title || "images").replace(/[^\w-]/g, "_")}.zip`;
       await FileSystem.writeAsStringAsync(path, b64, { encoding: FileSystem.EncodingType.Base64 });
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(path, { mimeType: "application/zip", dialogTitle: "Export images" });
-      success();
-    } catch { /* ignore */ }
+      if (await shareExportFile(path, { mimeType: "application/zip", dialogTitle: "Export images" })) success();
+    } catch {
+      reportExportFailure("Image archive");
+    }
   }
 
   async function exportHtml() {
@@ -2352,8 +2382,10 @@ export default function NoteEditorScreen() {
         } catch { /* keep original uri */ }
       }
       await FileSystem.writeAsStringAsync(path, noteToHtml(title || "Untitled", htmlBody));
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(path, { mimeType: "text/html", dialogTitle: "Export note" });
-    } catch { /* ignore */ }
+      if (await shareExportFile(path, { mimeType: "text/html", dialogTitle: "Export note" })) success();
+    } catch {
+      reportExportFailure("HTML");
+    }
   }
 
 

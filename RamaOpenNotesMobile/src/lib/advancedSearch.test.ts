@@ -82,3 +82,33 @@ test("an unclosed quote remains ordinary text rather than activating an operator
   assert.equal(result.hasImage, undefined);
   assert.equal(result.query, "has:image and audio");
 });
+
+
+test("quoted phrases require contiguous word sequences inside one field", async () => {
+  const { matchesQuotedPhrases } = await import("./advancedSearch.ts");
+  const { parseAdvancedSearch } = await import("./advancedSearch.ts");
+  const makeNote = (body: string, patch: Record<string, unknown> = {}) => ({
+    id: "n", title: "", body, folder: "", tags: [], color: "", images: [], files: [],
+    remindAt: null, locked: false, pinHash: "", pinned: false, createdAt: 1, updatedAt: 1,
+    deletedAt: null, archivedAt: null, ...patch,
+  });
+  const phrases = parseAdvancedSearch('"project update"').quotedPhrases;
+  assert.deepEqual(phrases, ["project update"]);
+  assert.equal(matchesQuotedPhrases(makeNote("The project update shipped"), phrases), true);
+  assert.equal(matchesQuotedPhrases(makeNote("The project big update shipped"), phrases), false);
+  assert.equal(matchesQuotedPhrases(makeNote("project here", { tags: ["update"] }), phrases), false);
+  assert.equal(matchesQuotedPhrases(makeNote("", { title: "Project update" }), phrases), true);
+  assert.equal(matchesQuotedPhrases(makeNote("Project update", { locked: true, title: "Secret" }), phrases), false);
+});
+
+test("unclosed quotes do not become exact phrase constraints", () => {
+  const result = parseAdvancedSearch('"project update');
+  assert.equal(result.quotedPhrases, undefined);
+  assert.equal(result.query, "project update");
+});
+
+test("quoted search operators remain literal phrases", () => {
+  const result = parseAdvancedSearch('"has:image"');
+  assert.deepEqual(result.quotedPhrases, ["has:image"]);
+  assert.equal(result.hasImage, undefined);
+});

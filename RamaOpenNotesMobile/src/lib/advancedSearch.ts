@@ -1,3 +1,6 @@
+import type { Note } from "./types.ts";
+import { tokenize } from "./search.ts";
+
 export interface AdvancedSearchFilters {
   query: string;
   hasSearchInput: boolean;
@@ -13,23 +16,32 @@ export interface AdvancedSearchFilters {
   isPinned?: boolean;
   beforeTs?: number;
   afterTs?: number;
+  quotedPhrases?: string[];
 }
 
 interface SearchToken {
   value: string;
   quoted: boolean;
+  exactPhrase: boolean;
 }
 
 /** Split on whitespace while keeping quoted phrases as one searchable term. */
 function tokenizeSearch(value: string): SearchToken[] {
   const tokens: SearchToken[] = [];
   let current = "";
-  let quoted = false;
   let quoteOpen = false;
+  let sawQuote = false;
+  let outsideQuoteContent = false;
   const flush = () => {
-    if (current) tokens.push({ value: current, quoted });
+    if (current) tokens.push({
+      value: current,
+      quoted: sawQuote,
+      exactPhrase: sawQuote && !quoteOpen && !outsideQuoteContent,
+    });
     current = "";
-    quoted = false;
+    quoteOpen = false;
+    sawQuote = false;
+    outsideQuoteContent = false;
   };
 
   for (let index = 0; index < value.length; index += 1) {
@@ -39,15 +51,20 @@ function tokenizeSearch(value: string): SearchToken[] {
       index += 1;
     } else if (character === '"') {
       quoteOpen = !quoteOpen;
-      quoted = true;
+      sawQuote = true;
     } else if (!quoteOpen && /\s/u.test(character)) {
       flush();
     } else {
       current += character;
+      if (!quoteOpen) outsideQuoteContent = true;
     }
   }
-  // Unclosed quotes stay ordinary text and cannot accidentally activate filters.
-  if (current) tokens.push({ value: current, quoted: quoted || quoteOpen });
+  // An unmatched quote is ordinary text, never an exact-phrase constraint.
+  if (current) tokens.push({
+    value: current,
+    quoted: sawQuote || quoteOpen,
+    exactPhrase: sawQuote && !quoteOpen && !outsideQuoteContent,
+  });
   return tokens;
 }
 
@@ -60,9 +77,11 @@ export function parseAdvancedSearch(value: string): AdvancedSearchFilters {
     folderProvided: false,
   };
   const rest: string[] = [];
+  const quotedPhrases: string[] = [];
 
   for (const part of tokenizeSearch(raw)) {
     const token = part.value.toLocaleLowerCase();
+    if (part.exactPhrase && tokenize(part.value).length > 0) quotedPhrases.push(part.value);
     if (!part.quoted && token.startsWith("in:")) {
       result.folder = token.slice(3);
       result.folderProvided = true;
@@ -95,7 +114,30 @@ export function parseAdvancedSearch(value: string): AdvancedSearchFilters {
     }
   }
   result.query = rest.join(" ");
+  if (quotedPhrases.length) result.quotedPhrases = quotedPhrases;
   return result;
+}
+
+function hasContiguousTokens(value: string, phrase: string): boolean {
+  const haystack = tokenize(value);
+  const needle = tokenize(phrase);
+  if (!needle.length || needle.length > haystack.length) return false;
+  outer: for (let start = 0; start <= haystack.length - needle.length; start += 1) {
+    for (let offset = 0; offset < needle.length; offset += 1) {
+      if (haystack[start + offset] !== needle[offset]) continue outer;
+    }
+    return true;
+  }
+  return false;
+}
+
+/** Every quoted phrase must occur contiguously in one searchable field. */
+export function matchesQuotedPhrases(note: Note, phrases?: readonly string[]): boolean {
+  if (!phrases?.length) return true;
+  const fields = note.locked
+    ? [note.title]
+    : [note.title, note.body, note.folder, ...note.tags];
+  return phrases.every((phrase) => fields.some((field) => hasContiguousTokens(field, phrase)));
 }
 
 /** Apply the search privacy boundary to text and token-only queries alike. */

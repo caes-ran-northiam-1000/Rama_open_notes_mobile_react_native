@@ -12,7 +12,7 @@ import { getDeviceBackupKey, legacyBackupKeys, rememberLegacyBackupKey } from ".
 import { recordDiagnostic } from "./diagnostics.ts";
 import { PersistenceQueue, settleAll } from "./persistenceQueue.ts";
 import { searchNotes } from "./search.ts";
-import { filterSearchCandidates, parseAdvancedSearch } from "./advancedSearch.ts";
+import { filterSearchCandidates, matchesQuotedPhrases, parseAdvancedSearch } from "./advancedSearch.ts";
 import { normalizeReviewSettings } from "./review.ts";
 import { normalizeTextScale } from "./textScale.ts";
 import { canonicalizeTag, normalizeTags, renameTagTree, removeTagTree } from "./tags.ts";
@@ -743,15 +743,17 @@ export class NoteStore {
         includeArchived: !!filter.archived,
         sortBy: "relevance",
         pinnedFirst,
-      }).map((result) => result.note);
+      }).map((result) => result.note).filter((note) => matchesQuotedPhrases(note, parsedSearch.quotedPhrases));
     }
     if (q) {
+      const plainQuery = q.toLocaleLowerCase();
       list = list.filter((n) => !n.incognito && (n.locked
-        ? n.title.toLowerCase().includes(q)
-        : n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q)
-          || n.tags.some((t) => t.toLowerCase().includes(q))
-          || n.folder.toLowerCase().includes(q)));
+        ? n.title.toLocaleLowerCase().includes(plainQuery)
+        : n.title.toLocaleLowerCase().includes(plainQuery) || n.body.toLocaleLowerCase().includes(plainQuery)
+          || n.tags.some((t) => t.toLocaleLowerCase().includes(plainQuery))
+          || n.folder.toLocaleLowerCase().includes(plainQuery)));
     }
+    list = list.filter((note) => matchesQuotedPhrases(note, parsedSearch.quotedPhrases));
     if (sortBy === "manual") {
       const rank = new Map(this.notes.map((n, i) => [n.id, i]));
       return [...list].sort((a, b) => {

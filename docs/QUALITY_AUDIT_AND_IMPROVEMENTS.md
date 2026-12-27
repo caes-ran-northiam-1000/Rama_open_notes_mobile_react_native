@@ -23,7 +23,7 @@
 14. **Private task aggregation:** exclude locked, incognito, archived, deleted, and primary-file notes from cross-note task totals.
 15. **Private wikilink boundary:** exclude locked, incognito, archived, and trashed notes from link graphs, backlinks, and related-note results.
 16. **Stable wikilink resolution:** normalize Unicode/case/spacing, select duplicate-title targets deterministically, deduplicate graph edges, escape Markdown labels, and encode note IDs.
-17. **Quoted search phrases:** keep quoted phrases together and prevent quoted operator-like text from being interpreted as a filter.
+17. **Quoted search phrases:** keep quoted phrases together, require each phrase to occur contiguously in a single searchable field, and prevent quoted operator-like text from being interpreted as a filter.
 18. **Media-aware search:** support \`has:audio\`, \`has:video\`, and \`has:attachment\`; classify MIME types and common filename extensions, including primary file notes.
 19. **Reminder lifecycle reconciliation:** reschedule/cancel reminders when reminder settings, archive/trash state, or privacy flags change, including bulk edits and restores.
 20. **Note history invariants:** prevent update/bulk-update patches from changing immutable note IDs or creation timestamps and preserve revision snapshots for widget-only edits.

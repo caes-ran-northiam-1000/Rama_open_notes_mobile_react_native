@@ -10,6 +10,7 @@ import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../lib/noteColors";
 import { useSnackbar } from "../components/Snackbar";
 import { success, warn } from "../lib/haptics";
 import { Note } from "../lib/types";
+import { MAX_FOLDER_NAME_LENGTH, normalizeFolderName, validateFolderName } from "../lib/folderModel";
 
 const FOLDER_ICONS = ["", "📁", "🗂️", "💼", "🎓", "🏠", "💡", "❤️", "⭐", "🚀"];
 
@@ -44,6 +45,9 @@ export default function FoldersScreen() {
   const [renameValue, setRenameValue] = useState("");
   const [menuFolder, setMenuFolder] = useState<string | null>(null);
   const [menuStep, setMenuStep] = useState<"main" | "color" | "icon" | "delete">("main");
+  const createNameError = validateFolderName(name, store.folders, parent);
+  const renameParent = renameTarget ? store.folders.find((folder) => folder.name === renameTarget)?.parent ?? null : null;
+  const renameNameError = renameTarget ? validateFolderName(renameValue, store.folders, renameParent, renameTarget) : null;
 
   const cards = useMemo(() => {
     const notes = store.activeNotes().filter((n) => !n.locked && !n.incognito);
@@ -73,10 +77,10 @@ export default function FoldersScreen() {
     router.push({ pathname: "/", params: { folder: n } });
 
   const createFolder = () => {
-    const clean = name.trim();
-    if (!clean) return;
+    const clean = normalizeFolderName(name);
+    if (createNameError) { snack.show(createNameError); warn(); return; }
     if (!store.addFolder(clean, parent)) {
-      snack.show("A folder with that name already exists here"); warn(); return;
+      snack.show("This folder could not be created. Check its name and parent."); warn(); return;
     }
     success(); snack.show("Folder created");
     setName(""); setParent(null); setCreateOpen(false);
@@ -101,10 +105,12 @@ export default function FoldersScreen() {
   };
 
   const submitRename = () => {
-    const nn = renameValue.trim();
-    if (renameTarget && nn && nn !== renameTarget) {
-      if (!store.renameFolder(renameTarget, nn)) snack.show("A folder with that name already exists");
-      else success();
+    const nn = normalizeFolderName(renameValue);
+    if (!renameTarget) return;
+    if (renameNameError) { snack.show(renameNameError); warn(); return; }
+    if (nn !== renameTarget) {
+      if (!store.renameFolder(renameTarget, nn)) { snack.show("This folder could not be renamed. Check its name."); warn(); return; }
+      success();
     }
     setRenameTarget(null);
   };
@@ -121,7 +127,7 @@ export default function FoldersScreen() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="New folder"
-          onPress={() => setCreateOpen(true)}
+          onPress={() => { setName(""); setParent(null); setCreateOpen(true); }}
           hitSlop={8}
           style={{ padding: 8 }}
         >
@@ -230,10 +236,18 @@ export default function FoldersScreen() {
               placeholderTextColor={t.sub}
               value={name}
               onChangeText={setName}
+              maxLength={MAX_FOLDER_NAME_LENGTH}
+              autoCapitalize="words"
+              autoCorrect={false}
+              returnKeyType="done"
               autoFocus
               onSubmitEditing={createFolder}
+              accessibilityHint={`Use up to ${MAX_FOLDER_NAME_LENGTH} characters. Folder names must be unique.`}
               style={[modalInput, { borderColor: t.border, color: t.text, backgroundColor: t.bg }]}
             />
+            <Text accessibilityLiveRegion="polite" style={{ color: name.trim() && createNameError ? t.danger : t.sub, fontSize: 11, marginTop: 6 }}>
+              {name.trim() && createNameError ? createNameError : `${name.trim().length}/${MAX_FOLDER_NAME_LENGTH} characters · Unique folder name`}
+            </Text>
             {store.folders.length > 0 && (
               <>
                 <Text style={{ color: t.sub, fontSize: 12, fontWeight: "700", letterSpacing: 0.6, marginTop: 14, marginBottom: 8 }}>INSIDE</Text>
@@ -274,10 +288,10 @@ export default function FoldersScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Create folder"
-                accessibilityState={{ disabled: !name.trim() }}
-                disabled={!name.trim()}
+                accessibilityState={{ disabled: !!createNameError }}
+                disabled={!!createNameError}
                 onPress={createFolder}
-                style={[modalBtn, { opacity: name.trim() ? 1 : 0.4 }]}
+                style={[modalBtn, { opacity: createNameError ? 0.4 : 1 }]}
               ><Text style={{ color: t.accent, fontWeight: "600" }}>Create</Text></Pressable>
             </View>
           </Pressable>
@@ -428,10 +442,18 @@ export default function FoldersScreen() {
               accessibilityLabel="Folder name"
               value={renameValue}
               onChangeText={setRenameValue}
+              maxLength={MAX_FOLDER_NAME_LENGTH}
+              autoCapitalize="words"
+              autoCorrect={false}
+              returnKeyType="done"
               autoFocus
               onSubmitEditing={submitRename}
+              accessibilityHint={`Use up to ${MAX_FOLDER_NAME_LENGTH} characters. Folder names must be unique.`}
               style={[modalInput, { borderColor: t.border, color: t.text, backgroundColor: t.bg }]}
             />
+            <Text accessibilityLiveRegion="polite" style={{ color: renameValue.trim() && renameNameError ? t.danger : t.sub, fontSize: 11, marginTop: 6 }}>
+              {renameValue.trim() && renameNameError ? renameNameError : `${renameValue.trim().length}/${MAX_FOLDER_NAME_LENGTH} characters · Unique folder name`}
+            </Text>
             <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
               <Pressable accessibilityRole="button" accessibilityLabel="Cancel" onPress={() => setRenameTarget(null)} style={modalBtn}>
                 <Text style={{ color: t.sub, fontWeight: "600" }}>Cancel</Text>
@@ -439,10 +461,10 @@ export default function FoldersScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Save"
-                accessibilityState={{ disabled: !renameValue.trim() }}
-                disabled={!renameValue.trim()}
+                accessibilityState={{ disabled: !!renameNameError }}
+                disabled={!!renameNameError}
                 onPress={submitRename}
-                style={[modalBtn, { opacity: renameValue.trim() ? 1 : 0.4 }]}
+                style={[modalBtn, { opacity: renameNameError ? 0.4 : 1 }]}
               >
                 <Text style={{ color: t.accent, fontWeight: "600" }}>Save</Text>
               </Pressable>

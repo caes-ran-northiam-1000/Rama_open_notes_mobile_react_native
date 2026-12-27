@@ -28,6 +28,8 @@ import {
 } from "./sqlitePersistence.ts";
 import { syncWidgetData } from "./widgetBridge";
 import { extractInlineWidgets } from "./widgets";
+import { buildFolderTree, normalizeFolderName, validateFolderName, type FolderTreeNode } from "./folderModel.ts";
+import { noteHasMedia } from "./noteMedia.ts";
 
 const NOTES_KEY = "@rama/notes/v1";
 const NOTES_BACKUP_KEY = "@rama/notes/backup";
@@ -100,6 +102,19 @@ export class NoteStore {
   private getSQLite(): SQLitePersistence {
     if (!this.sqlite) this.sqlite = createSQLitePersistence({ legacyStorage: AsyncStorage });
     return this.sqlite;
+  }
+
+  private reconcileReminder(note: Note): void {
+    const shouldSchedule = note.deletedAt == null && note.archivedAt == null &&
+      !note.locked && !note.incognito && note.remindAt != null && note.remindAt > Date.now();
+    const operation = shouldSchedule ? scheduleReminder(note) : cancelReminder(note.id);
+    void operation.catch(() => {});
+  }
+
+  private touchesReminderSettings(patch: Partial<Note>): boolean {
+    return patch.remindAt !== undefined || patch.remindSilent !== undefined ||
+      patch.remindRepeat !== undefined || patch.deletedAt !== undefined ||
+      patch.archivedAt !== undefined || patch.locked !== undefined || patch.incognito !== undefined;
   }
 
   private async readSnapshot(): Promise<Partial<NoteStoreSnapshot>> {
@@ -432,9 +447,8 @@ export class NoteStore {
 
   revisionsFor(id: string): NoteRevision[] { return this.revisionsMap[id] ?? []; }
   archiveNote(id: string, on = true) {
-    const i = this.notes.findIndex((n) => n.id === id); if (i < 0) return;
-    this.notes[i] = { ...this.notes[i], archivedAt: on ? Date.now() : null, updatedAt: this.notes[i].updatedAt };
-    this.persist(); this.emit();
+    if (!this.note(id)) return;
+    this.updateNote(id, { archivedAt: on ? Date.now() : null }, { touch: false });
   }
   renameTag(oldTag: string, newTag: string): number {
     const source = canonicalizeTag(oldTag);
@@ -498,13 +512,17 @@ export class NoteStore {
     const i = this.notes.findIndex((n) => n.id === id);
     if (i < 0) return;
     const prev = this.notes[i];
-    const contentChanged = (patch.title !== undefined && patch.title !== prev.title) ||
-                           (patch.body !== undefined && patch.body !== prev.body) ||
-                           (patch.widgets !== undefined && JSON.stringify(patch.widgets) !== JSON.stringify(prev.widgets));
+    const safePatch = { ...patch };
+    delete safePatch.id;
+    delete safePatch.createdAt;
+    const contentChanged = (safePatch.title !== undefined && safePatch.title !== prev.title) ||
+                           (safePatch.body !== undefined && safePatch.body !== prev.body) ||
+                           (safePatch.widgets !== undefined && JSON.stringify(safePatch.widgets) !== JSON.stringify(prev.widgets));
     if (contentChanged) {
       const list = this.revisionsMap[id] ?? [];
       const latest = list[0];
-      const dupOfLatest = latest && latest.title === prev.title && latest.body === prev.body;
+      const dupOfLatest = latest && latest.title === prev.title && latest.body === prev.body &&
+        JSON.stringify(latest.widgets ?? []) === JSON.stringify(prev.widgets ?? []);
       // Skip snapshots identical to the newest revision (autosave bursts).
       if (!dupOfLatest) {
         const entry: NoteRevision = { ts: Date.now(), title: prev.title, body: prev.body, widgets: prev.widgets };
@@ -516,12 +534,10 @@ export class NoteStore {
         this.persistRevisions();
       }
     }
-    const normalizedPatch = patch.tags === undefined ? patch : { ...patch, tags: normalizeTags(patch.tags) };
+    const normalizedPatch = safePatch.tags === undefined ? safePatch : { ...safePatch, tags: normalizeTags(safePatch.tags) };
     this.notes[i] = { ...prev, ...normalizedPatch, updatedAt: opts.touch === false ? prev.updatedAt : Date.now() };
     const n = this.notes[i];
-    if (patch.remindAt !== undefined || (n.remindAt && (patch.locked !== undefined || patch.incognito !== undefined))) {
-      if (n.remindAt) void scheduleReminder(n).catch(() => {}); else void cancelReminder(id).catch(() => {});
-    }
+    if (this.touchesReminderSettings(safePatch)) this.reconcileReminder(n);
     this.persist(); this.emit();
   }
 
@@ -529,7 +545,10 @@ export class NoteStore {
     const selected = new Set(ids);
     if (!selected.size) return 0;
     const now = Date.now();
-    const normalizedPatch = patch.tags === undefined ? patch : { ...patch, tags: normalizeTags(patch.tags) };
+    const safePatch = { ...patch };
+    delete safePatch.id;
+    delete safePatch.createdAt;
+    const normalizedPatch = safePatch.tags === undefined ? safePatch : { ...safePatch, tags: normalizeTags(safePatch.tags) };
     let changed = 0;
     let revisionsChanged = false;
     this.notes = this.notes.map((note) => {
@@ -540,7 +559,8 @@ export class NoteStore {
       if (contentChanged) {
         const list = this.revisionsMap[note.id] ?? [];
         const latest = list[0];
-        if (!latest || latest.title !== note.title || latest.body !== note.body) {
+        if (!latest || latest.title !== note.title || latest.body !== note.body ||
+            JSON.stringify(latest.widgets ?? []) !== JSON.stringify(note.widgets ?? [])) {
           const merged = [{ ts: now, title: note.title, body: note.body, widgets: note.widgets }, ...list].sort((a, b) => b.ts - a.ts);
           const pinned = merged.filter((revision) => revision.pinned);
           this.revisionsMap[note.id] = [...pinned, ...merged.filter((revision) => !revision.pinned).slice(0, Math.max(0, 10 - pinned.length))];
@@ -548,10 +568,7 @@ export class NoteStore {
         }
       }
       const next = { ...note, ...normalizedPatch, updatedAt: opts.touch === false ? note.updatedAt : now };
-      if (next.deletedAt !== null && next.deletedAt !== note.deletedAt) void cancelReminder(note.id).catch(() => {});
-      if (next.remindAt !== note.remindAt || (next.remindAt && (next.locked !== note.locked || next.incognito !== note.incognito))) {
-        if (next.remindAt) void scheduleReminder(next).catch(() => {}); else void cancelReminder(note.id).catch(() => {});
-      }
+      if (this.touchesReminderSettings(safePatch)) this.reconcileReminder(next);
       changed++;
       return next;
     });
@@ -590,14 +607,11 @@ export class NoteStore {
   }
 
   trashNote(id: string) {
-    const n = this.note(id); if (!n) return;
-    cancelReminder(id);
+    if (!this.note(id)) return;
     this.updateNote(id, { deletedAt: Date.now() });
   }
-  async restoreNote(id: string) {
+  restoreNote(id: string) {
     this.updateNote(id, { deletedAt: null });
-    const n = this.note(id);
-    if (n?.remindAt && n.remindAt > Date.now()) await scheduleReminder(n);
   }
   deleteNoteForever(id: string) {
     const n = this.note(id);
@@ -635,19 +649,8 @@ export class NoteStore {
 
   // MARK: folders
   /** Recursive folder tree for the drawer. */
-  folderTree(): { name: string; icon: string; color: string; children: { name: string; icon: string; color: string; children: any[] }[] }[] {
-    const byParent = new Map<string | null, Folder[]>();
-    for (const f of this.folders) {
-      const key = f.parent && this.folders.some((p) => p.name === f.parent) ? f.parent : null;
-      if (!byParent.has(key)) byParent.set(key, []);
-      byParent.get(key)!.push(f);
-    }
-    const build = (parent: string | null): any[] =>
-      (byParent.get(parent) ?? []).map((f) => ({
-        name: f.name, icon: f.icon ?? "", color: f.color ?? "",
-        children: build(f.name),
-      }));
-    return build(null);
+  folderTree(): FolderTreeNode[] {
+    return buildFolderTree(this.folders);
   }
   /** All descendant folder names of `name` (inclusive). Cached per emit. */
   folderFamily(name: string): Set<string> {
@@ -667,12 +670,10 @@ export class NoteStore {
   folderNames(): string[] {
     return [...new Set(this.folders.map((f) => f.name))].sort();
   }
-  /** Returns false if a sibling folder with the same name already exists. */
+  /** Folder names are global identities because notes and parent links store names. */
   addFolder(name: string, parent: string | null = null): boolean {
-    const clean = name.trim();
-    if (!clean) return false;
-    if (this.folders.some((f) => f.name === clean && f.parent === parent)) return false;
-    this.folders.push({ name: clean, parent, createdAt: Date.now(), color: "", icon: "" });
+    if (validateFolderName(name, this.folders, parent)) return false;
+    this.folders.push({ name: normalizeFolderName(name), parent, createdAt: Date.now(), color: "", icon: "" });
     this.persist(); this.emit();
     return true;
   }
@@ -686,22 +687,16 @@ export class NoteStore {
   }
   /** Rename a folder; cascades to child folders and notes. Returns false on name collision. */
   renameFolder(old: string, next: string): boolean {
-    const clean = next.trim();
-    if (!clean || clean === old) return clean === old;
-    const targets = this.folders.filter((f) => f.name === old);
-    if (!targets.length) return false;
-    if (this.folders.some((f) => f.name === clean && !targets.includes(f))) return false;
-    const parents = new Set(targets.map((f) => f.parent));
-    // collision check per parent scope
-    for (const p of parents) {
-      if (this.folders.some((f) => f.name === clean && f.parent === p && !targets.includes(f))) return false;
-    }
-    this.folders = this.folders.map((f) =>
-      f.name === old ? { ...f, name: clean }
-      : f.parent === old ? { ...f, parent: clean }
-      : f
+    const targets = this.folders.filter((folder) => folder.name === old);
+    if (!targets.length || validateFolderName(next, this.folders, targets[0].parent, old)) return false;
+    const clean = normalizeFolderName(next);
+    if (clean === old) return true;
+    this.folders = this.folders.map((folder) =>
+      folder.name === old ? { ...folder, name: clean }
+      : folder.parent === old ? { ...folder, parent: clean }
+      : folder
     );
-    this.notes = this.notes.map((n) => n.folder === old ? { ...n, folder: clean } : n);
+    this.notes = this.notes.map((note) => note.folder === old ? { ...note, folder: clean } : note);
     this.persist(); this.emit();
     return true;
   }
@@ -733,8 +728,11 @@ export class NoteStore {
       list = list.filter((n) => family.has(n.folder));
     }
     if (tagFilter) list = list.filter((n) => n.tags.some((tg) => tg === tagFilter || tg.startsWith(tagFilter + "/")));
-    if (parsedSearch.hasImage !== undefined) list = list.filter((n) => (n.images.length > 0) === parsedSearch.hasImage);
-    if (parsedSearch.hasFile !== undefined) list = list.filter((n) => (n.files.length > 0 || !!n.fileName) === parsedSearch.hasFile);
+    if (parsedSearch.hasImage !== undefined) list = list.filter((note) => noteHasMedia(note, "image") === parsedSearch.hasImage);
+    if (parsedSearch.hasFile !== undefined) list = list.filter((note) => noteHasMedia(note, "file") === parsedSearch.hasFile);
+    if (parsedSearch.hasAudio !== undefined) list = list.filter((note) => noteHasMedia(note, "audio") === parsedSearch.hasAudio);
+    if (parsedSearch.hasVideo !== undefined) list = list.filter((note) => noteHasMedia(note, "video") === parsedSearch.hasVideo);
+    if (parsedSearch.hasAttachment !== undefined) list = list.filter((note) => noteHasMedia(note, "attachment") === parsedSearch.hasAttachment);
     if (parsedSearch.isLocked !== undefined) list = list.filter((n) => n.locked === parsedSearch.isLocked);
     if (parsedSearch.isPinned !== undefined) list = list.filter((n) => n.pinned === parsedSearch.isPinned);
     if (parsedSearch.beforeTs !== undefined) list = list.filter((n) => n.updatedAt < parsedSearch.beforeTs!);

@@ -191,8 +191,8 @@ export default function HomeScreen() {
   const templateCategories = getAllTemplateCategories(store.prefs.customTemplates);
   const saveCustomTemplate = () => {
     const name = customTemplateName.trim();
-    if (!name || !customTemplateBody.trim()) {
-      snack.show("Add a template name and some content");
+    if (!name || !customTemplateBody.trim() || customTemplateBody.length > 20_000) {
+      snack.show(customTemplateBody.length > 20_000 ? "Template content must be 20,000 characters or fewer" : "Add a template name and some content");
       warn();
       return;
     }
@@ -572,7 +572,7 @@ export default function HomeScreen() {
               placeholderTextColor={t.sub}
               accessibilityRole="search"
               accessibilityLabel="Search notes"
-              accessibilityHint="Ranks title, tag, folder, and body matches. Supports in:folder, tag:name, has:image, has:file, is:locked, is:pinned, before:date, and after:date"
+              accessibilityHint={'Ranks title, tag, folder, and body matches. Supports quoted phrases, in:folder, tag:name, has:image, has:file, has:audio, has:video, has:attachment, is:locked, is:pinned, before:date, and after:date'}
               value={search}
               maxLength={500}
               onChangeText={setSearch}
@@ -593,6 +593,9 @@ export default function HomeScreen() {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, paddingHorizontal: 14, paddingVertical: 8 }}>
             {[
               { label: "Images", token: "has:image" },
+              { label: "Audio", token: "has:audio" },
+              { label: "Video", token: "has:video" },
+              { label: "Attachments", token: "has:attachment" },
               { label: "Files", token: "has:file" },
               { label: "Pinned", token: "is:pinned" },
               { label: "Locked", token: "is:locked" },
@@ -1137,8 +1140,10 @@ export default function HomeScreen() {
               </Pressable>
               {customTemplateEditor && (
                 <View style={{ gap: 8 }}>
-                  <TextInput accessibilityLabel="Custom template name" placeholder="Template name" placeholderTextColor={t.sub} value={customTemplateName} onChangeText={setCustomTemplateName} maxLength={60} style={[styles.modalInput, { color: t.text, borderColor: t.border }]} />
-                  <TextInput accessibilityLabel="Custom template content" placeholder="Template content… (use {{date}}, {{time}}, or {{weekday}})" placeholderTextColor={t.sub} value={customTemplateBody} onChangeText={setCustomTemplateBody} multiline textAlignVertical="top" style={[styles.modalInput, { color: t.text, borderColor: t.border, minHeight: 110, maxHeight: 180 }]} />
+                  <TextInput accessibilityLabel="Custom template name" accessibilityHint="Maximum 60 characters" placeholder="Template name" placeholderTextColor={t.sub} value={customTemplateName} onChangeText={setCustomTemplateName} maxLength={60} style={[styles.modalInput, { color: t.text, borderColor: t.border }]} />
+                  <Text style={{ color: t.sub, fontSize: 10, textAlign: "right" }}>{customTemplateName.length}/60 characters</Text>
+                  <TextInput accessibilityLabel="Custom template content" accessibilityHint="Maximum 20,000 characters. Date, time, and weekday placeholders are supported." placeholder="Template content… (use {{date}}, {{time}}, or {{weekday}})" placeholderTextColor={t.sub} value={customTemplateBody} onChangeText={setCustomTemplateBody} multiline maxLength={20_000} textAlignVertical="top" style={[styles.modalInput, { color: t.text, borderColor: t.border, minHeight: 110, maxHeight: 180 }]} />
+                  <Text style={{ color: t.sub, fontSize: 10, textAlign: "right" }}>{customTemplateBody.length.toLocaleString()}/20,000 characters</Text>
                   <Pressable accessibilityRole="button" accessibilityState={{ disabled: !customTemplateName.trim() || !customTemplateBody.trim() }} disabled={!customTemplateName.trim() || !customTemplateBody.trim()} onPress={saveCustomTemplate} style={{ minHeight: 42, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: t.accent, opacity: !customTemplateName.trim() || !customTemplateBody.trim() ? 0.45 : 1 }}>
                     <Text style={{ color: "#fff", fontWeight: "700" }}>Save custom template</Text>
                   </Pressable>

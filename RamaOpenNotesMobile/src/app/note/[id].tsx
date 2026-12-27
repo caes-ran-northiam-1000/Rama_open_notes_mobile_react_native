@@ -1085,6 +1085,8 @@ export default function NoteEditorScreen() {
         <View style={styles.page}>
           <TextInput
             accessibilityLabel="Note title"
+            accessibilityHint="Titles are limited to 200 characters. Note content remains unrestricted."
+            maxLength={200}
             style={[styles.documentTitle, { color: t.text }]}
             contextMenuHidden
             placeholder="Untitled"

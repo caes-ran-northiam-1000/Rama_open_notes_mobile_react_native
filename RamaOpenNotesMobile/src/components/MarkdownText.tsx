@@ -79,22 +79,29 @@ export function renderInline(text: string, keyPrefix = "", query = "", hiColor =
   });
 }
 
-function CodeBlock({ code }: { code: string }) {
+function CodeBlock({ code, language }: { code: string; language: string }) {
   const t = useTheme();
+  const codeColor = t.dark ? "#E2E8F0" : "#243247";
   return (
-    <View style={[styles.codeBlock, { backgroundColor: t.dark ? "#0F172A" : "#1E293B", borderColor: t.border }]}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Copy code"
-        accessibilityHint="Copies the entire code block to the clipboard"
-        onPress={() => Clipboard.setStringAsync(code).catch(() => {})}
-        hitSlop={6}
-        style={{ position: "absolute", top: 6, right: 8, zIndex: 2 }}
-      >
-        <Ionicons name="copy-outline" size={14} color="#94A3B8" />
-      </Pressable>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        <Text style={styles.codeText}>{code}</Text>
+    <View style={[styles.codeBlock, { backgroundColor: t.dark ? "#111827" : "#F5F7FB", borderColor: t.border }]}>
+      <View style={[styles.codeHeader, { borderBottomColor: t.border }]}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1 }}>
+          <Ionicons name="code-slash-outline" size={14} color={t.accent} />
+          <Text style={[styles.codeLanguage, { color: t.sub }]}>{(language || "CODE").toUpperCase()}</Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Copy code"
+          accessibilityHint="Copies the entire code block to the clipboard"
+          onPress={() => Clipboard.setStringAsync(code).catch(() => {})}
+          hitSlop={8}
+          style={styles.codeCopy}
+        >
+          <Ionicons name="copy-outline" size={15} color={t.sub} />
+        </Pressable>
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.codeContent}>
+        <Text style={[styles.codeText, { color: codeColor }]} selectable>{code || " "}</Text>
       </ScrollView>
     </View>
   );
@@ -145,11 +152,12 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, f
     }
     // fenced code block
     if (trimmed.startsWith("```")) {
+      const language = trimmed.slice(3).trim().split(/\s+/, 1)[0] || "";
       const buf: string[] = [];
       i++;
       while (i < lines.length && !lines[i].trim().startsWith("```")) { buf.push(lines[i]); i++; }
-      i++;
-      out.push(<CodeBlock key={key++} code={buf.join("\n")} />);
+      if (i < lines.length) i++;
+      out.push(<CodeBlock key={key++} code={buf.join("\n")} language={language} />);
       continue;
     }
     // standalone image line: ![alt](uri)
@@ -215,8 +223,13 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, f
       const buf: string[] = [];
       while (i < lines.length && lines[i].trim().startsWith(">")) { buf.push(lines[i].trim().slice(1).trim()); i++; }
       out.push(
-        <View key={key++} style={{ borderLeftWidth: 3, borderLeftColor: t.accent, paddingLeft: 10, marginVertical: 4 }}>
-          <Text style={[base, sub]}>{buf.map((l, li) => <Text key={li}>{li > 0 ? "\n" : ""}{md(l, `q${key}${li}`, query)}</Text>)}</Text>
+        <View key={key++} style={[styles.quoteCard, { backgroundColor: t.card, borderColor: t.border, borderLeftColor: t.accent }]}>
+          <View style={styles.quoteMark}>
+            <Ionicons name="chatbox-ellipses-outline" size={16} color={t.accent} />
+          </View>
+          <Text style={[base, { color: t.text, flex: 1, fontStyle: "italic" }]}>
+            {buf.map((l, li) => <Text key={li}>{li > 0 ? "\n" : ""}{md(l, `q${key}${li}`, query)}</Text>)}
+          </Text>
         </View>
       );
       continue;
@@ -296,7 +309,13 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, f
 }
 
 const styles = StyleSheet.create({
-  code: { fontFamily: "Menlo", fontSize: 12, backgroundColor: "rgba(127,127,127,0.15)", borderRadius: 3 },
-  codeBlock: { borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, marginVertical: 8, padding: 10 },
-  codeText: { fontFamily: "Menlo", fontSize: 12, lineHeight: 18, color: "#E2E8F0" },
+  code: { fontFamily: "Menlo", fontSize: 12, backgroundColor: "rgba(127,127,127,0.15)", borderRadius: 4 },
+  codeBlock: { borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, marginVertical: 10, overflow: "hidden" },
+  codeHeader: { minHeight: 38, flexDirection: "row", alignItems: "center", paddingHorizontal: 13, borderBottomWidth: StyleSheet.hairlineWidth },
+  codeLanguage: { fontSize: 9, fontWeight: "800", letterSpacing: 1 },
+  codeCopy: { width: 30, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 10 },
+  codeContent: { paddingHorizontal: 14, paddingVertical: 13 },
+  codeText: { fontFamily: "Menlo", fontSize: 12, lineHeight: 19 },
+  quoteCard: { flexDirection: "row", alignItems: "flex-start", gap: 10, borderWidth: StyleSheet.hairlineWidth, borderLeftWidth: 3, borderRadius: 17, paddingHorizontal: 14, paddingVertical: 13, marginVertical: 7, overflow: "hidden" },
+  quoteMark: { width: 24, height: 24, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(127,127,127,0.10)", marginTop: 1 },
 });

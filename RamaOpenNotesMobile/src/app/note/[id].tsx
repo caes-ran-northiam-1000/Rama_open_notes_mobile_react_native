@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { View, Text, TextInput, Pressable, StyleSheet, Alert, Modal, Share, Image, Keyboard, KeyboardAvoidingView, Platform, Animated, Linking, ActivityIndicator, Dimensions , AppState, BackHandler } from "react-native";
 import { PillFlatList as FlatList, PillScrollView as ScrollView } from "../../components/PillScroll";
 import { router, useLocalSearchParams, usePreventRemove } from "expo-router";
@@ -13,6 +13,8 @@ import { useStore } from "../../lib/useStore";
 import { useTheme, useHeaderInset } from "../../lib/hooks";
 import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../../lib/noteColors";
 import { MarkdownView } from "../../components/MarkdownText";
+import { FileAudioPlay, AudioNotePlayer } from "../../components/note/NoteAudioPlayers";
+import { DateCard, TaskCard, LinkCard, CodeCard } from "../../components/note/NoteWidgetCards";
 import { CsvViewer, JsonViewer, CodeViewer } from "../../components/note/AttachmentPreviews";
 import { NoteImageLibrarySheet } from "../../components/note/NoteImageLibrarySheet";
 import { NoteVoiceMemoSheet } from "../../components/note/NoteVoiceMemoSheet";
@@ -857,7 +859,7 @@ export default function NoteEditorScreen() {
         ) : note.fileKind === "pdf" ? (
           <PdfViewer uri={note.filePath!} />
         ) : isAudioKind(note.fileKind ?? kindOf(note.fileName ?? "")) ? (
-          <AudioNotePlayer uri={note.filePath!} />
+          <AudioNotePlayer uri={note.filePath!} name={note.fileName ?? "Audio attachment"} />
         ) : isImageKind(note.fileKind ?? kindOf(note.fileName ?? "")) ? (
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16 }}>
             <Image source={{ uri: note.filePath }} style={{ width: "100%", height: "80%", borderRadius: 12 }} resizeMode="contain" />
@@ -1971,7 +1973,7 @@ export default function NoteEditorScreen() {
                     <View key={file.id} style={[styles.fileRow, { backgroundColor: t.sidebar, borderColor: t.border }]}>
                       <Ionicons name="document-outline" size={16} color={t.accent} />
                       <Text style={{ color: t.text, fontSize: 13, flex: 1 }} numberOfLines={1}>{file.name}</Text>
-                      {isAudioKind(file.mime ?? kindOf(file.name)) && <FileAudioPlay uri={file.path} t={t} />}
+                      {isAudioKind(file.mime ?? kindOf(file.name)) && <FileAudioPlay uri={file.path} name={file.name} t={t} />}
                       <Pressable accessibilityRole="button" accessibilityLabel={`Options for ${file.name}`} onPress={() => setFileOpts(file)} hitSlop={6} style={styles.mdBtn}>
                         <Ionicons name="ellipsis-horizontal" size={16} color={t.sub} />
                       </Pressable>
@@ -2731,152 +2733,6 @@ function PdfViewer({ uri }: { uri: string }) {
   );
 }
 
-
-function FileAudioPlay({ uri, t }: { uri: string; t: any }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="Open audio player"
-      onPress={() => router.push(`/voice?note=&uri=${encodeURIComponent(uri)}`)}
-      hitSlop={6}
-      style={{ padding: 4 }}
-    >
-      <Ionicons name="play-circle-outline" size={16} color={t.accent} />
-    </Pressable>
-  );
-}
-
-function AudioNotePlayer({ uri, name }: { uri: string; name?: string }) {
-  const t = useTheme();
-  const np = useSyncExternalStore(nowPlaying.subscribe, nowPlaying.get);
-  const [barW, setBarW] = useState(0);
-  const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-  useEffect(() => { nowPlaying.play(uri, name ?? "Voice memo"); }, [uri]); // eslint-disable-line react-hooks/exhaustive-deps
-  const isCur = np.track?.uri === uri;
-  const playing = isCur && np.playing;
-  const pos = isCur ? np.position : 0;
-  const dur = isCur ? np.duration : 0;
-  const frac = dur > 0 ? Math.min(1, pos / dur) : 0;
-  return (
-    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 14 }}>
-      <Pressable onPress={() => nowPlaying.toggle()}
-        style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: t.accent, alignItems: "center", justifyContent: "center" }}>
-        <Ionicons name={playing ? "pause" : "play"} size={30} color="#fff" />
-      </Pressable>
-      <Pressable style={{ width: "100%", height: 26, justifyContent: "center" }}
-        onLayout={(e) => setBarW(e.nativeEvent.layout.width)}
-        onPress={(e) => {
-          if (!barW || !dur) return;
-          const x = Math.min(Math.max(e.nativeEvent.locationX, 0), barW);
-          nowPlaying.seek((x / barW) * dur);
-        }}>
-        <View style={{ height: 4, borderRadius: 2, backgroundColor: t.border, overflow: "hidden" }}>
-          <View style={{ height: 4, width: `${frac * 100}%`, backgroundColor: t.accent }} />
-        </View>
-      </Pressable>
-      <View style={{ flexDirection: "row", gap: 10 }}>
-        {[0.75, 1, 1.25, 1.5, 2].map((sp) => (
-          <Pressable key={sp} onPress={() => nowPlaying.setRate(sp)} hitSlop={6}
-            style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, borderWidth: 1, borderColor: t.border }}>
-            <Text style={{ color: t.sub, fontSize: 11 }}>{sp}×</Text>
-          </Pressable>
-        ))}
-      </View>
-      <Text style={{ color: t.sub, fontSize: 13, fontVariant: ["tabular-nums"] }}>{fmt(pos)} / {fmt(dur)}</Text>
-    </View>
-  );
-}
-
-
-/** Date widget card — live date display. */
-function DateCard({ t, format = "long" }: { t: any; format?: "long" | "short" | "iso" }) {
-  const d = new Date();
-  const dateText = format === "iso"
-    ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-    : d.toLocaleDateString(undefined, format === "short"
-      ? { month: "short", day: "numeric", year: "numeric" }
-      : { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: t.accent + "14", borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: t.accent + "44", padding: 12, marginVertical: 6 }}>
-      <Ionicons name="today" size={20} color={t.accent} />
-      <View style={{ flex: 1 }}>
-        <Text style={{ color: t.sub, fontSize: 10, fontWeight: "700", letterSpacing: 0.8 }}>DATE</Text>
-        <Text style={{ color: t.text, fontSize: 15, fontWeight: "600" }}>{dateText}</Text>
-      </View>
-    </View>
-  );
-}
-
-/** Expandable task-list widget card. */
-function TaskCard({ items, t, onToggle, onAdd }: { items: Extract<NoteWidget, { type: "tasks" }>["items"]; t: any; onToggle: (taskId: string) => void; onAdd: () => void }) {
-  const [open, setOpen] = useState(true);
-  const done = items.filter((item) => item.done).length;
-  return (
-    <View style={{ backgroundColor: t.card, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, marginVertical: 6, overflow: "hidden" }}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Task list, ${done} of ${items.length} done`} onPress={() => setOpen((v) => !v)} style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: 12 }}>
-        <Ionicons name="checkbox" size={18} color={t.accent} />
-        <Text style={{ color: t.text, fontSize: 14, fontWeight: "700", flex: 1 }}>Tasks</Text>
-        <Text style={{ color: t.sub, fontSize: 12 }}>{done}/{items.length}</Text>
-        <Ionicons name={open ? "chevron-up" : "chevron-down"} size={16} color={t.sub} />
-      </Pressable>
-      {open && (
-        <View style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
-          {items.length === 0 && <Text style={{ color: t.sub, fontSize: 13, paddingVertical: 6 }}>No tasks yet. Add one to get started.</Text>}
-          {items.map((item) => {
-            const checked = item.done;
-            return (
-              <Pressable key={item.id} accessibilityRole="checkbox" accessibilityState={{ checked }} accessibilityLabel={`${checked ? "Complete" : "Mark"} ${item.text || "task"}`} onPress={() => onToggle(item.id)} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, paddingVertical: 5 }}>
-                <Ionicons name={checked ? "checkbox" : "square-outline"} size={17} color={checked ? t.accent : t.sub} style={{ marginTop: 2 }} />
-                <Text style={{ color: checked ? t.sub : t.text, fontSize: 15, lineHeight: 22, textDecorationLine: checked ? "line-through" : "none", flex: 1 }}>{item.text || " "}</Text>
-              </Pressable>
-            );
-          })}
-          <Pressable accessibilityRole="button" accessibilityLabel="Add task" onPress={onAdd} style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 6 }}>
-            <Ionicons name="add" size={15} color={t.sub} />
-            <Text style={{ color: t.sub, fontSize: 13 }}>Add task</Text>
-          </Pressable>
-        </View>
-      )}
-    </View>
-  );
-}
-
-/** Link widget card — tap to open URL. */
-function LinkCard({ url, t }: { url: string; t: any }) {
-  const valid = isSafeLinkUrl(url);
-  const label = valid ? url.replace(/^https?:\/\//, "").split("/")[0] : url || "link";
-  return (
-    <Pressable
-      accessibilityRole="link"
-      accessibilityLabel={`Open link ${label}`}
-      disabled={!valid}
-      onPress={() => { if (valid) Linking.openURL(url).catch(() => {}); }}
-      style={{ flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: t.accent + "14", borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: t.accent + "44", padding: 12, marginVertical: 6 }}
-    >
-      <Ionicons name="link" size={18} color={t.accent} />
-      <View style={{ flex: 1 }}>
-        <Text style={{ color: t.sub, fontSize: 10, fontWeight: "700", letterSpacing: 0.8 }}>LINK</Text>
-        <Text style={{ color: valid ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }} numberOfLines={1}>{label}</Text>
-      </View>
-      {valid && <Ionicons name="open-outline" size={15} color={t.sub} />}
-    </Pressable>
-  );
-}
-
-/** Code block widget card — monospace, copy button. */
-function CodeCard({ code, lang, t }: { code: string; lang: string; t: any }) {
-  return (
-    <View style={{ backgroundColor: "#0F172A", borderRadius: 12, marginVertical: 6, overflow: "hidden" }}>
-      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#1E293B" }}>
-        <Text style={{ color: "#94A3B8", fontSize: 10, fontWeight: "700", letterSpacing: 0.8, flex: 1 }}>{(lang || "code").toUpperCase()}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Copy code" onPress={() => Clipboard.setStringAsync(code).catch(() => {})} hitSlop={8} style={{ padding: 4 }}>
-          <Ionicons name="copy-outline" size={15} color="#94A3B8" />
-        </Pressable>
-      </View>
-      <Text style={{ color: "#E2E8F0", fontFamily: "Menlo", fontSize: 13, lineHeight: 19, padding: 12 }} selectable>{code || " "}</Text>
-    </View>
-  );
-}
 
 function NoteRichEditor({
   itemKey,

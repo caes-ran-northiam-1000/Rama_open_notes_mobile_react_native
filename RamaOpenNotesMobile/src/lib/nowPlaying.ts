@@ -11,9 +11,10 @@ interface NPState {
   playing: boolean;
   position: number;
   duration: number;
+  rate: number;
 }
 
-let state: NPState = { track: null, playing: false, position: 0, duration: 0 };
+let state: NPState = { track: null, playing: false, position: 0, duration: 0, rate: 1 };
 const subs = new Set<() => void>();
 let player: AudioPlayer | null = null;
 let modeConfigured = false;
@@ -41,12 +42,14 @@ export const nowPlaying = {
     ensureAudioMode();
     if (!player) {
       player = createAudioPlayer({ uri }, { keepAudioSessionActive: true });
+      try { (player as any).setPlaybackRate?.(state.rate); } catch {}
       try { player.addListener("playbackStatusUpdate", (st: AudioStatus) => {
         set({ playing: !!st.playing, position: st.currentTime ?? 0, duration: st.duration ?? 0 });
         if (st.didJustFinish) set({ playing: false, position: 0 });
       }); } catch {}
     } else if (state.track?.uri !== uri) {
       player.replace({ uri });
+      try { (player as any).setPlaybackRate?.(state.rate); } catch {}
     }
     set({ track: { uri, name, noteId } });
     try {
@@ -63,7 +66,11 @@ export const nowPlaying = {
   },
   toggle() { if (state.playing) nowPlaying.pause(); else nowPlaying.resume(); },
   seek(sec: number) { void player?.seekTo(sec).catch(() => {}); },
-  setRate(r: number) { try { (player as any)?.setPlaybackRate?.(r); } catch {} },
+  setRate(r: number) {
+    const rate = Number.isFinite(r) ? Math.max(0.5, Math.min(2, r)) : 1;
+    try { (player as any)?.setPlaybackRate?.(rate); } catch {}
+    set({ rate });
+  },
 
   stop() {
     try { player?.pause(); } catch {}

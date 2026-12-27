@@ -198,11 +198,15 @@ function BottomPlayer({ theme, playback }: { theme: Theme; playback: PlaybackSta
             key={speed}
             accessibilityRole="button"
             accessibilityLabel={`Playback speed ${speed} times`}
+            accessibilityState={{ selected: playback.rate === speed }}
             onPress={() => nowPlaying.setRate(speed)}
             hitSlop={6}
-            style={[styles.speedChip, { borderColor: theme.border }]}
+            style={[styles.speedChip, {
+              borderColor: playback.rate === speed ? theme.accent : theme.border,
+              backgroundColor: playback.rate === speed ? theme.accent + "14" : "transparent",
+            }]}
           >
-            <Text style={[styles.speedText, { color: theme.sub }]}>{speed}×</Text>
+            <Text style={[styles.speedText, { color: playback.rate === speed ? theme.accent : theme.sub }]}>{speed}×</Text>
           </Pressable>
         ))}
       </View>

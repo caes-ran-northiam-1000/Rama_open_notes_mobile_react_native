@@ -26,16 +26,25 @@ import { isNoteVisibleInInsights } from "../lib/notePrivacy";
 
 function Section({ title, t, children }: any) {
   return (
-    <View style={{ marginBottom: 20 }}>
-      <Text style={[styles.section, { color: t.sub }]}>{title}</Text>
+    <View style={{ marginBottom: 22 }}>
+      <View style={styles.sectionHeading}>
+        <View style={[styles.sectionMarker, { backgroundColor: t.accent }]} />
+        <Text style={[styles.section, { color: t.sub }]}>{title}</Text>
+      </View>
       <View style={[styles.card, { backgroundColor: t.card, borderColor: t.border }]}>{children}</View>
     </View>
   );
 }
 function Row({ label, t, children }: any) {
   return (
-    <View style={[styles.row, { flexDirection: "column", alignItems: "stretch" }]}>
-      <Text style={[styles.rowLabel, { color: t.text }, { marginBottom: 6 }]}>{label}</Text>
+    <View style={[styles.row, {
+      flexDirection: "column",
+      alignItems: "stretch",
+      paddingVertical: 12,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: t.border,
+    }]}>
+      <Text style={[styles.rowLabel, { color: t.text, marginBottom: 8 }]}>{label}</Text>
       {children}
     </View>
   );
@@ -85,19 +94,45 @@ export default function SettingsScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- store.rev is the change signal; store.notes mutates in place
   }, [store.rev]);
   const folders = store.folderNames();
-
-
+  const activeNoteCount = React.useMemo(() => store.activeNotes().length, [store.rev]);
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
-      <View style={[styles.header, { backgroundColor: t.sidebar, borderBottomColor: t.border, paddingTop: headerInset }]}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => router.back()} hitSlop={8} style={styles.hbtn}>
-          <Ionicons name="chevron-back" size={22} color={t.text} />
+      <View style={[styles.header, { backgroundColor: t.bg, borderBottomColor: t.border, paddingTop: headerInset }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => router.back()} hitSlop={8} style={[styles.hbtn, { backgroundColor: t.card, borderColor: t.border }]}>
+          <Ionicons name="chevron-back" size={20} color={t.text} />
         </Pressable>
         <Text style={[styles.headerTitle, { color: t.text }]}>Settings</Text>
       </View>
       <View style={{ flex: 1 }}>
-      <ScrollView contentContainerStyle={{ padding: 16 }}>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 18, paddingBottom: 48 }}>
+        <View style={[styles.hero, { backgroundColor: t.card, borderColor: t.border }]}>
+          <View style={styles.heroTop}>
+            <View style={[styles.heroIcon, { backgroundColor: t.accent + "18" }]}>
+              <Ionicons name="options-outline" size={22} color={t.accent} />
+            </View>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={[styles.heroTitle, { color: t.text }]}>Make this space yours</Text>
+              <Text style={[styles.heroDescription, { color: t.sub }]}>
+                Shape your writing experience, protect your library, and manage your data.
+              </Text>
+            </View>
+          </View>
+          <View style={[styles.heroStats, { borderTopColor: t.border }]}>
+            <View style={styles.heroStat}>
+              <Text style={[styles.heroStatValue, { color: t.text }]}>{activeNoteCount.toLocaleString()}</Text>
+              <Text style={[styles.heroStatLabel, { color: t.sub }]}>ACTIVE NOTES</Text>
+            </View>
+            <View style={styles.heroStat}>
+              <Text style={[styles.heroStatValue, { color: t.text }]}>{folders.length.toLocaleString()}</Text>
+              <Text style={[styles.heroStatLabel, { color: t.sub }]}>FOLDERS</Text>
+            </View>
+            <View style={styles.heroStat}>
+              <Text style={[styles.heroStatValue, { color: t.text }]}>{store.prefs.passcodeHash ? "On" : "Off"}</Text>
+              <Text style={[styles.heroStatLabel, { color: t.sub }]}>APP LOCK</Text>
+            </View>
+          </View>
+        </View>
         <Section title={STRINGS.appearance} t={t}>
           <View style={{ gap: 6, padding: 2 }}>
             <Text style={{ color: t.text, fontSize: 14, fontWeight: "600" }}>Automatic</Text>
@@ -107,13 +142,13 @@ export default function SettingsScreen() {
           </View>
         </Section>
 
-        <Row label="High contrast" t={t}>
-          <Pressable accessibilityRole="switch" accessibilityLabel="High contrast" accessibilityState={{ checked: store.prefs.highContrast }} onPress={() => store.setPrefs({ highContrast: !store.prefs.highContrast })} style={{ minHeight: 40, justifyContent: "center" }}>
-            <Text style={{ color: store.prefs.highContrast ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>{store.prefs.highContrast ? "On" : "Off"}</Text>
-          </Pressable>
-        </Row>
-
-
+        <Section title="Accessibility" t={t}>
+          <Row label="High contrast" t={t}>
+            <Pressable accessibilityRole="switch" accessibilityLabel="High contrast" accessibilityState={{ checked: store.prefs.highContrast }} onPress={() => store.setPrefs({ highContrast: !store.prefs.highContrast })} style={{ minHeight: 40, justifyContent: "center" }}>
+              <Text style={{ color: store.prefs.highContrast ? t.accent : t.sub, fontSize: 14, fontWeight: "600" }}>{store.prefs.highContrast ? "On" : "Off"}</Text>
+            </Pressable>
+          </Row>
+        </Section>
 
         <Section title={STRINGS.notes} t={t}>
           <Row label="Sort by" t={t}>
@@ -821,15 +856,26 @@ function PinField({ label, value, onChange, theme }: any) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingTop: 0, paddingBottom: 5, borderBottomWidth: StyleSheet.hairlineWidth },
-  hbtn: { padding: 5 },
-  headerTitle: { fontSize: 16, fontWeight: "600", marginLeft: 6 },
-  section: { fontSize: 11, fontWeight: "700", letterSpacing: 1, marginBottom: 8, marginLeft: 4 },
-  card: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 12 },
+  header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 14, paddingTop: 0, paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  hbtn: { width: 38, height: 38, borderRadius: 19, borderWidth: StyleSheet.hairlineWidth, alignItems: "center", justifyContent: "center" },
+  headerTitle: { fontSize: 18, fontWeight: "700", marginLeft: 10, letterSpacing: -0.3 },
+  hero: { borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, padding: 18, marginBottom: 26 },
+  heroTop: { flexDirection: "row", alignItems: "center", gap: 14 },
+  heroIcon: { width: 48, height: 48, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  heroTitle: { fontSize: 17, fontWeight: "700", letterSpacing: -0.35 },
+  heroDescription: { fontSize: 12, lineHeight: 18 },
+  heroStats: { flexDirection: "row", justifyContent: "space-between", gap: 10, borderTopWidth: StyleSheet.hairlineWidth, marginTop: 16, paddingTop: 14 },
+  heroStat: { flex: 1, gap: 3 },
+  heroStatValue: { fontSize: 18, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  heroStatLabel: { fontSize: 9, fontWeight: "700", letterSpacing: 0.8 },
+  sectionHeading: { flexDirection: "row", alignItems: "center", gap: 8, marginLeft: 3, marginBottom: 9 },
+  sectionMarker: { width: 6, height: 6, borderRadius: 3 },
+  section: { fontSize: 10, fontWeight: "800", letterSpacing: 1.15 },
+  card: { borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 15, paddingVertical: 5, shadowColor: "#000000", shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.045, shadowRadius: 10, elevation: 1 },
   moreBtn: { marginTop: 10, alignItems: "center" },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  chip: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
+  chip: { borderWidth: 1, borderRadius: 13, paddingHorizontal: 12, paddingVertical: 6 },
   row: { flexDirection: "row", alignItems: "center", paddingVertical: 8, gap: 8 },
-  rowLabel: { fontSize: 14, flex: 1 },
-  actionRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8, minHeight: 32 },
+  rowLabel: { fontSize: 13, fontWeight: "600", flex: 1, letterSpacing: 0.05 },
+  actionRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, minHeight: 44 },
 });

@@ -4,7 +4,7 @@
   "main": "expo-router/entry",
   "dependencies": {
     "@expo-google-fonts/caveat": "^0.4.2",
-    "@expo-google-fonts/inter": "^0.4.2",
+    "@expo-google-fonts/inter": "^0.4.3",
     "@expo-google-fonts/jetbrains-mono": "^0.4.1",
     "@expo-google-fonts/merriweather": "^0.4.2",
     "@expo-google-fonts/montserrat": "^0.4.2",

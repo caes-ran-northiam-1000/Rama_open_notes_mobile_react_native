@@ -40,6 +40,26 @@ export function validateFolderName(
   return null;
 }
 
+export function validateFolderMove(
+  name: string,
+  parent: string | null,
+  folders: readonly Folder[],
+): string | null {
+  if (!folders.some((folder) => folder.name === name)) return "This folder no longer exists.";
+  if (parent === null) return null;
+  if (!folders.some((folder) => folder.name === parent)) return "Choose an existing parent folder.";
+
+  const visited = new Set<string>();
+  let current: string | null = parent;
+  while (current !== null) {
+    if (current === name) return "A folder cannot be moved inside itself or one of its subfolders.";
+    if (visited.has(current)) return "This folder hierarchy contains a cycle.";
+    visited.add(current);
+    current = folders.find((folder) => folder.name === current)?.parent ?? null;
+  }
+  return null;
+}
+
 /** Build the tree iteratively; missing parents and cycles cannot recurse forever. */
 export function buildFolderTree(folders: readonly Folder[]): FolderTreeNode[] {
   const unique: Folder[] = [];

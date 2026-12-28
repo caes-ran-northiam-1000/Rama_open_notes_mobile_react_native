@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildFolderTree, normalizeFolderName, validateFolderName } from "./folderModel.ts";
+import { buildFolderTree, normalizeFolderName, validateFolderMove, validateFolderName } from "./folderModel.ts";
 import type { Folder } from "./types.ts";
 
 function folder(name: string, parent: string | null = null): Folder {
@@ -26,6 +26,14 @@ test("folder rename permits its own existing name but prevents collisions", () =
   const folders = [folder("Work"), folder("Personal")];
   assert.equal(validateFolderName("work", folders, null, "Work"), null);
   assert.match(validateFolderName("personal", folders, null, "Work") ?? "", /already exists/);
+});
+
+test("folder moves allow roots and ancestors but reject descendants", () => {
+  const folders = [folder("Work"), folder("Projects", "Work"), folder("Drafts", "Projects"), folder("Personal")];
+  assert.equal(validateFolderMove("Projects", "Work", folders), null);
+  assert.equal(validateFolderMove("Projects", null, folders), null);
+  assert.match(validateFolderMove("Work", "Drafts", folders) ?? "", /itself or one of its subfolders/);
+  assert.match(validateFolderMove("Work", "Missing", folders) ?? "", /existing parent/);
 });
 
 test("folder tree safely represents cycles and broken parent references", () => {

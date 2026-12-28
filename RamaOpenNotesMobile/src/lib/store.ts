@@ -27,7 +27,7 @@ import {
 } from "./sqlitePersistence.ts";
 import { syncWidgetData } from "./widgetBridge";
 import { extractInlineWidgets } from "./widgets";
-import { buildFolderTree, normalizeFolderName, validateFolderName, type FolderTreeNode } from "./folderModel.ts";
+import { buildFolderTree, normalizeFolderName, validateFolderMove, validateFolderName, type FolderTreeNode } from "./folderModel.ts";
 import { noteHasMedia } from "./noteMedia.ts";
 import { htmlToMarkdownWithImages, looksLikeHtml } from "./htmlMd.ts";
 
@@ -1009,6 +1009,14 @@ export class NoteStore {
   setFolderIcon(name: string, icon: string) {
     this.folders = this.folders.map((f) => f.name === name ? { ...f, icon } : f);
     this.persist(); this.emit();
+  }
+  moveFolder(name: string, parent: string | null): boolean {
+    const folder = this.folders.find((item) => item.name === name);
+    if (!folder || validateFolderMove(name, parent, this.folders)) return false;
+    if (folder.parent === parent) return true;
+    this.folders = this.folders.map((item) => item.name === name ? { ...item, parent } : item);
+    this.persist(); this.emit();
+    return true;
   }
   /** Rename a folder; cascades to child folders and notes. Returns false on name collision. */
   renameFolder(old: string, next: string): boolean {

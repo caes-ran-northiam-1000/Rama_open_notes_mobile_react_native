@@ -11,7 +11,7 @@ import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../lib/noteColors";
 import { useSnackbar } from "../components/Snackbar";
 import { success, warn } from "../lib/haptics";
 import { Note } from "../lib/types";
-import { MAX_FOLDER_NAME_LENGTH, normalizeFolderName, validateFolderName } from "../lib/folderModel";
+import { MAX_FOLDER_NAME_LENGTH, normalizeFolderName, validateFolderName, type FolderTreeNode } from "../lib/folderModel";
 
 const FOLDER_ICONS = ["", "📁", "🗂️", "💼", "🎓", "🏠", "💡", "❤️", "⭐", "🚀"];
 
@@ -45,37 +45,59 @@ export default function FoldersScreen() {
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [menuFolder, setMenuFolder] = useState<string | null>(null);
-  const [menuStep, setMenuStep] = useState<"main" | "color" | "icon" | "delete">("main");
+  const [menuStep, setMenuStep] = useState<"main" | "color" | "icon" | "move" | "delete">("main");
+  const [search, setSearch] = useState("");
   const createNameError = validateFolderName(name, store.folders, parent);
   const renameParent = renameTarget ? store.folders.find((folder) => folder.name === renameTarget)?.parent ?? null : null;
   const renameNameError = renameTarget ? validateFolderName(renameValue, store.folders, renameParent, renameTarget) : null;
 
-  const cards = useMemo(() => {
+  const folderRows = useMemo(() => {
     const notes = store.activeNotes().filter((n) => !n.locked && !n.incognito);
-    return [...store.folders]
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .map((f) => {
-        const family = store.folderFamily(f.name);
-        const inFamily = notes.filter((n) => n.folder && family.has(n.folder));
-        const par = f.parent && store.folders.some((p) => p.name === f.parent) ? f.parent : null;
-        const preview = [...inFamily].sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null;
-        return {
-          name: f.name,
-          icon: f.icon || "",
-          color: NOTE_COLORS[f.color ?? ""] ?? null,
-          parent: par,
-          createdAt: f.createdAt,
+    const rows: {
+      name: string;
+      icon: string;
+      color: string | null;
+      parent: string | null;
+      depth: number;
+      count: number;
+      words: number;
+      children: number;
+    }[] = [];
+    const visit = (nodes: FolderTreeNode[], depth: number) => {
+      for (const folder of [...nodes].sort((a, b) => a.name.localeCompare(b.name))) {
+        const family = store.folderFamily(folder.name);
+        const inFamily = notes.filter((note) => note.folder && family.has(note.folder));
+        rows.push({
+          name: folder.name,
+          icon: folder.icon || "",
+          color: NOTE_COLORS[folder.color ?? ""] ?? null,
+          parent: folder.parent && store.folders.some((candidate) => candidate.name === folder.parent) ? folder.parent : null,
+          depth,
           count: inFamily.length,
           words: wordCountOf(inFamily),
-          children: store.folders.filter((c) => c.parent === f.name).length,
-          preview,
-        };
-      });
+          children: folder.children.length,
+        });
+        visit(folder.children, depth + 1);
+      }
+    };
+    visit(store.folderTree(), 0);
+    return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- store.rev is the change signal
   }, [store.rev]);
+  const visibleFolders = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    return query ? folderRows.filter((folder) => folder.name.toLocaleLowerCase().includes(query)) : folderRows;
+  }, [folderRows, search]);
+  const visibleNoteCount = store.activeNotes().filter((note) => !note.locked && !note.incognito && !!note.folder).length;
 
   const openFolder = (n: string) =>
     router.push({ pathname: "/", params: { folder: n } });
+
+  const showCreate = (inside: string | null = null) => {
+    setName("");
+    setParent(inside);
+    setCreateOpen(true);
+  };
 
   const createFolder = () => {
     const clean = normalizeFolderName(name);
@@ -88,6 +110,16 @@ export default function FoldersScreen() {
   };
 
   const closeMenu = () => { setMenuFolder(null); setMenuStep("main"); };
+  const moveFolderTo = (destination: string | null) => {
+    if (!menuFolder) return;
+    const name = menuFolder;
+    if (!store.moveFolder(name, destination)) {
+      snack.show("This folder cannot be moved to that location."); warn(); return;
+    }
+    success();
+    snack.show(destination ? `Moved under ${destination}` : "Moved to top level");
+    closeMenu();
+  };
 
   const duplicateFolder = (fname: string) => {
     const src = store.folders.find((f) => f.name === fname);
@@ -118,102 +150,102 @@ export default function FoldersScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.bg, paddingTop: headerInset }}>
-      <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingBottom: 5 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => router.back()} hitSlop={10} style={{ minWidth: 34, minHeight: 32, alignItems: "center", justifyContent: "center" }}>
+      <View style={styles.header}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => router.back()} hitSlop={10} style={styles.backButton}>
           <Ionicons name="chevron-back" size={22} color={t.text} />
         </Pressable>
-        <Text accessibilityRole="header" style={{ color: t.text, fontSize: 18, fontWeight: "700", marginLeft: 8 }}>Folders</Text>
-        <Text style={{ color: t.sub, fontSize: 13, marginLeft: 8 }}>{cards.length}</Text>
-        <View style={{ flex: 1 }} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text accessibilityRole="header" style={{ color: t.text, fontSize: 20, fontWeight: "800", letterSpacing: -0.4 }}>Manage folders</Text>
+          <Text style={{ color: t.sub, fontSize: 12, marginTop: 3 }}>
+            {folderRows.length} folders · {visibleNoteCount} filed notes
+          </Text>
+        </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="New folder"
-          onPress={() => { setName(""); setParent(null); setCreateOpen(true); }}
+          onPress={() => showCreate()}
           hitSlop={8}
-          style={{ padding: 8 }}
+          style={[styles.createButton, { backgroundColor: t.accent }]}
         >
-          <Ionicons name="add" size={24} color={t.accent} />
+          <Ionicons name="add" size={21} color={t.accentText} />
+          <Text style={{ color: t.accentText, fontSize: 13, fontWeight: "700" }}>New folder</Text>
         </Pressable>
       </View>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 }}>
-        <View style={styles.grid}>
-          {cards.map((f) => (
-            <View
-              key={f.name}
-              style={[styles.card, { backgroundColor: t.card, borderColor: t.border }]}
-            >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Open folder ${f.name}, ${f.count} notes`}
-                onPress={() => openFolder(f.name)}
-                style={{ flex: 1 }}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center" }}>
-                  <View style={[styles.iconWrap, { backgroundColor: (f.color ?? t.accent) + "22" }]}>
-                    <Ionicons name={(FOLDER_GLYPHS[f.icon] ?? "folder") as any} size={20} color={f.color ?? t.accent} />
-                  </View>
-                  <View style={{ flex: 1, marginLeft: 10 }}>
-                    <Text style={{ color: t.text, fontSize: 14, fontWeight: "600" }} numberOfLines={1}>{f.name}</Text>
-                    {f.parent ? (
-                      <Text style={{ color: t.sub, fontSize: 11, marginTop: 1 }} numberOfLines={1}>in {f.parent}</Text>
-                    ) : null}
-                  </View>
-                </View>
-
-                {/* first-note preview bubble */}
-                {f.preview ? (
-                  <View style={[styles.preview, { backgroundColor: t.bg, borderColor: t.border }]}>
-                    <Text style={{ color: t.sub, fontSize: 9, fontWeight: "700", letterSpacing: 0.6, marginBottom: 3 }}>LATEST NOTE</Text>
-                    <Text style={{ color: t.text, fontSize: 12, fontWeight: "600" }} numberOfLines={1}>
-                      {f.preview.title || "Untitled"}
-                    </Text>
-                    {!!f.preview.body && (
-                      <Text style={{ color: t.sub, fontSize: 11, marginTop: 2, lineHeight: 15 }} numberOfLines={2}>
-                        {f.preview.body.replace(/[#>*`\-[\]]/g, "").replace(/\s+/g, " ").trim()}
-                      </Text>
-                    )}
-                  </View>
-                ) : (
-                  <View style={[styles.preview, { backgroundColor: t.bg, borderColor: t.border, alignItems: "center", justifyContent: "center", minHeight: 32 }]}>
-                    <Text style={{ color: t.sub, fontSize: 11 }}>No notes yet</Text>
-                  </View>
-                )}
-
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 8, flexWrap: "wrap" }}>
-                  <Ionicons name="document-text-outline" size={12} color={t.sub} />
-                  <Text style={{ color: t.sub, fontSize: 12 }}>{f.count} note{f.count === 1 ? "" : "s"}</Text>
-                  <Text style={{ color: t.border }}>·</Text>
-                  <Ionicons name="chatbubble-ellipses-outline" size={12} color={t.sub} />
-                  <Text style={{ color: t.sub, fontSize: 12 }}>{f.words.toLocaleString()} words</Text>
-                  {f.children > 0 && (
-                    <>
-                      <Text style={{ color: t.border }}>·</Text>
-                      <Ionicons name="folder-outline" size={12} color={t.sub} />
-                      <Text style={{ color: t.sub, fontSize: 12 }}>{f.children}</Text>
-                    </>
-                  )}
-                </View>
-                <Text style={{ color: t.sub, fontSize: 10, marginTop: 4 }}>
-                  Created {new Date(f.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Folder options for ${f.name}`}
-                onPress={() => { setMenuFolder(f.name); setMenuStep("main"); }}
-                hitSlop={8}
-                style={{ position: "absolute", top: 8, right: 8, padding: 6 }}
-              >
-                <Ionicons name="ellipsis-horizontal" size={16} color={t.sub} />
-              </Pressable>
+      <View style={[styles.searchBox, { backgroundColor: t.card, borderColor: t.border }]}>
+        <Ionicons name="search-outline" size={18} color={t.sub} />
+        <TextInput
+          accessibilityLabel="Search folders"
+          placeholder="Search folders"
+          placeholderTextColor={t.sub}
+          value={search}
+          onChangeText={setSearch}
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="search"
+          style={{ flex: 1, color: t.text, fontSize: 14, paddingVertical: 8 }}
+        />
+        {!!search && (
+          <Pressable accessibilityRole="button" accessibilityLabel="Clear folder search" onPress={() => setSearch("")} hitSlop={8}>
+            <Ionicons name="close-circle" size={18} color={t.sub} />
+          </Pressable>
+        )}
+      </View>
+      <ScrollView contentContainerStyle={styles.folderList}>
+        {!folderRows.length ? (
+          <View style={styles.emptyState}>
+            <View style={[styles.emptyIcon, { backgroundColor: t.accent + "18" }]}>
+              <Ionicons name="folder-open-outline" size={26} color={t.accent} />
             </View>
-          ))}
-          {!cards.length && (
-            <Text style={{ color: t.sub, fontSize: 14, marginTop: 40, width: "100%", textAlign: "center" }}>
-              No folders yet — tap + to create one
+            <Text style={{ color: t.text, fontSize: 17, fontWeight: "700" }}>Your folders start here</Text>
+            <Text style={{ color: t.sub, fontSize: 13, lineHeight: 19, textAlign: "center", maxWidth: 290 }}>
+              Create folders to organize notes, then add subfolders whenever you need more structure.
             </Text>
-          )}
-        </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Create your first folder" onPress={() => showCreate()} style={[styles.emptyAction, { backgroundColor: t.accent }]}>
+              <Ionicons name="add" size={18} color={t.accentText} />
+              <Text style={{ color: t.accentText, fontSize: 13, fontWeight: "700" }}>Create folder</Text>
+            </Pressable>
+          </View>
+        ) : !visibleFolders.length ? (
+          <View style={styles.emptyState}>
+            <Text style={{ color: t.text, fontSize: 15, fontWeight: "700" }}>No matching folders</Text>
+            <Text style={{ color: t.sub, fontSize: 12 }}>Try another name or clear your search.</Text>
+          </View>
+        ) : (
+          visibleFolders.map((folder) => (
+            <View key={folder.name} style={{ marginLeft: search.trim() ? 0 : Math.min(folder.depth, 4) * 18 }}>
+              <View style={[styles.folderRow, { borderBottomColor: t.border }]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open folder ${folder.name}, ${folder.count} notes`}
+                  onPress={() => openFolder(folder.name)}
+                  style={styles.folderMain}
+                >
+                  <View style={[styles.iconWrap, { backgroundColor: (folder.color ?? t.accent) + "20" }]}>
+                    <Ionicons name={(FOLDER_GLYPHS[folder.icon] ?? "folder") as any} size={20} color={folder.color ?? t.accent} />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ color: t.text, fontSize: 14, fontWeight: "700" }} numberOfLines={1}>{folder.name}</Text>
+                    <Text style={{ color: t.sub, fontSize: 11, marginTop: 3 }} numberOfLines={1}>
+                      {folder.parent ? `Inside ${folder.parent}` : "Top-level folder"}
+                    </Text>
+                    <Text style={{ color: t.sub, fontSize: 11, marginTop: 4 }} numberOfLines={1}>
+                      {folder.count} notes · {folder.children} subfolders · {folder.words.toLocaleString()} words
+                    </Text>
+                  </View>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Folder options for ${folder.name}`}
+                  onPress={() => { setMenuFolder(folder.name); setMenuStep("main"); }}
+                  hitSlop={8}
+                  style={styles.folderOptions}
+                >
+                  <Ionicons name="ellipsis-horizontal" size={20} color={t.sub} />
+                </Pressable>
+              </View>
+            </View>
+          ))
+        )}
       </ScrollView>
 
       {/* new folder modal */}
@@ -230,7 +262,9 @@ export default function FoldersScreen() {
             style={[modalCard, { backgroundColor: t.card, borderColor: t.border }]}
             onPress={(e) => e.stopPropagation()}
           >
-            <Text accessibilityRole="header" style={{ color: t.text, fontSize: 16, fontWeight: "700", marginBottom: 12 }}>New Folder</Text>
+            <Text accessibilityRole="header" style={{ color: t.text, fontSize: 16, fontWeight: "700", marginBottom: 12 }}>
+              {parent ? `New subfolder in ${parent}` : "New top-level folder"}
+            </Text>
             <TextInput
               accessibilityLabel="Folder name"
               placeholder="Folder name"
@@ -311,6 +345,8 @@ export default function FoldersScreen() {
             {menuFolder && menuStep === "main" && (
               <>
                 {([
+                  { icon: "folder-open-outline", label: "New subfolder", fn: () => showCreate(menuFolder) },
+                  { icon: "move-outline", label: "Move to", stayOpen: true, fn: () => setMenuStep("move") },
                   { icon: "create-outline", label: "Rename", fn: () => { setRenameValue(menuFolder); setRenameTarget(menuFolder); } },
                   { icon: "color-palette-outline", label: "Set Color", stayOpen: true, fn: () => setMenuStep("color") },
                   { icon: "happy-outline", label: "Set Icon", stayOpen: true, fn: () => setMenuStep("icon") },
@@ -398,10 +434,50 @@ export default function FoldersScreen() {
               </View>
             )}
 
+            {menuFolder && menuStep === "move" && (
+              <View>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                  <View>
+                    <Text style={{ color: t.text, fontSize: 16, fontWeight: "700" }}>Move folder</Text>
+                    <Text style={{ color: t.sub, fontSize: 12, marginTop: 3 }} numberOfLines={1}>{menuFolder}</Text>
+                  </View>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Back to folder options" onPress={() => setMenuStep("main")} style={{ padding: 8 }}>
+                    <Text style={{ color: t.sub, fontSize: 13 }}>Back</Text>
+                  </Pressable>
+                </View>
+                <ScrollView style={{ maxHeight: 300 }} contentContainerStyle={{ paddingBottom: 6 }}>
+                  {[
+                    { name: null as string | null, label: "Top level", icon: "folder-outline" },
+                    ...store.folders
+                      .filter((folder) => !store.folderFamily(menuFolder).has(folder.name))
+                      .sort((a, b) => a.name.localeCompare(b.name))
+                      .map((folder) => ({ name: folder.name, label: folder.name, icon: "folder-outline" })),
+                  ].map((destination) => {
+                    const currentParent = store.folders.find((folder) => folder.name === menuFolder)?.parent ?? null;
+                    const selected = destination.name === currentParent;
+                    return (
+                      <Pressable
+                        key={destination.name ?? "__root__"}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Move ${menuFolder} to ${destination.label}`}
+                        accessibilityState={{ selected }}
+                        onPress={() => moveFolderTo(destination.name)}
+                        style={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 8, borderRadius: 12, backgroundColor: selected ? t.accent + "14" : "transparent" }}
+                      >
+                        <Ionicons name={destination.icon as any} size={18} color={selected ? t.accent : t.sub} />
+                        <Text style={{ color: selected ? t.accent : t.text, fontSize: 14, flex: 1 }}>{destination.label}</Text>
+                        {selected && <Ionicons name="checkmark" size={18} color={t.accent} />}
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
+
             {menuFolder && menuStep === "delete" && (
               <>
                 <Text style={{ color: t.sub, fontSize: 13, lineHeight: 19, marginBottom: 14 }}>
-                  Delete &quot;{menuFolder}&quot;? Notes inside are moved to the top level — nothing is erased.
+                  Delete &quot;{menuFolder}&quot;? Its subfolders move to its parent, and notes directly inside move to the top level. Nothing is erased.
                 </Text>
                 <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
                   <Pressable accessibilityRole="button" accessibilityLabel="Cancel" onPress={() => setMenuStep("main")} style={{ paddingVertical: 8, paddingHorizontal: 14 }}>
@@ -477,17 +553,18 @@ export default function FoldersScreen() {
 }
 
 const styles = StyleSheet.create({
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
-  card: {
-    width: "47%", flexGrow: 1,
-    borderWidth: StyleSheet.hairlineWidth, borderRadius: 14,
-    padding: 14,
-  },
-  iconWrap: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  preview: {
-    borderWidth: StyleSheet.hairlineWidth, borderRadius: 10,
-    padding: 8, marginTop: 10,
-  },
+  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingBottom: 14 },
+  backButton: { minWidth: 34, minHeight: 40, alignItems: "center", justifyContent: "center" },
+  createButton: { minHeight: 42, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 12, borderRadius: 14 },
+  searchBox: { minHeight: 46, flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 12, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth },
+  folderList: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 32 },
+  folderRow: { minHeight: 84, flexDirection: "row", alignItems: "center", borderBottomWidth: StyleSheet.hairlineWidth },
+  folderMain: { minHeight: 82, flex: 1, flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10, paddingRight: 8 },
+  folderOptions: { width: 42, height: 48, alignItems: "center", justifyContent: "center", borderRadius: 14 },
+  iconWrap: { width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center" },
+  emptyState: { minHeight: 300, alignItems: "center", justifyContent: "center", gap: 12, paddingHorizontal: 24 },
+  emptyIcon: { width: 64, height: 64, borderRadius: 21, alignItems: "center", justifyContent: "center", marginBottom: 3 },
+  emptyAction: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, borderRadius: 14, marginTop: 4 },
   chip: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
 });
 

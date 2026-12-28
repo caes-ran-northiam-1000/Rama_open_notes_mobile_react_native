@@ -9,7 +9,7 @@ import {
   deriveBackupKey, encryptBackupValue,
   type BackupCipherEnvelope,
 } from "./backupCrypto.ts";
-import type { Folder, Note, NoteRevision, NoteWidget, NoteWidgetTask, Preferences, VoiceMemo } from "./types.ts";
+import type { Folder, Note, NoteRevision, NoteWidget, NoteWidgetTask, PencilNote, PencilStroke, Preferences, VoiceMemo } from "./types.ts";
 import type { SmartCollection } from "./smartCollections.ts";
 import { normalizeTags } from "./tags.ts";
 import { DEFAULT_THEME_ID, normalizeCustomTheme, normalizeCustomThemes, normalizeThemeId } from "./shellTheme.ts";
@@ -52,6 +52,10 @@ export const BACKUP_LIMITS = Object.freeze({
   MAX_FILES_PER_NOTE: 100,
   MAX_WIDGETS_PER_NOTE: 100,
   MAX_WIDGET_TASKS: 500,
+  MAX_PENCIL_NOTES_PER_NOTE: 100,
+  MAX_PENCIL_STROKES_PER_NOTE: 2000,
+  MAX_PENCIL_PATH_BYTES: 128 * 1024,
+  MAX_PENCIL_DATA_PER_NOTE: 8 * MIB,
   MAX_BODY_BYTES: 8 * MIB,
   MAX_TITLE_BYTES: 100 * 1024,
 });
@@ -533,6 +537,9 @@ function normalizeNote(value: unknown, index: number): Note {
   const storedWidgets = hasOwn(raw, "widgets")
     ? normalizeWidgets(raw.widgets, `notes[${index}].widgets`)
     : [];
+  const pencilNotes = hasOwn(raw, "pencilNotes")
+    ? normalizePencilNotes(raw.pencilNotes, `notes[${index}].pencilNotes`)
+    : undefined;
   const extracted = extractInlineWidgets(body, uid);
   const widgets = [...storedWidgets, ...extracted.widgets];
 
@@ -549,6 +556,7 @@ function normalizeNote(value: unknown, index: number): Note {
     ...(hasOwn(raw, "inlineImages") ? { inlineImages } : {}),
     ...(hasOwn(raw, "canvasLayout") ? { canvasLayout } : {}),
     ...(hasOwn(raw, "miniImageIndices") ? { miniImageIndices } : {}),
+    ...(pencilNotes ? { pencilNotes } : {}),
     files,
     remindAt: nullableInteger(raw.remindAt, "note remindAt"),
     remindSilent: booleanValue(raw.remindSilent, "note remindSilent", false),
@@ -567,6 +575,47 @@ function normalizeNote(value: unknown, index: number): Note {
     archivedAt: nullableInteger(raw.archivedAt, "note archivedAt"),
     incognito: booleanValue(raw.incognito, "note incognito", false),
   };
+}
+
+function normalizePencilNotes(value: unknown, path: string): PencilNote[] {
+  const ids = new Set<string>();
+  let totalBytes = 0;
+  return arrayValue(value, path, BACKUP_LIMITS.MAX_PENCIL_NOTES_PER_NOTE).map((item, index) => {
+    const raw = recordValue(item, `${path}[${index}]`);
+    const label = `${path}[${index}]`;
+    const id = stringValue(raw.id, `${label}.id`, 80);
+    if (!validId(id) || ids.has(id)) invalid(`${label}.id`);
+    ids.add(id);
+    const title = safeDisplayName(stringValue(raw.title, `${label}.title`, 200), "Pencil note title");
+    const strokes: PencilStroke[] = arrayValue(
+      raw.strokes,
+      `${label}.strokes`,
+      BACKUP_LIMITS.MAX_PENCIL_STROKES_PER_NOTE,
+    ).map((stroke, strokeIndex) => {
+      const strokeRaw = recordValue(stroke, `${label}.strokes[${strokeIndex}]`);
+      const strokeLabel = `${label}.strokes[${strokeIndex}]`;
+      const color = stringValue(strokeRaw.color, `${strokeLabel}.color`, 16);
+      if (!/^#[\da-f]{6}$/i.test(color)) invalid(`${strokeLabel}.color`);
+      const width = integerValue(strokeRaw.width, `${strokeLabel}.width`, 0);
+      if (width < 1 || width > 64) invalid(`${strokeLabel}.width`);
+      const points = stringValue(strokeRaw.points, `${strokeLabel}.points`, BACKUP_LIMITS.MAX_PENCIL_PATH_BYTES);
+      totalBytes += byteLength(points);
+      if (totalBytes > BACKUP_LIMITS.MAX_PENCIL_DATA_PER_NOTE) limit(`${path} data`);
+      if (!/^M -?\d+(?:\.\d+)? -?\d+(?:\.\d+)?(?: L -?\d+(?:\.\d+)? -?\d+(?:\.\d+)?)*$/.test(points)) {
+        invalid(`${strokeLabel}.points`);
+      }
+      const type = strokeRaw.type === undefined ? "pen" : stringValue(strokeRaw.type, `${strokeLabel}.type`, 10);
+      if (type !== "pen" && type !== "eraser") invalid(`${strokeLabel}.type`);
+      return { color, width, points, type };
+    });
+    return {
+      id,
+      title,
+      strokes,
+      createdAt: integerValue(raw.createdAt, `${label}.createdAt`, 0),
+      updatedAt: integerValue(raw.updatedAt, `${label}.updatedAt`, 0),
+    };
+  });
 }
 
 function normalizeWidgets(value: unknown, path: string): NoteWidget[] {
@@ -744,7 +793,8 @@ function normalizeVoiceMemos(value: unknown): VoiceMemo[] {
     if (size > BACKUP_LIMITS.MAX_ATTACHMENT_BYTES) limit("voice memo size");
     const duration = integerValue(raw.duration, `voiceMemos[${index}].duration`, 0);
     const createdAt = integerValue(raw.createdAt, `voiceMemos[${index}].createdAt`, 0);
-    return { id, title, path, mime, size, duration, createdAt };
+    const noteId = optionalString(raw, "noteId", 80);
+    return { id, title, path, mime, size, duration, createdAt, ...(noteId ? { noteId } : {}) };
   });
 }
 

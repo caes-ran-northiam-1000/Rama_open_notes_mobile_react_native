@@ -88,7 +88,8 @@ export default function FoldersScreen() {
     const query = search.trim().toLocaleLowerCase();
     return query ? folderRows.filter((folder) => folder.name.toLocaleLowerCase().includes(query)) : folderRows;
   }, [folderRows, search]);
-  const visibleNoteCount = store.activeNotes().filter((note) => !note.locked && !note.incognito && !!note.folder).length;
+  const folderNameSet = useMemo(() => new Set(folderRows.map((folder) => folder.name)), [folderRows]);
+  const visibleNoteCount = store.activeNotes().filter((note) => !note.locked && !note.incognito && !!note.folder && folderNameSet.has(note.folder)).length;
 
   const openFolder = (n: string) =>
     router.push({ pathname: "/", params: { folder: n } });
@@ -229,7 +230,7 @@ export default function FoldersScreen() {
                       {folder.parent ? `Inside ${folder.parent}` : "Top-level folder"}
                     </Text>
                     <Text style={{ color: t.sub, fontSize: 11, marginTop: 4 }} numberOfLines={1}>
-                      {folder.count} notes · {folder.children} subfolders · {folder.words.toLocaleString()} words
+                      {folder.count} {folder.count === 1 ? "note" : "notes"} · {folder.children} {folder.children === 1 ? "subfolder" : "subfolders"} · {folder.words.toLocaleString()} words
                     </Text>
                   </View>
                 </Pressable>

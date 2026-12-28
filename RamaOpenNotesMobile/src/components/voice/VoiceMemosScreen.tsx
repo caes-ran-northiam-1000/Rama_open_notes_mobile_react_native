@@ -102,7 +102,8 @@ function toVoiceRow(memo: VoiceMemo): VoiceRow {
     createdAt: memo.createdAt,
     duration: memo.duration,
     memoId: memo.id,
-    standalone: true,
+    noteId: memo.noteId,
+    standalone: !memo.noteId,
   };
 }
 
@@ -187,6 +188,8 @@ export default function VoiceMemosScreen() {
   const headerInset = useHeaderInset();
   const navigation = useNavigation();
   const params = useLocalSearchParams<{ note?: string; uri?: string; title?: string; workspace?: string }>();
+  const scopedNoteId = typeof params.note === "string" && params.note ? params.note : null;
+  const scopedNote = scopedNoteId ? (store.notes ?? []).find((note) => note.id === scopedNoteId) : undefined;
   const [workspace, setWorkspace] = useState<Workspace>(
     params.workspace === "library" || params.uri || params.note ? "library" : "record",
   );
@@ -211,14 +214,21 @@ export default function VoiceMemosScreen() {
   const [renameTarget, setRenameTarget] = useState<VoiceRow | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [notePickerTarget, setNotePickerTarget] = useState<VoiceRow | null>(null);
+  const [linkPickerOpen, setLinkPickerOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
 
   // Store arrays mutate in place; revision invalidates these derived rows.
   const rows = useMemo(() => {
-    const standalone = (store.voiceMemos ?? []).map(toVoiceRow);
-    const legacy = collectLegacyVoiceMemos(store.notes ?? []);
-    const all = [...standalone, ...legacy];
-    if (params.uri && !all.some((row) => row.uri === params.uri)) {
+    const publicNoteIds = new Set((store.notes ?? [])
+      .filter((note) => isNoteVisibleInAudioLibrary(note) && !isPrivateNote(note))
+      .map((note) => note.id));
+    const stored = (store.voiceMemos ?? []).flatMap((memo) => {
+      if (!memo.noteId || memo.noteId === scopedNoteId) return [toVoiceRow(memo)];
+      return !scopedNoteId && publicNoteIds.has(memo.noteId) ? [toVoiceRow(memo)] : [];
+    });
+    const legacy = scopedNoteId ? [] : collectLegacyVoiceMemos(store.notes ?? []);
+    const all = [...stored, ...legacy];
+    if (!scopedNoteId && params.uri && !all.some((row) => row.uri === params.uri)) {
       all.push({
         id: `preview:${params.uri}`,
         uri: params.uri,
@@ -229,9 +239,18 @@ export default function VoiceMemosScreen() {
         standalone: false,
       });
     }
-    return all.sort((a, b) => b.createdAt - a.createdAt);
+    return all
+      .filter((row) => !scopedNoteId || (!!row.memoId && row.noteId === scopedNoteId))
+      .sort((a, b) => b.createdAt - a.createdAt);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revision, params.uri, params.title]);
+  }, [revision, params.uri, params.title, scopedNoteId]);
+
+  const linkableMemos = useMemo(
+    () => (store.voiceMemos ?? []).filter((memo) => !memo.noteId),
+    // Store arrays mutate in place; revision invalidates this list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [revision],
+  );
 
   const visibleRows = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -304,7 +323,7 @@ export default function VoiceMemosScreen() {
     setRecordingError("");
     setRecordingTitle("");
     await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
-  }, [recordedUri, stopTimers]);
+  }, [recordedUri, setRecordingTitle, stopTimers]);
 
   const hasUnfinishedRecording = recording || !!recordedUri;
   usePreventRemove(hasUnfinishedRecording && !allowExit, ({ data }) => {
@@ -350,7 +369,7 @@ export default function VoiceMemosScreen() {
     } finally {
       setBusy(false);
     }
-  }, [busy, recorder, startTimers]);
+  }, [busy, recorder, setRecordingTitle, startTimers]);
 
   const togglePause = useCallback(async () => {
     if (!recording || busy) return;
@@ -403,6 +422,7 @@ export default function VoiceMemosScreen() {
         size: info.size ?? 0,
         duration: seconds,
         createdAt: Date.now(),
+        ...(scopedNoteId ? { noteId: scopedNoteId } : {}),
       });
       if (source !== destination) await FileSystem.deleteAsync(source, { idempotent: true }).catch(() => {});
       setRecordedUri(null);
@@ -423,7 +443,7 @@ export default function VoiceMemosScreen() {
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
       setBusy(false);
     }
-  }, [busy, recordedUri, recorder, recording, recordingTitle, seconds, stopTimers]);
+  }, [busy, recordedUri, recorder, recording, recordingTitle, scopedNoteId, seconds, setRecordingTitle, stopTimers]);
 
   const confirmDiscard = useCallback(() => {
     if (!hasUnfinishedRecording) return;
@@ -449,7 +469,7 @@ export default function VoiceMemosScreen() {
     } catch {
       Alert.alert("Couldn't share memo", "The voice memo could not be opened by the system share sheet.");
     }
-  }, []);
+  }, [setActionTarget]);
 
   const copyToNote = useCallback(async (row: VoiceRow, noteId?: string) => {
     setActionBusy(true);
@@ -491,13 +511,22 @@ export default function VoiceMemosScreen() {
     } finally {
       setActionBusy(false);
     }
-  }, []);
+  }, [setActionBusy, setActionTarget, setNotePickerTarget]);
 
   const renameMemo = useCallback(() => {
     if (!renameTarget?.memoId) return;
     if (store.renameVoiceMemo(renameTarget.memoId, renameValue)) setRenameTarget(null);
     else Alert.alert("Couldn't rename memo", "Enter a title to save.");
-  }, [renameTarget, renameValue]);
+  }, [renameTarget, renameValue, setRenameTarget]);
+
+  const linkMemoToNote = useCallback((memoId: string) => {
+    if (!scopedNoteId) return;
+    if (!store.setVoiceMemoNote(memoId, scopedNoteId)) {
+      Alert.alert("Couldn't link memo", "The memo or note is no longer available.");
+      return;
+    }
+    setLinkPickerOpen(false);
+  }, [scopedNoteId, setLinkPickerOpen]);
 
   const deleteMemo = useCallback((row: VoiceRow) => {
     setActionTarget(null);
@@ -513,7 +542,7 @@ export default function VoiceMemosScreen() {
         },
       },
     ]);
-  }, [playback.track?.uri]);
+  }, [playback.track?.uri, setActionTarget]);
 
   const setWorkspaceSafely = useCallback((next: Workspace) => {
     if (next === workspace) return;
@@ -540,9 +569,13 @@ export default function VoiceMemosScreen() {
           <Ionicons name="chevron-back" size={20} color={theme.text} />
         </Pressable>
         <View style={styles.headerTitles}>
-          <Text accessibilityRole="header" style={[styles.headerTitle, { color: theme.text }]}>Voice Memos</Text>
+          <Text accessibilityRole="header" style={[styles.headerTitle, { color: theme.text }]}>{scopedNoteId ? "Memos" : "Voice Memos"}</Text>
           <Text style={[styles.headerSubtitle, { color: theme.sub }]}>
-            {workspace === "record" ? "Record independently, save locally" : `${rows.length} recording${rows.length === 1 ? "" : "s"} in your library`}
+            {scopedNoteId
+              ? (scopedNote?.title.trim() || "This note")
+              : workspace === "record"
+                ? "Record independently, save locally"
+                : `${rows.length} recording${rows.length === 1 ? "" : "s"} in your library`}
           </Text>
         </View>
         <View style={[styles.headerCount, { backgroundColor: theme.accent + "18" }]}>
@@ -592,7 +625,11 @@ export default function VoiceMemosScreen() {
                 {recording ? (paused ? "Take a breath" : "We're listening") : recordedUri ? "Keep this thought" : "Capture a thought"}
               </Text>
               <Text style={[styles.recordSubhead, { color: theme.sub }]}>
-                {recording ? (paused ? "Resume when you're ready." : "Your memo is being saved on this device.") : "Voice memos are independent. You can add one to a note later."}
+                {recording
+                  ? (paused ? "Resume when you're ready." : "Your memo is being saved on this device.")
+                  : scopedNoteId
+                    ? "This memo will be saved to this note, separate from its attachments."
+                    : "Voice memos are independent. You can add one to a note later."}
               </Text>
               <TextInput
                 accessibilityLabel="Voice memo title"
@@ -679,8 +716,10 @@ export default function VoiceMemosScreen() {
               <Ionicons name="mic-outline" size={23} color={theme.accent} />
             </View>
             <View style={{ flex: 1, gap: 3 }}>
-              <Text style={[styles.libraryIntroTitle, { color: theme.text }]}>Your voice, organized</Text>
-              <Text style={[styles.libraryIntroText, { color: theme.sub }]}>Play, rename, share, or add a memo to a note.</Text>
+              <Text style={[styles.libraryIntroTitle, { color: theme.text }]}>{scopedNoteId ? "Memos in this note" : "Your voice, organized"}</Text>
+              <Text style={[styles.libraryIntroText, { color: theme.sub }]}>
+                {scopedNoteId ? "Stored separately from attachments. Record here or link an existing memo." : "Play, rename, share, or add a memo to a note."}
+              </Text>
             </View>
             <PressableScale
               accessibilityRole="button"
@@ -693,22 +732,43 @@ export default function VoiceMemosScreen() {
             </PressableScale>
           </View>
 
+          {scopedNoteId && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setLinkPickerOpen(true)}
+              style={[styles.linkMemoButton, { backgroundColor: theme.card, borderColor: theme.border }]}
+            >
+              <Ionicons name="link-outline" size={17} color={theme.accent} />
+              <Text style={{ flex: 1, color: theme.text, fontSize: 12, fontWeight: "700" }}>Link an existing memo</Text>
+              <Ionicons name="chevron-forward" size={16} color={theme.sub} />
+            </Pressable>
+          )}
+
           <View style={styles.statsRow}>
-            <View style={[styles.statTile, { backgroundColor: theme.card, borderColor: theme.border }]}>
-              <Text style={[styles.statValue, { color: theme.text }]}>{standaloneCount}</Text>
-              <Text style={[styles.statLabel, { color: theme.sub }]}>STANDALONE</Text>
-            </View>
-            <View style={[styles.statTile, { backgroundColor: theme.card, borderColor: theme.border }]}>
-              <Text style={[styles.statValue, { color: theme.text }]}>{noteCount}</Text>
-              <Text style={[styles.statLabel, { color: theme.sub }]}>IN NOTES</Text>
-            </View>
-            <View style={[styles.statTile, { backgroundColor: theme.card, borderColor: theme.border }]}>
-              <Text style={[styles.statValue, { color: theme.text }]}>{rows.length}</Text>
-              <Text style={[styles.statLabel, { color: theme.sub }]}>TOTAL</Text>
-            </View>
+            {scopedNoteId ? (
+              <View style={[styles.statTile, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                <Text style={[styles.statValue, { color: theme.text }]}>{rows.length}</Text>
+                <Text style={[styles.statLabel, { color: theme.sub }]}>IN THIS NOTE</Text>
+              </View>
+            ) : (
+              <>
+                <View style={[styles.statTile, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                  <Text style={[styles.statValue, { color: theme.text }]}>{standaloneCount}</Text>
+                  <Text style={[styles.statLabel, { color: theme.sub }]}>STANDALONE</Text>
+                </View>
+                <View style={[styles.statTile, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                  <Text style={[styles.statValue, { color: theme.text }]}>{noteCount}</Text>
+                  <Text style={[styles.statLabel, { color: theme.sub }]}>IN NOTES</Text>
+                </View>
+                <View style={[styles.statTile, { backgroundColor: theme.card, borderColor: theme.border }]}>
+                  <Text style={[styles.statValue, { color: theme.text }]}>{rows.length}</Text>
+                  <Text style={[styles.statLabel, { color: theme.sub }]}>TOTAL</Text>
+                </View>
+              </>
+            )}
           </View>
 
-          <View style={[styles.filterBar, { backgroundColor: theme.sidebar }]}>
+          {!scopedNoteId && <View style={[styles.filterBar, { backgroundColor: theme.sidebar }]}>
             {([
               { id: "all" as const, label: "All" },
               { id: "standalone" as const, label: "Standalone" },
@@ -729,7 +789,7 @@ export default function VoiceMemosScreen() {
                 </Pressable>
               );
             })}
-          </View>
+          </View>}
 
           <View style={[styles.searchBox, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <Ionicons name="search" size={17} color={theme.sub} />
@@ -760,9 +820,15 @@ export default function VoiceMemosScreen() {
               <View style={[styles.emptyIcon, { backgroundColor: theme.sidebar }]}>
                 <Ionicons name={query ? "search-outline" : "mic-off-outline"} size={25} color={theme.sub} />
               </View>
-              <Text style={[styles.emptyTitle, { color: theme.text }]}>{query ? "No matching memos" : "Your first memo starts here"}</Text>
+              <Text style={[styles.emptyTitle, { color: theme.text }]}>
+                {query ? "No matching memos" : scopedNoteId ? "No memos linked to this note" : "Your first memo starts here"}
+              </Text>
               <Text style={[styles.emptyDescription, { color: theme.sub }]}>
-                {query ? "Try another title or clear your search." : "Record a thought, then play and manage it here."}
+                {query
+                  ? "Try another title or clear your search."
+                  : scopedNoteId
+                    ? "Record one here or link an existing memo. Memos stay separate from attachments."
+                    : "Record a thought, then play and manage it here."}
               </Text>
               <PressableScale onPress={() => setWorkspaceSafely("record")} style={[styles.emptyRecord, { backgroundColor: theme.accent }]}>
                 <Ionicons name="mic" size={15} color={theme.accentText} />
@@ -799,8 +865,12 @@ export default function VoiceMemosScreen() {
             <View style={styles.sheetHandle} />
             <Text style={[styles.sheetTitle, { color: theme.text }]} numberOfLines={1}>{actionTarget?.title}</Text>
             <ActionButton icon="share-outline" title="Share outside the app" theme={theme} onPress={() => actionTarget && void shareExternally(actionTarget)} />
-            <ActionButton icon="document-text-outline" title="Create a note with this memo" theme={theme} onPress={() => actionTarget && void copyToNote(actionTarget)} disabled={actionBusy} />
-            <ActionButton icon="folder-open-outline" title="Add a copy to an existing note" theme={theme} onPress={() => { setNotePickerTarget(actionTarget); setActionTarget(null); }} />
+            {!scopedNoteId && (
+              <>
+                <ActionButton icon="document-text-outline" title="Create a note with this memo" theme={theme} onPress={() => actionTarget && void copyToNote(actionTarget)} disabled={actionBusy} />
+                <ActionButton icon="folder-open-outline" title="Add a copy to an existing note" theme={theme} onPress={() => { setNotePickerTarget(actionTarget); setActionTarget(null); }} />
+              </>
+            )}
             {actionTarget?.memoId && (
               <>
                 <ActionButton
@@ -813,10 +883,24 @@ export default function VoiceMemosScreen() {
                     setActionTarget(null);
                   }}
                 />
+                {scopedNoteId && actionTarget.noteId === scopedNoteId && (
+                  <ActionButton
+                    icon="link-outline"
+                    title="Unlink from this note"
+                    theme={theme}
+                    onPress={() => {
+                      const memoId = actionTarget.memoId;
+                      setActionTarget(null);
+                      if (!memoId || !store.setVoiceMemoNote(memoId, null)) {
+                        Alert.alert("Couldn't unlink memo", "The memo could not be removed from this note.");
+                      }
+                    }}
+                  />
+                )}
                 <ActionButton icon="trash-outline" title="Delete memo" theme={theme} danger onPress={() => deleteMemo(actionTarget)} />
               </>
             )}
-            {actionTarget?.noteId && (
+            {!scopedNoteId && actionTarget?.noteId && (
               <ActionButton icon="open-outline" title="Open source note" theme={theme} onPress={() => { const id = actionTarget.noteId; setActionTarget(null); if (id) router.push(`/note/${id}`); }} />
             )}
           </Pressable>
@@ -848,6 +932,41 @@ export default function VoiceMemosScreen() {
               ))}
             </ScrollView>
             <Pressable onPress={() => setNotePickerTarget(null)} style={styles.dialogClose}>
+              <Text style={{ color: theme.accent, fontSize: 13, fontWeight: "700" }}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal transparent animationType="fade" visible={linkPickerOpen} onRequestClose={() => setLinkPickerOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.dialog, { backgroundColor: theme.card, borderColor: theme.border }]}>
+            <Text style={[styles.dialogTitle, { color: theme.text }]}>Link an existing memo</Text>
+            <Text style={[styles.dialogSubtitle, { color: theme.sub }]}>
+              This links the original recording to this note without copying it into attachments.
+            </Text>
+            <ScrollView style={{ maxHeight: 360 }} keyboardShouldPersistTaps="handled">
+              {linkableMemos.length === 0 ? (
+                <Text style={[styles.noNotesText, { color: theme.sub }]}>There are no standalone memos to link yet.</Text>
+              ) : linkableMemos.map((memo) => (
+                <Pressable
+                  key={memo.id}
+                  accessibilityRole="button"
+                  onPress={() => linkMemoToNote(memo.id)}
+                  style={[styles.noteOption, { borderBottomColor: theme.border }]}
+                >
+                  <View style={[styles.linkMemoIcon, { backgroundColor: theme.accent + "18" }]}>
+                    <Ionicons name="mic-outline" size={17} color={theme.accent} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={[styles.noteOptionTitle, { color: theme.text }]}>{memo.title}</Text>
+                    <Text style={[styles.noteOptionSub, { color: theme.sub }]}>{new Date(memo.createdAt).toLocaleDateString()}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={17} color={theme.sub} />
+                </Pressable>
+              ))}
+            </ScrollView>
+            <Pressable onPress={() => setLinkPickerOpen(false)} style={styles.dialogClose}>
               <Text style={{ color: theme.accent, fontSize: 13, fontWeight: "700" }}>Cancel</Text>
             </Pressable>
           </View>
@@ -950,6 +1069,8 @@ const styles = StyleSheet.create({
   libraryIntroText: { fontSize: 10, lineHeight: 14 },
   quickRecordButton: { minHeight: 38, paddingHorizontal: 11, borderRadius: 12, flexDirection: "row", alignItems: "center", gap: 6 },
   quickRecordText: { fontSize: 11, fontWeight: "700" },
+  linkMemoButton: { minHeight: 44, borderRadius: 13, borderWidth: StyleSheet.hairlineWidth, flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 12, marginTop: 10 },
+  linkMemoIcon: { width: 34, height: 34, borderRadius: 11, alignItems: "center", justifyContent: "center" },
   statsRow: { flexDirection: "row", gap: 8, marginTop: 10, marginBottom: 14 },
   statTile: { flex: 1, minHeight: 68, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, alignItems: "center", justifyContent: "center", gap: 3 },
   statValue: { fontSize: 19, fontWeight: "800", fontVariant: ["tabular-nums"] },

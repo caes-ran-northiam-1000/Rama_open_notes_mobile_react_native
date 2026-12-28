@@ -10,8 +10,9 @@ import { uid } from "../lib/id";
 import { success, warn } from "../lib/haptics";
 import { useTheme, useHeaderInset } from "../lib/hooks";
 import { eraseStrokes, HISTORY_LIMIT } from "../lib/sketchEraser";
+import type { PencilStroke } from "../lib/types";
 
-export interface Stroke { color: string; width: number; points: string; type?: "pen" | "eraser" }
+export type Stroke = PencilStroke;
 const COLORS = ["#1E1E2E", "#EF4444", "#3B82F6", "#22C55E", "#F59E0B", "#8B5CF6", "#FFFFFF"];
 const COLOR_LABELS: Record<string, string> = {
   "#1E1E2E": "Black", "#EF4444": "Red", "#3B82F6": "Blue", "#22C55E": "Green", "#F59E0B": "Orange", "#8B5CF6": "Purple", "#FFFFFF": "Eraser",

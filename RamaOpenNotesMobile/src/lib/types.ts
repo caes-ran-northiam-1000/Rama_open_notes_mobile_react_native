@@ -15,6 +15,21 @@ export interface CollectionNote {
   revisions?: CollectionNoteRevision[];
 }
 
+export interface PencilStroke {
+  color: string;
+  width: number;
+  points: string;
+  type?: "pen" | "eraser";
+}
+
+export interface PencilNote {
+  id: string;
+  title: string;
+  strokes: PencilStroke[];
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface CollectionNoteRevision {
   ts: number;
   title: string;
@@ -50,6 +65,7 @@ export interface Note {
   inlineImages?: InlineImagePosition[];
   canvasLayout?: CanvasPosition[];
   miniImageIndices?: number[];
+  pencilNotes?: PencilNote[];
   files: NoteFile[];    // document attachments
   subNotes?: SubNote[]; // sub-notes stored within the parent note (legacy)
   collections?: NoteCollection[]; // collections of notes within the parent note
@@ -107,6 +123,7 @@ export interface VoiceMemo {
   size: number;
   duration: number;
   createdAt: number;
+  noteId?: string;
 }
 
 export interface NoteRevision { ts: number; title: string; body: string; widgets?: NoteWidget[]; pinned?: boolean }

@@ -2,11 +2,11 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import { saveImageToDisk, deleteFileIfLocal, deleteNoteArtifacts, noteArtifactPaths } from "./fileNotes";
 import { scheduleReminder, cancelReminder } from "./notifications";
-import { Note, Folder, NoteRevision, NoteWidget, Preferences, SortOption, NoteCollection, CollectionNote, VoiceMemo, MAX_NOTES_PER_COLLECTION, DEFAULT_COLLECTION_NAME } from "./types";
+import { Note, Folder, NoteRevision, NoteWidget, Preferences, SortOption, NoteCollection, CollectionNote, PencilNote, PencilStroke, VoiceMemo, MAX_NOTES_PER_COLLECTION, DEFAULT_COLLECTION_NAME } from "./types";
 import { uid } from "./id";
 import CryptoJS from "crypto-js";
 import { encryptField, decryptField, newPinSalt } from "./cryptoNotes.ts";
-import { BackupError, parseBackupPayload, planRestore, sanitizePrefs, type BackupPayload } from "./backup.ts";
+import { BACKUP_LIMITS, BackupError, parseBackupPayload, planRestore, sanitizePrefs, type BackupPayload } from "./backup.ts";
 import { BACKUP_CIPHER, decryptBackupValue, deriveBackupKey, encryptBackupValue } from "./backupCrypto.ts";
 import { getDeviceBackupKey, legacyBackupKeys, rememberLegacyBackupKey } from "./backupKeys.ts";
 import { recordDiagnostic } from "./diagnostics.ts";
@@ -52,6 +52,18 @@ const defaultPrefs: Preferences = {
 function parseJSON<T>(raw: string | null, fallback: T): T {
   if (!raw) return fallback;
   try { return JSON.parse(raw) as T; } catch { return fallback; }
+}
+
+function validPencilStrokes(strokes: readonly PencilStroke[]): boolean {
+  if (strokes.length > BACKUP_LIMITS.MAX_PENCIL_STROKES_PER_NOTE) return false;
+  let totalBytes = 0;
+  return strokes.every((stroke) => {
+    if (typeof stroke.points !== "string" || stroke.points.length > BACKUP_LIMITS.MAX_PENCIL_PATH_BYTES ||
+        !/^#[\da-f]{6}$/i.test(stroke.color) || !Number.isInteger(stroke.width) || stroke.width < 1 || stroke.width > 64 ||
+        (stroke.type !== undefined && stroke.type !== "pen" && stroke.type !== "eraser")) return false;
+    totalBytes += stroke.points.length;
+    return totalBytes <= BACKUP_LIMITS.MAX_PENCIL_DATA_PER_NOTE;
+  });
 }
 
 export class NoteStore {
@@ -132,6 +144,7 @@ export class NoteStore {
           title: encryptField(n.title, n.pinHash),
           body: encryptField(n.body, n.pinHash),
           widgets: encryptField(JSON.stringify(n.widgets ?? []), n.pinHash),
+          pencilNotes: encryptField(JSON.stringify(n.pencilNotes ?? []), n.pinHash),
         }
       : n));
     const byId = new Map(this.notes.map((n) => [n.id, n]));
@@ -226,6 +239,7 @@ export class NoteStore {
               typeof item.title !== "string" || item.title.length > 500 ||
               typeof item.path !== "string" || !item.path || item.path.length > 4096 ||
               typeof item.mime !== "string" || item.mime.length > 120 ||
+              (item.noteId !== undefined && (typeof item.noteId !== "string" || !item.noteId || item.noteId.length > 80)) ||
               !Number.isSafeInteger(item.size) || (item.size ?? -1) < 0 ||
               !Number.isFinite(item.duration) || (item.duration ?? -1) < 0 ||
               !Number.isSafeInteger(item.createdAt) || (item.createdAt ?? -1) < 0) {
@@ -248,6 +262,10 @@ export class NoteStore {
           const storedWidgets = (n as Note & { widgets?: unknown }).widgets;
           if (typeof storedWidgets === "string") {
             n.widgets = JSON.parse(decryptField(storedWidgets, n.pinHash)) as NoteWidget[];
+          }
+          const storedPencilNotes = (n as Note & { pencilNotes?: unknown }).pencilNotes;
+          if (typeof storedPencilNotes === "string") {
+            n.pencilNotes = JSON.parse(decryptField(storedPencilNotes, n.pinHash)) as PencilNote[];
           }
         }
         if (!Array.isArray(n.widgets)) {
@@ -286,6 +304,7 @@ export class NoteStore {
       const expired = this.notes.filter((n) => n.deletedAt !== null && n.deletedAt < cutoff);
       expired.forEach((n) => cancelReminder(n.id));
       if (expired.length) {
+        this.detachVoiceMemosFromNotes(new Set(expired.map((note) => note.id)));
         this.notes = this.notes.filter((n) => !(n.deletedAt !== null && n.deletedAt < cutoff));
         const retained = new Set(this.notes.flatMap(noteArtifactPaths));
         for (const n of expired) {
@@ -414,6 +433,16 @@ export class NoteStore {
   private persistVoiceMemos() {
     this.markDirty(VOICE_MEMOS_KEY);
     this.schedulePersist();
+  }
+  private detachVoiceMemosFromNotes(noteIds: ReadonlySet<string>) {
+    if (!noteIds.size || !this.voiceMemos.some((memo) => memo.noteId && noteIds.has(memo.noteId))) return;
+    this.voiceMemos = this.voiceMemos.map((memo) => {
+      if (!memo.noteId || !noteIds.has(memo.noteId)) return memo;
+      const detached = { ...memo };
+      delete detached.noteId;
+      return detached;
+    });
+    this.persistVoiceMemos();
   }
   private schedulePersist() {
     if (this.persistTimer) clearTimeout(this.persistTimer);
@@ -632,12 +661,71 @@ export class NoteStore {
     return note;
   }
 
+  createPencilNote(noteId: string, title: string, strokes: PencilStroke[]): PencilNote | null {
+    const note = this.note(noteId);
+    if (!note || note.deletedAt !== null || strokes.length === 0 ||
+        (note.pencilNotes?.length ?? 0) >= BACKUP_LIMITS.MAX_PENCIL_NOTES_PER_NOTE ||
+        !validPencilStrokes(strokes)) return null;
+    const now = Date.now();
+    const pencilNote: PencilNote = {
+      id: uid(),
+      title: title.trim().slice(0, 200) || "Untitled Pencil note",
+      strokes: [...strokes],
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.updateNote(noteId, { pencilNotes: [...(note.pencilNotes ?? []), pencilNote] });
+    return pencilNote;
+  }
+
+  updatePencilNote(noteId: string, pencilNoteId: string, patch: Partial<Pick<PencilNote, "title" | "strokes">>): boolean {
+    const note = this.note(noteId);
+    if (!note || note.deletedAt !== null || !note.pencilNotes?.some((item) => item.id === pencilNoteId)) return false;
+    if (patch.strokes && !validPencilStrokes(patch.strokes)) return false;
+    const now = Date.now();
+    const pencilNotes = note.pencilNotes.map((item) => item.id === pencilNoteId
+      ? {
+          ...item,
+          ...(patch.title !== undefined ? { title: patch.title.trim().slice(0, 200) || item.title } : {}),
+          ...(patch.strokes !== undefined ? { strokes: [...patch.strokes] } : {}),
+          updatedAt: now,
+        }
+      : item);
+    this.updateNote(noteId, { pencilNotes });
+    return true;
+  }
+
+  deletePencilNote(noteId: string, pencilNoteId: string): boolean {
+    const note = this.note(noteId);
+    if (!note?.pencilNotes?.some((item) => item.id === pencilNoteId)) return false;
+    this.updateNote(noteId, { pencilNotes: note.pencilNotes.filter((item) => item.id !== pencilNoteId) });
+    return true;
+  }
+
   addVoiceMemo(memo: Omit<VoiceMemo, "id">): VoiceMemo {
+    if (memo.noteId && !this.notes.some((note) => note.id === memo.noteId)) {
+      throw new Error("The selected note no longer exists.");
+    }
     const saved: VoiceMemo = { ...memo, id: uid() };
     this.voiceMemos = [saved, ...this.voiceMemos];
     this.persistVoiceMemos();
     this.emit();
     return saved;
+  }
+
+  setVoiceMemoNote(id: string, noteId: string | null): boolean {
+    if (!this.voiceMemos.some((memo) => memo.id === id)) return false;
+    if (noteId && !this.notes.some((note) => note.id === noteId)) return false;
+    this.voiceMemos = this.voiceMemos.map((memo) => {
+      if (memo.id !== id) return memo;
+      const updated = { ...memo };
+      if (noteId) updated.noteId = noteId;
+      else delete updated.noteId;
+      return updated;
+    });
+    this.persistVoiceMemos();
+    this.emit();
+    return true;
   }
 
   renameVoiceMemo(id: string, title: string): boolean {
@@ -943,6 +1031,7 @@ export class NoteStore {
     const retained = new Set(this.notes.filter((x) => x.id !== id).flatMap(noteArtifactPaths));
     if (n) void deleteNoteArtifacts(n, retained);
     void cancelReminder(id).catch(() => {});
+    this.detachVoiceMemosFromNotes(new Set([id]));
     delete this.revisionsMap[id];
     this.persistRevisions();
     this.notes = this.notes.filter((x) => x.id !== id);
@@ -951,6 +1040,7 @@ export class NoteStore {
   emptyTrash() {
     const expired = this.notes.filter((n) => n.deletedAt !== null);
     const retained = new Set(this.notes.filter((n) => n.deletedAt === null).flatMap(noteArtifactPaths));
+    this.detachVoiceMemosFromNotes(new Set(expired.map((note) => note.id)));
     expired.forEach((n) => {
       void cancelReminder(n.id).catch(() => {});
       void deleteNoteArtifacts(n, retained);

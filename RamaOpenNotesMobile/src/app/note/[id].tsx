@@ -19,6 +19,7 @@ import { NoteTasksSheet } from "../../components/note/NoteTasksSheet";
 import { CsvViewer, JsonViewer, CodeViewer } from "../../components/note/AttachmentPreviews";
 import { NoteAttachmentPreview, formatAttachmentSize, getAttachmentPresentation } from "../../components/note/NoteAttachmentPreview";
 import { NoteImageLibrarySheet } from "../../components/note/NoteImageLibrarySheet";
+import { PencilNotesModal } from "../../components/note/PencilNotesModal";
 import { SubNotesSheet } from "../../components/note/SubNotesSheet";
 import { CollectionsSheet } from "../../components/note/CollectionsSheet";
 import { CollectionsCard } from "../../components/note/CollectionsCard";
@@ -52,6 +53,12 @@ export default function NoteEditorScreen() {
   const t = useTheme();
   const headerInset = useHeaderInset();
   const note = store.note(id);
+  const pencilNotes = [...(note?.pencilNotes ?? [])].sort((a, b) => b.updatedAt - a.updatedAt);
+  const noteMemos = store.voiceMemos.filter((memo) => memo.noteId === id).sort((a, b) => b.createdAt - a.createdAt);
+  const openMemos = () => {
+    Keyboard.dismiss();
+    router.push({ pathname: "/voice", params: { note: id } });
+  };
   const legacyWidgetMigration = React.useMemo(() => extractInlineWidgets(note?.body ?? "", uid), [note?.body]);
   const legacyHtmlMigration = React.useMemo(
     () => looksLikeHtml(legacyWidgetMigration.body)
@@ -78,6 +85,7 @@ export default function NoteEditorScreen() {
   const [subNotesOpen, setSubNotesOpen] = useState(false);
   const [collectionsOpen, setCollectionsOpen] = useState(false);
   const [imagesOpen, setImagesOpen] = useState(false);
+  const [pencilOpen, setPencilOpen] = useState(false);
   const [images, setImages] = useState<string[]>(note?.images ?? []);
   const [miniImageIndices, setMiniImageIndices] = useState<number[]>(() =>
     (note?.miniImageIndices ?? []).filter((imageIndex) =>
@@ -651,9 +659,19 @@ export default function NoteEditorScreen() {
               <Ionicons name="images-outline" size={13} color={images.length ? t.accent : t.sub} />
               <Text style={{ color: images.length ? t.accent : t.sub, fontSize: 11, fontWeight: "600" }}>Images</Text>
             </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Open note memos" onPress={openMemos} style={[styles.metaPill, { borderColor: t.border, backgroundColor: t.card }]}>
+              <Ionicons name="mic-outline" size={13} color={noteMemos.length ? t.accent : t.sub} />
+              <Text style={{ color: noteMemos.length ? t.accent : t.sub, fontSize: 11, fontWeight: "600" }}>Memos</Text>
+              {noteMemos.length > 0 && <Text style={{ color: t.accent, fontSize: 10, fontWeight: "700" }}>{noteMemos.length}</Text>}
+            </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Open note attachments" onPress={() => { Keyboard.dismiss(); setAttachmentsOpen(true); }} style={[styles.metaPill, { borderColor: t.border, backgroundColor: t.card }]}>
               <Ionicons name="attach-outline" size={13} color={t.sub} />
               <Text style={{ color: t.sub, fontSize: 11, fontWeight: "600" }}>Attachments</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Open Pencil notes" onPress={() => { Keyboard.dismiss(); setPencilOpen(true); }} style={[styles.metaPill, { borderColor: t.border, backgroundColor: t.card }]}>
+              <Ionicons name="pencil-outline" size={13} color={pencilNotes.length ? t.accent : t.sub} />
+              <Text style={{ color: pencilNotes.length ? t.accent : t.sub, fontSize: 11, fontWeight: "600" }}>Pencil</Text>
+              {pencilNotes.length > 0 && <Text style={{ color: t.accent, fontSize: 10, fontWeight: "700" }}>{pencilNotes.length}</Text>}
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Open note tasks" onPress={() => { Keyboard.dismiss(); setTasksOpen(true); }} style={[styles.metaPill, { borderColor: t.border, backgroundColor: t.card }]}>
               <Ionicons name="checkbox-outline" size={13} color={t.sub} />
@@ -698,6 +716,56 @@ export default function NoteEditorScreen() {
                 </View>
               )}
             </View>
+          </View>
+          <View style={{ marginBottom: 14 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 7 }}>
+              <Text accessibilityRole="header" style={{ color: t.text, fontSize: 14, fontWeight: "700" }}>Pencil</Text>
+              <Text style={{ color: t.sub, fontSize: 11 }}>{pencilNotes.length} {pencilNotes.length === 1 ? "note" : "notes"}</Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open Pencil notes for this note"
+              onPress={() => { Keyboard.dismiss(); setPencilOpen(true); }}
+              style={{ minHeight: 72, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, backgroundColor: t.card, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", gap: 11 }}
+            >
+              <View style={{ width: 40, height: 40, borderRadius: 14, backgroundColor: t.accent + "18", alignItems: "center", justifyContent: "center" }}>
+                <Ionicons name="pencil-outline" size={20} color={t.accent} />
+              </View>
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text numberOfLines={1} style={{ color: t.text, fontSize: 12, fontWeight: "700" }}>
+                  {pencilNotes.length ? `${pencilNotes.length} ${pencilNotes.length === 1 ? "Pencil note" : "Pencil notes"}` : "No Pencil notes yet"}
+                </Text>
+                <Text numberOfLines={1} style={{ color: t.sub, fontSize: 10 }}>
+                  {pencilNotes.length ? `Latest: ${pencilNotes[0].title}` : "Create handwritten notes, stored separately from attachments"}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={17} color={t.sub} />
+            </Pressable>
+          </View>
+          <View style={{ marginBottom: 14 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 7 }}>
+              <Text accessibilityRole="header" style={{ color: t.text, fontSize: 14, fontWeight: "700" }}>Memos</Text>
+              <Text style={{ color: t.sub, fontSize: 11 }}>{noteMemos.length} {noteMemos.length === 1 ? "memo" : "memos"}</Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open memos for this note"
+              onPress={openMemos}
+              style={{ minHeight: 72, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, backgroundColor: t.card, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", gap: 11 }}
+            >
+              <View style={{ width: 40, height: 40, borderRadius: 14, backgroundColor: t.accent + "18", alignItems: "center", justifyContent: "center" }}>
+                <Ionicons name="mic-outline" size={20} color={t.accent} />
+              </View>
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text numberOfLines={1} style={{ color: t.text, fontSize: 12, fontWeight: "700" }}>
+                  {noteMemos.length ? `${noteMemos.length} ${noteMemos.length === 1 ? "voice memo" : "voice memos"}` : "No voice memos yet"}
+                </Text>
+                <Text numberOfLines={1} style={{ color: t.sub, fontSize: 10 }}>
+                  {noteMemos.length ? `Latest: ${noteMemos[0].title}` : "Record or link a memo, stored separately from attachments"}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={17} color={t.sub} />
+            </Pressable>
           </View>
           <CollectionsCard
             collections={note?.collections ?? []}
@@ -1154,6 +1222,8 @@ export default function NoteEditorScreen() {
           scheduleSave({ pinned: nextPinned });
         }}
       />
+
+      <PencilNotesModal visible={pencilOpen} noteId={id} onClose={() => setPencilOpen(false)} />
 
       {/* file-only attachments sheet */}
       <Modal

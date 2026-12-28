@@ -108,7 +108,18 @@ async function legacyEncryptedArchive(encryptAttachments: boolean): Promise<Uint
 }
 
 test("export → inspect → parse roundtrip preserves notes, manifest and attachments", async () => {
-  const { zip, manifest } = await createBackupArchive({ payload: makePayload(), attachmentFiles: files });
+  const payloadWithMemo = makePayload();
+  payloadWithMemo.voiceMemos = [{
+    id: "memo-1",
+    title: "Meeting notes",
+    path: "file:///memos/meeting.m4a",
+    mime: "audio/mp4",
+    size: 120,
+    duration: 30,
+    createdAt: 1,
+    noteId: "a",
+  }];
+  const { zip, manifest } = await createBackupArchive({ payload: payloadWithMemo, attachmentFiles: files });
   const inspected = inspectBackup(zip);
   assert.equal(inspected.manifest.appName, "Rama Open Notes");
   assert.equal(inspected.manifest.noteCount, 2);
@@ -118,6 +129,7 @@ test("export → inspect → parse roundtrip preserves notes, manifest and attac
   assert.equal(payload.notes.length, 2);
   assert.equal(payload.notes[0].images[0], `${ASSET_PREFIX}0`);
   assert.equal(payload.folders[0].name, "Work");
+  assert.equal(payload.voiceMemos[0].noteId, "a");
   assert.equal(manifest.checksum.length, 64);
 });
 
@@ -133,6 +145,39 @@ test("mini photo card sizes survive backup and reject invalid image indices", as
       (error: any) => error instanceof BackupError && error.code === "invalid-file",
     );
   }
+});
+
+test("Pencil notes and strokes survive backup and reject unsafe path data", async () => {
+  const pencilNote = mkNote({
+    id: "pencil-note-owner",
+    pencilNotes: [{
+      id: "pencil-1",
+      title: "Quick diagram",
+      strokes: [
+        { color: "#3B82F6", width: 4, points: "M 12.0 18.0 L 24.0 36.0", type: "pen" },
+        { color: "#3A3A4A", width: 8, points: "M 32.0 40.0 L 42.0 52.0", type: "eraser" },
+      ],
+      createdAt: 10,
+      updatedAt: 20,
+    }],
+  });
+  const restored = await parseBackupPayload(JSON.stringify(makePayload([pencilNote])));
+  assert.deepEqual(restored.notes[0].pencilNotes, pencilNote.pencilNotes);
+
+  const invalidPencilNote = mkNote({
+    id: "invalid-pencil-owner",
+    pencilNotes: [{
+      id: "pencil-invalid",
+      title: "Invalid path",
+      strokes: [{ color: "#3B82F6", width: 4, points: "M 1 2 L <script>" }],
+      createdAt: 10,
+      updatedAt: 20,
+    }],
+  });
+  await assert.rejects(
+    parseBackupPayload(JSON.stringify(makePayload([invalidPencilNote]))),
+    (error: any) => error instanceof BackupError && error.code === "invalid-file",
+  );
 });
 
 test("file-backed inspection preflights size and retains no attachment buffers", async () => {

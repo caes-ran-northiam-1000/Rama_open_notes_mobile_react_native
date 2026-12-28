@@ -18,6 +18,7 @@ const NOTES_BACKUP_KEY = "@rama/notes/backup";
 const FOLDERS_KEY = "@rama/folders/v1";
 const PREFS_KEY = "@rama/prefs/v1";
 const REVISIONS_KEY = "@rama/revisions/v1";
+const VOICE_MEMOS_KEY = "@rama/voice-memos/v1";
 
 type Params = (string | number | null)[];
 type Row = Record<string, string | number | null>;
@@ -164,6 +165,7 @@ function makeSnapshot(version = 1): NoteStoreSnapshot {
     [FOLDERS_KEY]: JSON.stringify([{ name: `folder-${version}` }]),
     [PREFS_KEY]: JSON.stringify({ themeId: `theme-${version}` }),
     [REVISIONS_KEY]: JSON.stringify({ [`note-${version}`]: [{ title: `revision-${version}` }] }),
+    [VOICE_MEMOS_KEY]: "[]",
   };
 }
 

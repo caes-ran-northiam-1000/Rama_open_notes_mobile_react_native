@@ -301,8 +301,8 @@ export default function StatsScreen() {
             <Text style={{ color: t.text, fontSize: 12, fontWeight: "700" }}>{formatBytes(summary.knownFileAttachmentBytes)}</Text>
           </View>
           <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-            <Text style={{ color: t.sub, fontSize: 12 }}>Notes with widgets</Text>
-            <Text style={{ color: t.text, fontSize: 12, fontWeight: "700" }}>{summary.notesWithWidgets.toLocaleString()}</Text>
+            <Text style={{ color: t.sub, fontSize: 12 }}>Notes with task manager</Text>
+            <Text style={{ color: t.text, fontSize: 12, fontWeight: "700" }}>{summary.notesWithTaskManager.toLocaleString()}</Text>
           </View>
         </Section>
 

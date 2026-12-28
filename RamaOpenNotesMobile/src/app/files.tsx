@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { View, Text, Pressable, StyleSheet, Modal, Image } from "react-native";
+import { View, Text, Pressable, StyleSheet, Image } from "react-native";
 import { PillScrollView as ScrollView } from "../components/PillScroll";
+import { BottomSheet } from "../components/BottomSheet";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Sharing from "expo-sharing";
@@ -116,10 +117,14 @@ export default function AllFiles() {
       </ScrollView>
 
       {/* file actions sheet */}
-      <Modal accessibilityViewIsModal visible={menu !== null} transparent animationType="fade" onRequestClose={() => setMenu(null)}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close" style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "flex-end" }} onPress={() => setMenu(null)}>
-          <Pressable accessible={false} accessibilityViewIsModal style={{ backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 32 }} onPress={(e) => e.stopPropagation()}>
-            <Text style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, marginBottom: 10 }} numberOfLines={1}>{(menu?.name ?? "FILE").toUpperCase()}</Text>
+      <BottomSheet
+        visible={menu !== null}
+        onClose={() => setMenu(null)}
+        accessibilityLabel="Close file actions"
+        sheetStyle={{ width: "100%", backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 32 }}
+      >
+        {(closeSheet) => (
+          <>
             {menu && ([
               ...(menu.cat === "voice" || menu.cat === "music" ? [
                 { icon: "play-circle-outline", label: "Play", fn: () => { nowPlayingPlay(menu); setMenu(null); } },
@@ -129,15 +134,15 @@ export default function AllFiles() {
               ]),
               { icon: "share-outline", label: "Share", fn: async () => { try { if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(menu.uri); } catch {} setMenu(null); } },
             ] as { icon: string; label: string; fn: () => void }[]).map((a) => (
-              <Pressable key={a.label} accessibilityRole="button" accessibilityLabel={a.label} onPress={a.fn} style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 13 }}>
+              <Pressable key={a.label} accessibilityRole="button" accessibilityLabel={a.label} onPress={() => closeSheet(a.fn)} style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 13 }}>
                 <Ionicons name={a.icon as any} size={19} color={t.accent} />
                 <Text style={{ color: t.text, fontSize: 15, flex: 1 }}>{a.label}</Text>
                 <Ionicons name="chevron-forward" size={15} color={t.sub} />
               </Pressable>
             ))}
-          </Pressable>
-        </Pressable>
-      </Modal>
+          </>
+        )}
+      </BottomSheet>
     </View>
   );
 }

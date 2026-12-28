@@ -1,6 +1,6 @@
 import React, { useEffect } from "react";
 import { Stack, router } from "expo-router";
-import { View, Text, Pressable, ActivityIndicator, useWindowDimensions, AppState, StyleSheet } from "react-native";
+import { View, Text, Pressable, ActivityIndicator, AppState, StyleSheet } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { StatusBar } from "expo-status-bar";
@@ -16,7 +16,6 @@ import { JOURNAL_FOLDER, JOURNAL_CARD_BODY, journalEntryFor, promptOfDay } from 
 import { requestAutoBackup, syncBackgroundBackupRegistration } from "../lib/backgroundTasks";
 import { DiagnosticsBoundary } from "../components/DiagnosticsBoundary";
 
-import { normalizeTextScale } from "../lib/textScale";
 import { nowPlaying } from "../lib/nowPlaying";
 import { isNoteVisibleInAudioLibrary } from "../lib/notePrivacy";
 import { getRandomValues as expoGetRandomValues } from "expo-crypto";
@@ -31,7 +30,6 @@ try {
 
 export default function RootLayout() {
   const t = useTheme();
-  const textScale = useStore((s) => s.prefs.textScale);
   const passcodeHash = useStore((s) => s.prefs.passcodeHash);
   const pinSalt = useStore((s) => s.prefs.pinSalt);
   const persistenceError = useStore((s) => s.persistenceError);
@@ -43,8 +41,6 @@ export default function RootLayout() {
   );
   const autoBackup = useStore((s) => s.prefs.autoBackup);
   const backupDirUri = useStore((s) => s.prefs.backupDirUri);
-  const { width, height } = useWindowDimensions();
-  const zoom = normalizeTextScale(textScale);
   const [unlocked, setUnlocked] = React.useState(false);
   const [ready, setReady] = React.useState(false);
   const [loadError, setLoadError] = React.useState(false);
@@ -144,8 +140,7 @@ export default function RootLayout() {
   return (
     <DiagnosticsBoundary componentCode="component.root">
     <SafeAreaProvider>
-    <GestureHandlerRootView style={{ flex: 1, alignItems: "center", justifyContent: "center", overflow: "hidden", backgroundColor: t.bg }}>
-      <View style={{ width: width / zoom, height: height / zoom, transform: [{ scale: zoom }] }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: t.bg }}>
       <SnackbarProvider>
       <StatusBar style={t.dark ? "light" : "dark"} />
       {ready && !needsLock && persistenceError ? (
@@ -216,7 +211,6 @@ export default function RootLayout() {
         </Stack>
       )}
       </SnackbarProvider>
-      </View>
     </GestureHandlerRootView>
     </SafeAreaProvider>
     </DiagnosticsBoundary>

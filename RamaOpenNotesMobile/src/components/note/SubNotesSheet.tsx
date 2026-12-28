@@ -1,10 +1,10 @@
 import React, { useState } from "react";
-import { View, Text, TextInput, Pressable, StyleSheet, Modal, Alert } from "react-native";
-import { GestureDetector, Gesture } from "react-native-gesture-handler";
+import { View, Text, TextInput, Pressable, StyleSheet, Alert } from "react-native";
+import { BottomSheet } from "../BottomSheet";
 
 interface SubNotesSheetProps {
   visible: boolean;
-  theme: { bg: string; card: string; border: string; text: string; sub: string; accent: string };
+  theme: { bg: string; card: string; border: string; text: string; sub: string; accent: string; accentText: string };
   onClose: () => void;
   onCreateSubNote: (title: string, content: string) => void;
 }
@@ -23,51 +23,39 @@ export function SubNotesSheet({ visible, theme, onClose, onCreateSubNote }: SubN
     setContent("");
   };
 
-  const swipeDownGesture = Gesture.Pan()
-    .onEnd((e) => {
-      if (e.translationY > 50) {
-        onClose();
-      }
-    });
-
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.overlay} onPress={onClose}>
-        <GestureDetector gesture={swipeDownGesture}>
-          <Pressable style={[styles.sheet, { backgroundColor: theme.card, borderTopColor: theme.border }]} onPress={(e) => e.stopPropagation()}>
-            <View style={styles.header}>
-              <Text style={[styles.headerTitle, { color: theme.text }]}>New Note</Text>
-            </View>
-
-            <View style={styles.content}>
-              <View style={[styles.createSection, { backgroundColor: theme.bg, borderColor: theme.border }]}>
-                <TextInput
-                  style={[styles.input, { color: theme.text, borderColor: theme.border }]}
-                  placeholder="Note title"
-                  placeholderTextColor={theme.sub}
-                  value={title}
-                  onChangeText={setTitle}
-                />
-                <TextInput
-                  style={[styles.textArea, { color: theme.text, borderColor: theme.border }]}
-                  placeholder="Note content (optional)"
-                  placeholderTextColor={theme.sub}
-                  value={content}
-                  onChangeText={setContent}
-                  multiline
-                />
-                <Pressable
-                  style={[styles.createButton, { backgroundColor: theme.accent }]}
-                  onPress={handleCreate}
-                >
-                  <Text style={styles.createButtonText}>Create Note</Text>
-                </Pressable>
-              </View>
-            </View>
+    <BottomSheet
+      visible={visible}
+      onClose={onClose}
+      accessibilityLabel="Close new subnote panel"
+      sheetStyle={[styles.sheet, { backgroundColor: theme.card, borderTopColor: theme.border }]}
+    >
+      <View style={styles.content}>
+        <View style={[styles.createSection, { backgroundColor: theme.bg, borderColor: theme.border }]}>
+          <TextInput
+            style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+            placeholder="Note title"
+            placeholderTextColor={theme.sub}
+            value={title}
+            onChangeText={setTitle}
+          />
+          <TextInput
+            style={[styles.textArea, { color: theme.text, borderColor: theme.border }]}
+            placeholder="Note content (optional)"
+            placeholderTextColor={theme.sub}
+            value={content}
+            onChangeText={setContent}
+            multiline
+          />
+          <Pressable
+            style={[styles.createButton, { backgroundColor: theme.accent }]}
+            onPress={handleCreate}
+          >
+            <Text style={[styles.createButtonText, { color: theme.accentText }]}>Create Note</Text>
           </Pressable>
-        </GestureDetector>
-      </Pressable>
-    </Modal>
+        </View>
+      </View>
+    </BottomSheet>
   );
 }
 
@@ -82,19 +70,6 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 20,
     maxHeight: "80%",
     borderWidth: 1,
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "rgba(0,0,0,0.1)",
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: "700",
   },
   content: {
     padding: 16,

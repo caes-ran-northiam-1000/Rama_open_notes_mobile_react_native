@@ -319,9 +319,9 @@ What did I learn?
     name: "Voice Memo",
     icon: "mic-outline",
     category: "Media",
-    title: "Voice memo — ",
+    title: "Voice Memo",
     body: "",
-    description: "Start a recording and attach it to a note",
+    description: "Start an independent voice recording",
   },
   {
     id: "decision-matrix",

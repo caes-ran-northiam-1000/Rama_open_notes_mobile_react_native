@@ -77,7 +77,7 @@ export default function TagManagerScreen() {
                 <TextInput accessibilityLabel={"Rename tag " + tag} value={nextName} onChangeText={setNextName} autoFocus placeholder="New tag name" placeholderTextColor={t.sub} style={{ minHeight: 42, borderWidth: 1, borderColor: t.border, borderRadius: 8, paddingHorizontal: 10, color: t.text }} />
                 <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
                   <Pressable accessibilityRole="button" onPress={() => setEditingTag(null)} style={{ minHeight: 36, paddingHorizontal: 12, justifyContent: "center" }}><Text style={{ color: t.sub }}>Cancel</Text></Pressable>
-                  <Pressable accessibilityRole="button" onPress={commitRename} style={{ minHeight: 36, paddingHorizontal: 14, borderRadius: 8, backgroundColor: t.accent, justifyContent: "center" }}><Text style={{ color: "#fff", fontWeight: "700" }}>Save</Text></Pressable>
+                  <Pressable accessibilityRole="button" onPress={commitRename} style={{ minHeight: 36, paddingHorizontal: 14, borderRadius: 8, backgroundColor: t.accent, justifyContent: "center" }}><Text style={{ color: t.accentText, fontWeight: "700" }}>Save</Text></Pressable>
                 </View>
               </>
             ) : (

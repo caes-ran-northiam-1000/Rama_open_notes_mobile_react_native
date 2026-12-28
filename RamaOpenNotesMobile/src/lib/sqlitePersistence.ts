@@ -4,6 +4,7 @@ export const NOTE_STORE_KEYS = [
   "@rama/folders/v1",
   "@rama/prefs/v1",
   "@rama/revisions/v1",
+  "@rama/voice-memos/v1",
 ] as const;
 
 export type NoteStoreKey = (typeof NOTE_STORE_KEYS)[number];
@@ -50,7 +51,7 @@ export interface SQLitePersistenceOptions {
 export interface SQLitePersistence {
   /** Missing keys are omitted. Values are the original NoteStore JSON strings. */
   readSnapshot(): Promise<NoteStoreSnapshotRead>;
-  /** Replaces all five entries in one transaction; omitted keys are invalid. */
+  /** Replaces all entries in one transaction; omitted keys are invalid. */
   writeSnapshot(snapshot: NoteStoreSnapshot): Promise<void>;
   /** Clears entries while retaining schema/migration markers to prevent legacy re-import. */
   clear(): Promise<void>;

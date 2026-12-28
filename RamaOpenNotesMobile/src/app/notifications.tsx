@@ -43,7 +43,7 @@ export default function NotificationsScreen() {
               onPress={() => router.push("/settings")}
               style={[styles.actionButton, { backgroundColor: t.accent }]}
             >
-              <Text style={styles.actionButtonText}>Export Notes</Text>
+              <Text style={[styles.actionButtonText, { color: t.accentText }]}>Export Notes</Text>
             </Pressable>
           </View>
         ) : (

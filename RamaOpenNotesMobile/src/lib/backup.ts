@@ -9,7 +9,7 @@ import {
   deriveBackupKey, encryptBackupValue,
   type BackupCipherEnvelope,
 } from "./backupCrypto.ts";
-import type { Folder, Note, NoteRevision, NoteWidget, NoteWidgetTask, Preferences } from "./types.ts";
+import type { Folder, Note, NoteRevision, NoteWidget, NoteWidgetTask, Preferences, VoiceMemo } from "./types.ts";
 import type { SmartCollection } from "./smartCollections.ts";
 import { normalizeTags } from "./tags.ts";
 import { DEFAULT_THEME_ID, normalizeCustomTheme, normalizeCustomThemes, normalizeThemeId } from "./shellTheme.ts";
@@ -98,6 +98,7 @@ export interface BackupPayload {
   folders: Folder[];
   prefs: Preferences;
   revisions: Record<string, NoteRevision[]>;
+  voiceMemos: VoiceMemo[];
 }
 
 export interface BackupFileEntry {
@@ -176,6 +177,11 @@ function integerValue(value: unknown, label: string, fallback: number): number {
 function nullableInteger(value: unknown, label: string): number | null {
   if (value === undefined || value === null) return null;
   return integerValue(value, label, 0);
+}
+
+function timestampValue(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) invalid(`${label} must be a finite timestamp`);
+  return value;
 }
 
 function booleanValue(value: unknown, label: string, fallback: boolean): boolean {
@@ -309,9 +315,11 @@ async function decryptLegacyAttachment(raw: Uint8Array, passphrase: string, salt
 /** Preferences fields that must never leave the device or be restored onto another one. */
 export function sanitizePrefs(prefs: Preferences): Preferences {
   const customThemes = normalizeCustomThemes(prefs.customThemes);
+  const prefsWithoutZoom = { ...prefs } as Preferences & { textScale?: unknown };
+  delete prefsWithoutZoom.textScale;
   return {
-    ...prefs,
-    themeId: normalizeThemeId(prefs.themeId),
+    ...prefsWithoutZoom,
+    themeId: normalizeThemeId(prefs.themeId, customThemes),
     customTemplates: normalizeCustomTemplates(prefs.customTemplates),
     customThemes,
     savedSearches: normalizeSavedSearches(prefs.savedSearches),
@@ -327,7 +335,7 @@ export function sanitizePrefs(prefs: Preferences): Preferences {
 
 const DEFAULT_PREFS: Preferences = {
   themeId: DEFAULT_THEME_ID, filterId: "none", sortBy: "updated", sortAsc: false,
-  pinnedFirst: true, viewMode: "grid", textScale: 1, passcodeHash: "", pinSalt: "",
+  pinnedFirst: true, viewMode: "grid", passcodeHash: "", pinSalt: "",
   appLockTimeout: 0, defaultFolder: "", haptics: true, lastExportAt: 0,
   customTemplates: [], customThemes: [], savedSearches: [], translucency: 0, highContrast: false, wordGoal: 0, fontFamily: "",
   autoCorrect: true, shareToJournal: false, journalPrompt: false, dailyNoteAuto: false,
@@ -406,10 +414,6 @@ function normalizePrefs(value: unknown): Preferences {
   if (!["updated", "created", "title", "folder", "manual"].includes(sortBy)) invalid("prefs.sortBy");
   const viewMode = stringValue(raw.viewMode, "prefs.viewMode", 10, "grid");
   if (viewMode !== "grid" && viewMode !== "list") invalid("prefs.viewMode");
-  const textScale = raw.textScale === undefined ? 1 : raw.textScale;
-  if (typeof textScale !== "number" || !Number.isFinite(textScale) || textScale < 0.75 || textScale > 1.5) {
-    invalid("prefs.textScale");
-  }
   const translucency = integerValue(raw.translucency, "prefs.translucency", 0);
   const wordGoal = integerValue(raw.wordGoal, "prefs.wordGoal", 0);
   const appLockTimeout = integerValue(raw.appLockTimeout, "prefs.appLockTimeout", 0);
@@ -420,13 +424,16 @@ function normalizePrefs(value: unknown): Preferences {
     || reviewMinWords < 1 || reviewMinWords > 1_000_000) invalid("preference numeric range");
 
   const prefs: Preferences = {
-    themeId: normalizeThemeId(stringValue(raw.themeId, "prefs.themeId", 120, DEFAULT_THEME_ID)),
+    themeId: normalizeThemeId(
+      stringValue(raw.themeId, "prefs.themeId", 120, DEFAULT_THEME_ID),
+      themes,
+      raw.darkMode === true ? "plain-dark" : DEFAULT_THEME_ID,
+    ),
     filterId: stringValue(raw.filterId, "prefs.filterId", 120, "none"),
     sortBy: sortBy as Preferences["sortBy"],
     sortAsc: booleanValue(raw.sortAsc, "prefs.sortAsc", false),
     pinnedFirst: booleanValue(raw.pinnedFirst, "prefs.pinnedFirst", true),
     viewMode,
-    textScale,
     passcodeHash: stringValue(raw.passcodeHash, "prefs.passcodeHash", 1000),
     pinSalt: stringValue(raw.pinSalt, "prefs.pinSalt", 1000),
     appLockTimeout,
@@ -582,6 +589,33 @@ function normalizeWidgets(value: unknown, path: string): NoteWidget[] {
           id: taskId,
           text: stringValue(taskRaw.text, `${path}[${index}].items[${taskIndex}].text`, 20_000),
           done: booleanValue(taskRaw.done, `${path}[${index}].items[${taskIndex}].done`, false),
+          ...(taskRaw.notes === undefined ? {} : {
+            notes: stringValue(taskRaw.notes, `${path}[${index}].items[${taskIndex}].notes`, 100_000),
+          }),
+          ...(taskRaw.createdAt === undefined ? {} : {
+            createdAt: timestampValue(taskRaw.createdAt, `${path}[${index}].items[${taskIndex}].createdAt`),
+          }),
+          ...(taskRaw.completedAt === undefined ? {} : {
+            completedAt: taskRaw.completedAt === null
+              ? null
+              : timestampValue(taskRaw.completedAt, `${path}[${index}].items[${taskIndex}].completedAt`),
+          }),
+          ...(taskRaw.sharedFolderName === undefined ? {} : {
+            sharedFolderName: stringValue(taskRaw.sharedFolderName, `${path}[${index}].items[${taskIndex}].sharedFolderName`, 500),
+          }),
+          ...(taskRaw.subtasks === undefined ? {} : {
+            subtasks: arrayValue(taskRaw.subtasks, `${path}[${index}].items[${taskIndex}].subtasks`, BACKUP_LIMITS.MAX_WIDGET_TASKS)
+              .map((subtask, subtaskIndex) => {
+                const subtaskRaw = recordValue(subtask, `${path}[${index}].items[${taskIndex}].subtasks[${subtaskIndex}]`);
+                const subtaskId = stringValue(subtaskRaw.id, `${path}[${index}].items[${taskIndex}].subtasks[${subtaskIndex}].id`, 80);
+                if (!subtaskId) invalid(`${path}[${index}].items[${taskIndex}].subtasks[${subtaskIndex}].id`);
+                return {
+                  id: subtaskId,
+                  text: stringValue(subtaskRaw.text, `${path}[${index}].items[${taskIndex}].subtasks[${subtaskIndex}].text`, 20_000),
+                  done: booleanValue(subtaskRaw.done, `${path}[${index}].items[${taskIndex}].subtasks[${subtaskIndex}].done`, false),
+                };
+              }),
+          }),
         };
       });
       return { id, type, items };
@@ -671,8 +705,9 @@ function normalizePayload(value: unknown): BackupPayload {
   const exportedAt = stringValue(raw.exportedAt, "payload exportedAt", 64);
   if (exportedAt && !Number.isFinite(Date.parse(exportedAt))) invalid("payload exportedAt");
   const notes = arrayValue(raw.notes, "notes", BACKUP_LIMITS.MAX_NOTES).map(normalizeNote);
+  const voiceMemos = normalizeVoiceMemos(raw.voiceMemos ?? []);
   const ids = new Set<string>();
-  let references = 0;
+  let references = voiceMemos.length;
   for (const note of notes) {
     if (ids.has(note.id)) invalid("duplicate note id");
     ids.add(note.id);
@@ -690,7 +725,27 @@ function normalizePayload(value: unknown): BackupPayload {
     folders: normalizeFolders(raw.folders),
     prefs: normalizePrefs(raw.prefs),
     revisions,
+    voiceMemos,
   };
+}
+
+function normalizeVoiceMemos(value: unknown): VoiceMemo[] {
+  const ids = new Set<string>();
+  return arrayValue(value, "voice memos", BACKUP_LIMITS.MAX_ATTACHMENTS).map((item, index) => {
+    const raw = recordValue(item, `voiceMemos[${index}]`);
+    const id = stringValue(raw.id, `voiceMemos[${index}].id`, 80);
+    if (!validId(id) || ids.has(id)) invalid(`voiceMemos[${index}].id`);
+    ids.add(id);
+    const title = safeDisplayName(stringValue(raw.title, `voiceMemos[${index}].title`, 500), "voice memo title");
+    const path = safeReference(stringValue(raw.path, `voiceMemos[${index}].path`, 4096), "voice memo path");
+    const mime = stringValue(raw.mime, `voiceMemos[${index}].mime`, 120, "audio/mp4");
+    if (!mime.startsWith("audio/")) invalid(`voiceMemos[${index}].mime`);
+    const size = integerValue(raw.size, `voiceMemos[${index}].size`, 0);
+    if (size > BACKUP_LIMITS.MAX_ATTACHMENT_BYTES) limit("voice memo size");
+    const duration = integerValue(raw.duration, `voiceMemos[${index}].duration`, 0);
+    const createdAt = integerValue(raw.createdAt, `voiceMemos[${index}].createdAt`, 0);
+    return { id, title, path, mime, size, duration, createdAt };
+  });
 }
 
 function normalizeAttachment(value: unknown, index: number): BackupAttachmentMeta {
@@ -1176,6 +1231,9 @@ export function referencedAssetKeys(payload: BackupPayload): Set<string> {
     for (const file of note.files) if (file.path.startsWith(ASSET_PREFIX)) keys.add(file.path);
     if (note.filePath?.startsWith(ASSET_PREFIX)) keys.add(note.filePath);
   }
+  for (const memo of payload.voiceMemos ?? []) {
+    if (memo.path.startsWith(ASSET_PREFIX)) keys.add(memo.path);
+  }
   return keys;
 }
 
@@ -1199,6 +1257,7 @@ export function rewriteAssetPaths(payload: BackupPayload, keyToUri: Map<string, 
     for (const file of note.files) file.path = mapUri(file.path);
     if (note.filePath) note.filePath = mapUri(note.filePath);
   }
+  for (const memo of payload.voiceMemos ?? []) memo.path = mapUri(memo.path);
 }
 
 // ---- merge / replace planning (pure) ----
@@ -1207,13 +1266,14 @@ export interface RestorePlan {
   notes: Note[];
   folders: Folder[];
   revisions: Record<string, NoteRevision[]>;
+  voiceMemos: VoiceMemo[];
   added: number;
   skipped: number;
 }
 
 /** Merge incoming notes into current state (skip existing ids) or replace entirely. */
 export function planRestore(
-  current: { notes: Note[]; folders: Folder[]; revisions: Record<string, NoteRevision[]> },
+  current: { notes: Note[]; folders: Folder[]; revisions: Record<string, NoteRevision[]>; voiceMemos?: VoiceMemo[] },
   incoming: BackupPayload,
   mode: "merge" | "replace",
 ): RestorePlan {
@@ -1222,6 +1282,7 @@ export function planRestore(
       notes: incoming.notes,
       folders: incoming.folders,
       revisions: incoming.revisions,
+      voiceMemos: incoming.voiceMemos ?? [],
       added: incoming.notes.length,
       skipped: 0,
     };
@@ -1233,6 +1294,14 @@ export function planRestore(
     const revs = incoming.revisions?.[note.id];
     if (Array.isArray(revs) && revs.length && !revisions[note.id]) revisions[note.id] = revs;
   }
+  const voiceMemoIds = new Set((current.voiceMemos ?? []).map((memo) => memo.id));
+  const voiceMemos = [...(current.voiceMemos ?? [])];
+  for (const memo of incoming.voiceMemos ?? []) {
+    if (!voiceMemoIds.has(memo.id)) {
+      voiceMemoIds.add(memo.id);
+      voiceMemos.push(memo);
+    }
+  }
   const folders = [...current.folders];
   for (const folder of incoming.folders ?? []) {
     if (folder && typeof folder.name === "string" &&
@@ -1243,7 +1312,7 @@ export function planRestore(
       });
     }
   }
-  return { notes: [...current.notes, ...fresh], folders, revisions, added: fresh.length, skipped: incoming.notes.length - fresh.length };
+  return { notes: [...current.notes, ...fresh], folders, revisions, voiceMemos, added: fresh.length, skipped: incoming.notes.length - fresh.length };
 }
 
 function noteArtifactPaths(note: Note): string[] {
@@ -1263,11 +1332,17 @@ function isManagedArtifactPath(path: string, documentDirectory: string): boolean
 }
 
 /** Old replace-only artifacts safe to delete after commit; shared/foreign paths are retained. */
-export function planArtifactCleanup(previous: Note[], next: Note[], documentDirectory: string): string[] {
-  const retained = new Set(next.flatMap(noteArtifactPaths));
+export function planArtifactCleanup(
+  previous: Note[],
+  next: Note[],
+  documentDirectory: string,
+  previousVoiceMemos: VoiceMemo[] = [],
+  nextVoiceMemos: VoiceMemo[] = [],
+): string[] {
+  const retained = new Set([...next.flatMap(noteArtifactPaths), ...nextVoiceMemos.map((memo) => memo.path)]);
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const path of previous.flatMap(noteArtifactPaths)) {
+  for (const path of [...previous.flatMap(noteArtifactPaths), ...previousVoiceMemos.map((memo) => memo.path)]) {
     if (!retained.has(path) && !seen.has(path) && isManagedArtifactPath(path, documentDirectory)) {
       seen.add(path);
       out.push(path);

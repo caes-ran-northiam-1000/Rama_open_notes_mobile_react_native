@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   ASSET_PREFIX, BACKUP_LIMITS, BackupError, backupFileName, createBackupArchive,
   decryptBackupFiles, inspectBackup, inspectBackupSource, openBackup, parseBackupPayload, planArtifactCleanup,
-  planRestore, rewriteAssetPaths, sanitizePrefs, validatePayloadAssetReferences,
+  planRestore, referencedAssetKeys, rewriteAssetPaths, sanitizePrefs, validatePayloadAssetReferences,
   type BackupPayload, type InspectedBackup,
 } from "./backup.ts";
 import { bytesToB64, createZip, readZip } from "./zip.ts";
@@ -21,8 +21,8 @@ const mkNote = (over: Partial<Note>): Note => ({
 });
 
 const prefs = {
-  themeId: "blossom", filterId: "none", sortBy: "updated", sortAsc: false,
-  pinnedFirst: true, viewMode: "grid", textScale: 1, passcodeHash: "SECRET",
+  themeId: "plain-white", filterId: "none", sortBy: "updated", sortAsc: false,
+  pinnedFirst: true, viewMode: "grid", passcodeHash: "SECRET",
   pinSalt: "salt", appLockTimeout: 0, defaultFolder: "", haptics: true,
   lastExportAt: 0, customTemplates: [], customThemes: [], translucency: 0,
   highContrast: false, wordGoal: 0, fontFamily: "", autoCorrect: true, shareToJournal: false,
@@ -41,6 +41,7 @@ function makePayload(notes: Note[] = [noteA, noteB]): BackupPayload {
     version: 2, exportedAt: new Date().toISOString(), notes,
     folders: [{ name: "Work", parent: null, createdAt: 1, color: "", icon: "" }],
     prefs, revisions: notes.some((note) => note.id === "a") ? { a: [{ ts: 1, title: "t", body: "b" }] } : {},
+    voiceMemos: [],
   };
 }
 
@@ -243,6 +244,27 @@ test("merge skips existing ids, replace takes backup exactly", () => {
   assert.equal(replaced.folders.length, 1);
 });
 
+test("voice memo metadata and audio assets round-trip through backup planning", async () => {
+  const memoPath = `${ASSET_PREFIX}memo-audio`;
+  const payload = await parseBackupPayload(JSON.stringify({
+    ...makePayload([]),
+    voiceMemos: [{
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      title: "Morning idea",
+      path: memoPath,
+      mime: "audio/mp4",
+      size: 12,
+      duration: 9,
+      createdAt: 1_798_000_000_000,
+    }],
+  }));
+  assert.deepEqual([...referencedAssetKeys(payload)], [memoPath]);
+  rewriteAssetPaths(payload, new Map([[memoPath, "file:///memos/morning.m4a"]]));
+  const plan = planRestore({ notes: [], folders: [], revisions: {}, voiceMemos: [] }, payload, "replace");
+  assert.equal(plan.voiceMemos[0].title, "Morning idea");
+  assert.equal(plan.voiceMemos[0].path, "file:///memos/morning.m4a");
+});
+
 test("encrypted backups require the right passphrase", async () => {
   const { zip } = await createBackupArchive({ payload: makePayload([mkNote({ id: "x" })]), attachmentFiles: [], passphrase: "hunter2" });
   const inspected = inspectBackup(zip);
@@ -268,12 +290,13 @@ test("locked-note exports require a passphrase and never restore PIN verifiers",
 });
 
 test("sanitizePrefs strips secrets and device-bound fields", () => {
-  const clean = sanitizePrefs(prefs);
+  const clean = sanitizePrefs({ ...prefs, textScale: 1.5 } as Preferences);
   assert.equal(clean.passcodeHash, "");
   assert.equal(clean.pinSalt, "");
   assert.equal(clean.backupDirUri, "");
+  assert.equal("textScale" in clean, false);
   assert.equal(clean.autoBackup, false);
-  assert.equal(clean.themeId, "system");
+  assert.equal(clean.themeId, "plain-white");
   assert.equal(clean.reviewIntervalDays, 14);
   assert.equal(clean.reviewMinWords, 100);
 });
@@ -281,12 +304,14 @@ test("sanitizePrefs strips secrets and device-bound fields", () => {
 test("restore preserves review settings and defaults missing values", async () => {
   const payload = JSON.parse(JSON.stringify(makePayload([])));
   const restored = await parseBackupPayload(JSON.stringify(payload));
+  assert.equal(restored.prefs.themeId, "plain-white");
   assert.equal(restored.prefs.reviewIntervalDays, 14);
   assert.equal(restored.prefs.reviewMinWords, 100);
 
   delete payload.prefs.reviewIntervalDays;
   delete payload.prefs.reviewMinWords;
   const defaults = await parseBackupPayload(JSON.stringify(payload));
+  assert.equal(defaults.prefs.themeId, "plain-white");
   assert.equal(defaults.prefs.reviewIntervalDays, 7);
   assert.equal(defaults.prefs.reviewMinWords, 50);
 });
@@ -320,7 +345,19 @@ test("restore migrates inline widgets and preserves standalone widget data", asy
     }),
     mkNote({
       id: "standalone",
-      widgets: [{ id: "widget-1", type: "code", lang: "ts", code: "const answer = 42;" }],
+      widgets: [
+        { id: "widget-1", type: "code", lang: "ts", code: "const answer = 42;" },
+        { id: "tasks-1", type: "tasks", items: [{
+          id: "task-1",
+          text: "Ship manager",
+          done: false,
+          notes: "Keep it attached to this note",
+          createdAt: 1_798_426_492_000,
+          completedAt: null,
+          sharedFolderName: "Work",
+          subtasks: [{ id: "subtask-1", text: "Add tests", done: true }],
+        }] },
+      ],
     }),
   ])));
   payload.revisions = {
@@ -336,7 +373,23 @@ test("restore migrates inline widgets and preserves standalone widget data", asy
     { text: "Plan", done: false },
     { text: "Ship", done: true },
   ]);
-  assert.deepEqual(restored.notes[1].widgets, [{ id: "widget-1", type: "code", lang: "ts", code: "const answer = 42;" }]);
+  assert.deepEqual(restored.notes[1].widgets, [
+    { id: "widget-1", type: "code", lang: "ts", code: "const answer = 42;" },
+    {
+      id: "tasks-1",
+      type: "tasks",
+      items: [{
+        id: "task-1",
+        text: "Ship manager",
+        done: false,
+        notes: "Keep it attached to this note",
+        createdAt: 1_798_426_492_000,
+        completedAt: null,
+        sharedFolderName: "Work",
+        subtasks: [{ id: "subtask-1", text: "Add tests", done: true }],
+      }],
+    },
+  ]);
   assert.deepEqual(restored.revisions.standalone[0].widgets, [{ id: "date-old", type: "date", format: "iso" }]);
 });
 
@@ -555,18 +608,30 @@ test("sanitizePrefs preserves theme packs but resets unsupported selected themes
     ],
     smartCollections: [validCollection, validCollection, { id: "bad", name: "Bad", rules: [{ type: "nope", operator: "equals", value: "x" }] }],
   } as Preferences);
-  assert.equal(clean.themeId, "system");
+  assert.equal(clean.themeId, "pack:ocean");
   assert.equal(clean.customThemes.length, 1);
   assert.equal(clean.customTemplates.length, 1);
   assert.deepEqual(clean.savedSearches.map((item) => item.id), ["folder-only"]);
   assert.equal(clean.smartCollections.length, 1);
 });
 
-test("sanitizePrefs migrates legacy theme references to automatic appearance", () => {
+test("sanitizePrefs migrates missing custom theme references to the default", () => {
   const clean = sanitizePrefs({
     ...prefs,
     themeId: "pack:missing",
     customThemes: [],
   } as Preferences);
-  assert.equal(clean.themeId, "system");
+  assert.equal(clean.themeId, "plain-white");
+});
+
+test("legacy automatic appearance maps to an independent light or dark theme", async () => {
+  const payload = JSON.parse(JSON.stringify(makePayload([])));
+  payload.prefs.themeId = "system";
+  payload.prefs.darkMode = true;
+  const dark = await parseBackupPayload(JSON.stringify(payload));
+  assert.equal(dark.prefs.themeId, "plain-dark");
+
+  payload.prefs.darkMode = false;
+  const light = await parseBackupPayload(JSON.stringify(payload));
+  assert.equal(light.prefs.themeId, "plain-white");
 });

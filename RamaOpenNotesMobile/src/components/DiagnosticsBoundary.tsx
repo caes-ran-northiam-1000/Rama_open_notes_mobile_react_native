@@ -4,6 +4,8 @@ import {
   recordComponentFailure,
   type DiagnosticComponentCode,
 } from "../lib/diagnostics";
+import { store } from "../lib/store";
+import { themeById } from "../lib/shellTheme";
 
 export interface DiagnosticsBoundaryProps {
   children: ReactNode;
@@ -38,13 +40,14 @@ export class DiagnosticsBoundary extends Component<DiagnosticsBoundaryProps, Dia
 
   render(): ReactNode {
     if (!this.state.failed) return this.props.children;
+    const theme = themeById(store.prefs.themeId, store.prefs.customThemes);
     return (
-      <View style={styles.root}>
-        <View style={styles.card}>
-          <Text accessibilityRole="header" style={styles.title}>
+      <View style={[styles.root, { backgroundColor: theme.colors.window }]}>
+        <View style={[styles.card, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}>
+          <Text accessibilityRole="header" style={[styles.title, { color: theme.colors.text }]}>
             Something went wrong
           </Text>
-          <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.body}>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.body, { color: theme.colors.muted }]}>
             This view could not be displayed. A sanitized diagnostic was recorded locally.
             No note content was included or sent.
           </Text>
@@ -53,9 +56,9 @@ export class DiagnosticsBoundary extends Component<DiagnosticsBoundaryProps, Dia
             accessibilityLabel="Try again"
             accessibilityHint="Remounts this view without sending any data"
             onPress={this.retry}
-            style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}
+            style={({ pressed }) => [styles.button, { backgroundColor: theme.colors.accent }, pressed && styles.buttonPressed]}
           >
-            <Text style={styles.buttonText}>Try again</Text>
+            <Text style={[styles.buttonText, { color: theme.mode === "dark" ? theme.colors.window : "#FFFFFF" }]}>Try again</Text>
           </Pressable>
         </View>
       </View>
@@ -69,7 +72,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     padding: 24,
-    backgroundColor: "#1E1E2E",
   },
   card: {
     width: "100%",
@@ -77,19 +79,16 @@ const styles = StyleSheet.create({
     padding: 24,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#3A3A4A",
-    backgroundColor: "#2A2A3A",
   },
-  title: { color: "#FFFFFF", fontSize: 20, fontWeight: "700", marginBottom: 12 },
-  body: { color: "#E5E7EB", fontSize: 15, lineHeight: 22 },
+  title: { fontSize: 20, fontWeight: "700", marginBottom: 12 },
+  body: { fontSize: 15, lineHeight: 22 },
   button: {
     marginTop: 24,
     minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 10,
-    backgroundColor: "#0EA5E9",
   },
   buttonPressed: { opacity: 0.75 },
-  buttonText: { color: "#FFFFFF", fontSize: 16, fontWeight: "700" },
+  buttonText: { fontSize: 16, fontWeight: "700" },
 });

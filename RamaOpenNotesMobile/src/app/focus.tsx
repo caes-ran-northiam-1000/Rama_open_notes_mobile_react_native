@@ -210,7 +210,7 @@ export default function FocusScreen() {
           disabled={!hydrated} onPress={start}
           style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: t.accent, alignItems: "center", justifyContent: "center", opacity: hydrated ? 1 : 0.5 }}
         >
-          <Ionicons name={running ? "pause" : "play"} size={26} color="#fff" />
+          <Ionicons name={running ? "pause" : "play"} size={26} color={t.accentText} />
         </Pressable>
         <Pressable
           accessibilityRole="button" accessibilityLabel="Reset focus timer"

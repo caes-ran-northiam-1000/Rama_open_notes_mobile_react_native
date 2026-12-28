@@ -11,6 +11,7 @@ import { useStore } from "../lib/useStore";
 import { store } from "../lib/store";
 import { useTheme, useHeaderInset } from "../lib/hooks";
 import { SortOption } from "../lib/types";
+import { SHELL_THEMES } from "../lib/shellTheme";
 import { useSnackbar } from "../components/Snackbar";
 import { EdgeFadeOverlay } from "../components/EdgeFade";
 import { APP_FONTS, useAllFonts } from "../lib/fonts";
@@ -24,6 +25,14 @@ import { clearDiagnostics, exportDiagnostics, snapshotDiagnostics } from "../lib
 import { REVIEW_INTERVAL_OPTIONS, REVIEW_MIN_WORD_OPTIONS } from "../lib/review";
 
 function Section({ title, t, children }: any) {
+  if (t.dark) {
+    return (
+      <View style={[styles.darkSection, { backgroundColor: t.card, borderColor: t.border }]}>
+        <Text style={[styles.darkSectionTitle, { color: t.text }]}>{title}</Text>
+        {children}
+      </View>
+    );
+  }
   return (
     <View style={{ marginBottom: 22 }}>
       <View style={styles.sectionHeading}>
@@ -55,7 +64,7 @@ function ChoiceChip({ label, selected, onPress, t, children }: any) {
       accessibilityLabel={label}
       accessibilityState={{ selected }}
       onPress={onPress}
-      style={[styles.chip, { minHeight: 40, justifyContent: "center", borderColor: selected ? t.accent : t.border, backgroundColor: selected ? t.accent + "18" : "transparent" }]}
+      style={[styles.chip, { minHeight: 40, justifyContent: "center", borderWidth: selected && t.dark ? 1.5 : 1, borderColor: selected ? t.accent : t.border, backgroundColor: selected ? t.accent + (t.dark ? "24" : "18") : "transparent" }]}
     >{children}</Pressable>
   );
 }
@@ -101,38 +110,39 @@ return (
               </Text>
             </View>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Open library statistics"
-            onPress={() => router.push("/stats")}
-            style={[styles.statsLink, { backgroundColor: t.accent + "12", borderColor: t.accent + "35" }]}
-          >
-            <View style={[styles.statsLinkIcon, { backgroundColor: t.accent + "20" }]}>
-              <Ionicons name="stats-chart-outline" size={18} color={t.accent} />
-            </View>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ color: t.text, fontSize: 13, fontWeight: "700" }}>View your Stats</Text>
-              <Text style={{ color: t.sub, fontSize: 11 }}>Writing activity, library, journal and attachments</Text>
-            </View>
-            <Ionicons name="arrow-forward" size={17} color={t.accent} />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Manage folders"
-            accessibilityHint="Open the folder manager"
-            onPress={() => router.push("/folders")}
-            style={[styles.statsLink, { marginTop: 8, backgroundColor: t.card, borderColor: t.border }]}
-          >
-            <View style={[styles.statsLinkIcon, { backgroundColor: t.accent + "14" }]}>
-              <Ionicons name="folder-open-outline" size={18} color={t.accent} />
-            </View>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ color: t.text, fontSize: 13, fontWeight: "700" }}>Manage folders</Text>
-              <Text style={{ color: t.sub, fontSize: 11 }}>Create, organize and maintain your folders</Text>
-            </View>
-            <Ionicons name="arrow-forward" size={17} color={t.sub} />
-          </Pressable>
         </View>
+        <Section title={STRINGS.appearance} t={t}>
+          <View style={styles.themeGrid}>
+            {SHELL_THEMES.map((theme) => {
+              const active = store.prefs.themeId === theme.id;
+              const colors = theme.colors;
+              return (
+                <Pressable
+                  key={theme.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Use ${theme.name} theme`}
+                  accessibilityState={{ selected: active }}
+                  onPress={() => { store.setPrefs({ themeId: theme.id }); success(); }}
+                  style={styles.themeCell}
+                >
+                  <View style={[styles.themeCard, { backgroundColor: colors.window, borderColor: active ? colors.accent : colors.border, borderWidth: active ? 2 : 1 }]}>
+                    <View style={{ flexDirection: "row", gap: 4 }}>
+                      <View style={{ width: 18, height: 18, borderRadius: 5, backgroundColor: colors.sidebar }} />
+                      <View style={{ flex: 1, height: 18, borderRadius: 5, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }} />
+                    </View>
+                    <View style={{ width: 30, height: 6, borderRadius: 3, backgroundColor: colors.accent, marginTop: 7 }} />
+                  </View>
+                  <Text style={{ color: active ? t.accent : t.sub, fontSize: 12, marginTop: 6, fontWeight: active ? "700" : "500" }} numberOfLines={1}>
+                    {theme.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={{ color: t.sub, fontSize: 12, marginTop: 8 }}>
+            Theme selection is independent of your device appearance.
+          </Text>
+        </Section>
         <Section title="Accessibility" t={t}>
           <Row label="High contrast" t={t}>
             <Pressable accessibilityRole="switch" accessibilityLabel="High contrast" accessibilityState={{ checked: store.prefs.highContrast }} onPress={() => store.setPrefs({ highContrast: !store.prefs.highContrast })} style={{ minHeight: 40, justifyContent: "center" }}>
@@ -177,15 +187,6 @@ return (
               {[0, 250, 500, 1000].map((v) => (
                 <ChoiceChip key={v} label={`Daily word goal ${v === 0 ? "off" : v}`} selected={store.prefs.wordGoal === v} onPress={() => store.setPrefs({ wordGoal: v })} t={t}>
                   <Text style={{ color: store.prefs.wordGoal === v ? t.accent : t.text, fontSize: 13 }}>{v === 0 ? "Off" : v}</Text>
-                </ChoiceChip>
-              ))}
-            </View>
-          </Row>
-          <Row label="Display zoom" t={t}>
-            <View style={styles.chipRow}>
-              {[0.75, 0.85, 0.95, 1.05, 1.15, 1.25, 1.35, 1.5].map((v) => (
-                <ChoiceChip key={v} label={`Display zoom ${Math.round(v * 100)} percent`} selected={store.prefs.textScale === v} onPress={() => store.setPrefs({ textScale: v })} t={t}>
-                  <Text style={{ color: store.prefs.textScale === v ? t.accent : t.text, fontSize: 13 }}>{Math.round(v * 100)}%</Text>
                 </ChoiceChip>
               ))}
             </View>
@@ -684,6 +685,8 @@ function PinField({ label, value, onChange, theme }: any) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  darkSection: { marginBottom: 20, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 16, paddingTop: 16, paddingBottom: 5 },
+  darkSectionTitle: { fontSize: 18, fontWeight: "500", letterSpacing: -0.25, marginBottom: 12 },
   header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 14, paddingTop: 0, paddingBottom: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   hbtn: { width: 38, height: 38, borderRadius: 19, borderWidth: StyleSheet.hairlineWidth, alignItems: "center", justifyContent: "center" },
   headerTitle: { fontSize: 18, fontWeight: "700", marginLeft: 10, letterSpacing: -0.3 },
@@ -692,12 +695,13 @@ const styles = StyleSheet.create({
   heroIcon: { width: 48, height: 48, borderRadius: 16, alignItems: "center", justifyContent: "center" },
   heroTitle: { fontSize: 17, fontWeight: "700", letterSpacing: -0.35 },
   heroDescription: { fontSize: 12, lineHeight: 18 },
-  statsLink: { minHeight: 66, flexDirection: "row", alignItems: "center", gap: 11, marginTop: 16, padding: 11, borderRadius: 15, borderWidth: StyleSheet.hairlineWidth },
-  statsLinkIcon: { width: 38, height: 38, alignItems: "center", justifyContent: "center", borderRadius: 12 },
   sectionHeading: { flexDirection: "row", alignItems: "center", gap: 8, marginLeft: 3, marginBottom: 9 },
   sectionMarker: { width: 6, height: 6, borderRadius: 3 },
   section: { fontSize: 10, fontWeight: "800", letterSpacing: 1.15 },
   card: { borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 15, paddingVertical: 5, shadowColor: "#000000", shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.045, shadowRadius: 10, elevation: 1 },
+  themeGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  themeCell: { width: "48%", alignItems: "flex-start" },
+  themeCard: { width: "100%", height: 68, borderRadius: 12, padding: 8, justifyContent: "space-between" },
   moreBtn: { marginTop: 10, alignItems: "center" },
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
   chip: { borderWidth: 1, borderRadius: 13, paddingHorizontal: 12, paddingVertical: 6 },

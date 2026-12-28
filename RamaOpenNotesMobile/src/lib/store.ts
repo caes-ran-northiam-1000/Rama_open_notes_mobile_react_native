@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import { saveImageToDisk, deleteFileIfLocal, deleteNoteArtifacts, noteArtifactPaths } from "./fileNotes";
 import { scheduleReminder, cancelReminder } from "./notifications";
-import { Note, Folder, NoteRevision, NoteWidget, Preferences, SortOption, NoteCollection, CollectionNote, MAX_NOTES_PER_COLLECTION, DEFAULT_COLLECTION_NAME } from "./types";
+import { Note, Folder, NoteRevision, NoteWidget, Preferences, SortOption, NoteCollection, CollectionNote, VoiceMemo, MAX_NOTES_PER_COLLECTION, DEFAULT_COLLECTION_NAME } from "./types";
 import { uid } from "./id";
 import CryptoJS from "crypto-js";
 import { encryptField, decryptField, newPinSalt } from "./cryptoNotes.ts";
@@ -14,7 +14,6 @@ import { PersistenceQueue, settleAll } from "./persistenceQueue.ts";
 import { searchNotes } from "./search.ts";
 import { filterSearchCandidates, matchesQuotedPhrases, parseAdvancedSearch } from "./advancedSearch.ts";
 import { normalizeReviewSettings } from "./review.ts";
-import { normalizeTextScale } from "./textScale.ts";
 import { canonicalizeTag, normalizeTags, renameTagTree, removeTagTree } from "./tags.ts";
 import { normalizeSmartCollections } from "./smartCollections.ts";
 import { DEFAULT_THEME_ID, normalizeCustomThemes, normalizeThemeId } from "./shellTheme.ts";
@@ -30,17 +29,19 @@ import { syncWidgetData } from "./widgetBridge";
 import { extractInlineWidgets } from "./widgets";
 import { buildFolderTree, normalizeFolderName, validateFolderName, type FolderTreeNode } from "./folderModel.ts";
 import { noteHasMedia } from "./noteMedia.ts";
+import { htmlToMarkdownWithImages, looksLikeHtml } from "./htmlMd.ts";
 
 const NOTES_KEY = "@rama/notes/v1";
 const NOTES_BACKUP_KEY = "@rama/notes/backup";
 const FOLDERS_KEY = "@rama/folders/v1";
 const PREFS_KEY = "@rama/prefs/v1";
 const REVISIONS_KEY = "@rama/revisions/v1";
+const VOICE_MEMOS_KEY = "@rama/voice-memos/v1";
 const BACKUP_FORMAT_VERSION = 3;
 
 const defaultPrefs: Preferences = {
   themeId: DEFAULT_THEME_ID, filterId: "none", sortBy: "updated",
-  sortAsc: false, pinnedFirst: true, viewMode: "grid", textScale: 1.0, passcodeHash: "", defaultFolder: "", haptics: true, lastExportAt: 0, customTemplates: [], customThemes: [], savedSearches: [], translucency: 0, highContrast: false, wordGoal: 0, fontFamily: "",
+  sortAsc: false, pinnedFirst: true, viewMode: "grid", passcodeHash: "", defaultFolder: "", haptics: true, lastExportAt: 0, customTemplates: [], customThemes: [], savedSearches: [], translucency: 0, highContrast: false, wordGoal: 0, fontFamily: "",
   autoCorrect: true, shareToJournal: false, journalPrompt: false,
   pinSalt: "", appLockTimeout: 0, dailyNoteAuto: false, streakFreeze: false, autoBackup: false, backupDirUri: "", lastBackupAt: 0,
   lastManualBackupAt: 0, lastManualRestoreAt: 0,
@@ -57,6 +58,7 @@ export class NoteStore {
   notes: Note[] = [];
   folders: Folder[] = [];
   prefs: Preferences = defaultPrefs;
+  voiceMemos: VoiceMemo[] = [];
   /** noteId → revision snapshots (stored separately from the notes blob) */
   revisionsMap: Record<string, NoteRevision[]> = {};
   /** bumped on every emit — use as a useMemo dep instead of store.notes identity */
@@ -151,6 +153,7 @@ export class NoteStore {
       [FOLDERS_KEY]: JSON.stringify(this.folders),
       [PREFS_KEY]: JSON.stringify(this.prefs),
       [REVISIONS_KEY]: JSON.stringify(revisions),
+      [VOICE_MEMOS_KEY]: JSON.stringify(this.voiceMemos),
     };
   }
 
@@ -160,6 +163,7 @@ export class NoteStore {
       const fRaw = snapshot[FOLDERS_KEY] ?? null;
       const pRaw = snapshot[PREFS_KEY] ?? null;
       const rRaw = snapshot[REVISIONS_KEY] ?? null;
+      const vmRaw = snapshot[VOICE_MEMOS_KEY] ?? null;
       // notes: fall back to last-good backup if the primary blob is corrupt
       let notesParsed: Note[] | null = null;
       try { notesParsed = nRaw ? JSON.parse(nRaw) : null; } catch { notesParsed = null; }
@@ -182,13 +186,16 @@ export class NoteStore {
       const prefs = parseJSON<Preferences | null>(pRaw, null);
       let prefsMigrated = false;
       if (prefs && typeof prefs === "object") {
-        this.prefs = { ...defaultPrefs, ...prefs };
-        const themeId = normalizeThemeId(this.prefs.themeId);
+        const { darkMode: legacyDarkMode, textScale: legacyTextScale, ...storedPrefs } = prefs as Preferences & { darkMode?: unknown; textScale?: unknown };
+        if (legacyDarkMode !== undefined || legacyTextScale !== undefined) prefsMigrated = true;
+        this.prefs = { ...defaultPrefs, ...storedPrefs };
+        const legacyFallbackId = legacyDarkMode === true ? "plain-dark" : DEFAULT_THEME_ID;
+        const themeId = normalizeThemeId(this.prefs.themeId, normalizeCustomThemes(this.prefs.customThemes), legacyFallbackId);
         if (themeId !== this.prefs.themeId) prefsMigrated = true;
         const review = normalizeReviewSettings({ intervalDays: this.prefs.reviewIntervalDays, minWords: this.prefs.reviewMinWords });
-        const textScale = normalizeTextScale(this.prefs.textScale);
-        if (review.intervalDays !== this.prefs.reviewIntervalDays || review.minWords !== this.prefs.reviewMinWords
-          || textScale !== this.prefs.textScale) prefsMigrated = true;
+        if (review.intervalDays !== this.prefs.reviewIntervalDays || review.minWords !== this.prefs.reviewMinWords) {
+          prefsMigrated = true;
+        }
         const smartCollections = normalizeSmartCollections(this.prefs.smartCollections);
         if (JSON.stringify(smartCollections) !== JSON.stringify(this.prefs.smartCollections)) prefsMigrated = true;
         const customTemplates = normalizeCustomTemplates(this.prefs.customTemplates);
@@ -197,7 +204,7 @@ export class NoteStore {
         if (JSON.stringify(customThemes) !== JSON.stringify(this.prefs.customThemes)) prefsMigrated = true;
         const savedSearches = normalizeSavedSearches(this.prefs.savedSearches);
         if (JSON.stringify(savedSearches) !== JSON.stringify(this.prefs.savedSearches)) prefsMigrated = true;
-        this.prefs = { ...this.prefs, themeId, reviewIntervalDays: review.intervalDays, reviewMinWords: review.minWords, textScale, smartCollections, customTemplates, customThemes, savedSearches };
+        this.prefs = { ...this.prefs, themeId, reviewIntervalDays: review.intervalDays, reviewMinWords: review.minWords, smartCollections, customTemplates, customThemes, savedSearches };
       }
       // ensure a PIN salt exists once a passcode is set
       if (this.prefs.passcodeHash && !this.prefs.pinSalt) {
@@ -206,6 +213,33 @@ export class NoteStore {
       }
       const revs = parseJSON<Record<string, NoteRevision[]> | null>(rRaw, null);
       if (revs && typeof revs === "object") this.revisionsMap = revs;
+      const voiceMemos = parseJSON<unknown>(vmRaw, null);
+      let voiceMemosMigrated = false;
+      if (Array.isArray(voiceMemos)) {
+        this.voiceMemos = voiceMemos.flatMap((memo): VoiceMemo[] => {
+          if (!memo || typeof memo !== "object" || Array.isArray(memo)) {
+            voiceMemosMigrated = true;
+            return [];
+          }
+          const item = memo as Partial<VoiceMemo>;
+          if (typeof item.id !== "string" || !item.id || item.id.length > 80 ||
+              typeof item.title !== "string" || item.title.length > 500 ||
+              typeof item.path !== "string" || !item.path || item.path.length > 4096 ||
+              typeof item.mime !== "string" || item.mime.length > 120 ||
+              !Number.isSafeInteger(item.size) || (item.size ?? -1) < 0 ||
+              !Number.isFinite(item.duration) || (item.duration ?? -1) < 0 ||
+              !Number.isSafeInteger(item.createdAt) || (item.createdAt ?? -1) < 0) {
+            voiceMemosMigrated = true;
+            return [];
+          }
+          return [item as VoiceMemo];
+        });
+        if (voiceMemosMigrated) this.markDirty(VOICE_MEMOS_KEY);
+      } else if (vmRaw !== null) {
+        this.voiceMemos = [];
+        this.markDirty(VOICE_MEMOS_KEY);
+        voiceMemosMigrated = true;
+      }
       // decrypt locked-note bodies/titles + their revisions (AES at rest)
       for (const n of this.notes) {
         if (n.locked && n.pinHash) {
@@ -312,6 +346,38 @@ export class NoteStore {
           migratedCollections = true;
         }
       }
+      for (const n of this.notes) {
+        if (n.locked || !n.body.trim()) continue;
+        const content = looksLikeHtml(n.body) ? htmlToMarkdownWithImages(n.body, n.images ?? []).body : n.body;
+        const existingNotes = (n.collections ?? []).flatMap((collection) => collection.notes);
+        if (existingNotes.some((collectionNote) => collectionNote.title === n.title && collectionNote.content === content)) {
+          n.body = "";
+          migratedCollections = true;
+          continue;
+        }
+
+        const targetCollection = n.collections?.find(
+          (collection) => collection.name === DEFAULT_COLLECTION_NAME && collection.notes.length < MAX_NOTES_PER_COLLECTION,
+        ) ?? n.collections?.find((collection) => collection.notes.length < MAX_NOTES_PER_COLLECTION);
+        const collection = targetCollection ?? {
+          id: uid(),
+          name: "Main note",
+          notes: [],
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        if (!targetCollection) n.collections = [...(n.collections ?? []), collection];
+        const now = n.updatedAt || Date.now();
+        collection.notes = [...collection.notes, {
+          id: uid(),
+          title: n.title || "Untitled",
+          content,
+          createdAt: n.createdAt || now,
+          updatedAt: now,
+        }];
+        n.body = "";
+        migratedCollections = true;
+      }
       // migrate: move base64 images out of AsyncStorage onto disk (yield periodically)
       let migrated = migratedRevs || migratedColors || migratedCollections;
       let sinceYield = 0;
@@ -337,12 +403,16 @@ export class NoteStore {
       if (foldersMigrated) this.markDirty(FOLDERS_KEY);
       if (prefsMigrated) this.markDirty(PREFS_KEY);
       if (notesMigrated) this.markDirty(NOTES_KEY);
-      if (migrated || migratedRevs || migratedColors || foldersMigrated || prefsMigrated || notesMigrated || expired.length) await this.flushPersist();
+      if (migrated || migratedRevs || migratedColors || foldersMigrated || prefsMigrated || notesMigrated || voiceMemosMigrated || expired.length) await this.flushPersist();
   }
 
   /** Debounced persist — coalesces rapid edits into one write per key. */
   private persist() {
     this.markDirty(NOTES_KEY); this.markDirty(FOLDERS_KEY); this.markDirty(PREFS_KEY);
+    this.schedulePersist();
+  }
+  private persistVoiceMemos() {
+    this.markDirty(VOICE_MEMOS_KEY);
     this.schedulePersist();
   }
   private schedulePersist() {
@@ -392,13 +462,17 @@ export class NoteStore {
   }
 
   setPrefs(patch: Partial<Preferences>) {
+    const customThemes = patch.customThemes !== undefined
+      ? normalizeCustomThemes(patch.customThemes)
+      : this.prefs.customThemes;
+    const themeId = normalizeThemeId(patch.themeId ?? this.prefs.themeId, customThemes);
     this.prefs = {
       ...this.prefs,
       ...patch,
-      ...(patch.themeId !== undefined ? { themeId: normalizeThemeId(patch.themeId) } : {}),
+      themeId,
+      customThemes,
       ...(patch.smartCollections !== undefined ? { smartCollections: normalizeSmartCollections(patch.smartCollections) } : {}),
       ...(patch.customTemplates !== undefined ? { customTemplates: normalizeCustomTemplates(patch.customTemplates) } : {}),
-      ...(patch.customThemes !== undefined ? { customThemes: normalizeCustomThemes(patch.customThemes) } : {}),
       ...(patch.savedSearches !== undefined ? { savedSearches: normalizeSavedSearches(patch.savedSearches) } : {}),
     };
     this.persist(); this.emit();
@@ -419,7 +493,8 @@ export class NoteStore {
     await this.persistenceQueue.whenIdle();
     if (this.persistTimer) { clearTimeout(this.persistTimer); this.persistTimer = null; }
     for (const n of this.notes) { cancelReminder(n.id); void deleteNoteArtifacts(n); }
-    this.notes = []; this.folders = []; this.prefs = defaultPrefs; this.revisionsMap = {};
+    for (const memo of this.voiceMemos) void deleteFileIfLocal(memo.path);
+    this.notes = []; this.folders = []; this.prefs = defaultPrefs; this.revisionsMap = {}; this.voiceMemos = [];
     this.dirty.clear();
     if (Platform.OS !== "web") await this.getSQLite().clear();
     await settleAll(NOTE_STORE_KEYS.map((key) => AsyncStorage.removeItem(key)));
@@ -555,6 +630,37 @@ export class NoteStore {
     this.notes.unshift(note);
     this.persist(); this.emit();
     return note;
+  }
+
+  addVoiceMemo(memo: Omit<VoiceMemo, "id">): VoiceMemo {
+    const saved: VoiceMemo = { ...memo, id: uid() };
+    this.voiceMemos = [saved, ...this.voiceMemos];
+    this.persistVoiceMemos();
+    this.emit();
+    return saved;
+  }
+
+  renameVoiceMemo(id: string, title: string): boolean {
+    const clean = title.trim().slice(0, 500);
+    if (!clean || !this.voiceMemos.some((memo) => memo.id === id)) return false;
+    this.voiceMemos = this.voiceMemos.map((memo) => memo.id === id ? { ...memo, title: clean } : memo);
+    this.persistVoiceMemos();
+    this.emit();
+    return true;
+  }
+
+  deleteVoiceMemo(id: string): boolean {
+    const memo = this.voiceMemos.find((item) => item.id === id);
+    if (!memo) return false;
+    this.voiceMemos = this.voiceMemos.filter((item) => item.id !== id);
+    const retained = new Set([
+      ...this.notes.flatMap(noteArtifactPaths),
+      ...this.voiceMemos.map((item) => item.path),
+    ]);
+    if (!retained.has(memo.path)) void deleteFileIfLocal(memo.path);
+    this.persistVoiceMemos();
+    this.emit();
+    return true;
   }
 
   /**
@@ -721,7 +827,12 @@ export class NoteStore {
       if (c.id === collectionId) {
         const notes = c.notes.map((n) => {
           if (n.id === noteId) {
-            return { ...n, ...patch, updatedAt: Date.now() };
+            const changed = (patch.title !== undefined && patch.title !== n.title)
+              || (patch.content !== undefined && patch.content !== n.content);
+            const revisions = changed
+              ? [...(n.revisions ?? []), { ts: n.updatedAt, title: n.title, content: n.content }].slice(-10)
+              : n.revisions;
+            return { ...n, ...patch, ...(changed ? { revisions } : {}), updatedAt: Date.now() };
           }
           return n;
         });
@@ -996,7 +1107,7 @@ export class NoteStore {
     const exportedAt = new Date().toISOString();
     const normalized = await parseBackupPayload(JSON.stringify({
       version: 2, exportedAt,
-      notes: this.notes, folders: this.folders, prefs: sanitizePrefs(this.prefs), revisions: this.revisionsMap,
+      notes: this.notes, folders: this.folders, prefs: sanitizePrefs(this.prefs), revisions: this.revisionsMap, voiceMemos: this.voiceMemos,
     }));
     const secret = passphrase?.trim();
     const hasLocks = normalized.notes.some((note) => note.locked || !!note.pinHash);
@@ -1069,6 +1180,7 @@ export class NoteStore {
       (n.images ?? []).forEach((u) => referenced.add(u));
       (n.files ?? []).forEach((f) => referenced.add(f.path));
     }
+    this.voiceMemos.forEach((memo) => referenced.add(memo.path));
     const orphans: string[] = [];
     for (const sub of ["images", "files", "attachments", "dup"]) {
       const dir = `${FileSystem.documentDirectory}${sub}/`;
@@ -1091,8 +1203,8 @@ export class NoteStore {
   /** Deep-copy the full persisted state (used for pre-restore rollback snapshots). */
   snapshotState() {
     return JSON.parse(JSON.stringify({
-      notes: this.notes, folders: this.folders, prefs: this.prefs, revisions: this.revisionsMap,
-    })) as { notes: Note[]; folders: Folder[]; prefs: Preferences; revisions: Record<string, NoteRevision[]> };
+      notes: this.notes, folders: this.folders, prefs: this.prefs, revisions: this.revisionsMap, voiceMemos: this.voiceMemos,
+    })) as { notes: Note[]; folders: Folder[]; prefs: Preferences; revisions: Record<string, NoteRevision[]>; voiceMemos: VoiceMemo[] };
   }
 
   /** Restore a snapshotState() capture (rollback path). */
@@ -1102,7 +1214,8 @@ export class NoteStore {
     this.folders = snap.folders;
     this.prefs = snap.prefs;
     this.revisionsMap = snap.revisions;
-    this.markDirty(NOTES_KEY); this.markDirty(FOLDERS_KEY); this.markDirty(PREFS_KEY); this.markDirty(REVISIONS_KEY);
+    this.voiceMemos = snap.voiceMemos ?? [];
+    this.markDirty(NOTES_KEY); this.markDirty(FOLDERS_KEY); this.markDirty(PREFS_KEY); this.markDirty(REVISIONS_KEY); this.markDirty(VOICE_MEMOS_KEY);
     await this.flushPersist();
 
     // Reminder changes are external side effects; reconcile only after storage commits.
@@ -1117,18 +1230,20 @@ export class NoteStore {
   }
 
   /** Apply a planned backup restore (merge or replace). Returns number of notes added. */
-  async applyBackup(plan: { notes: Note[]; folders: Folder[]; revisions: Record<string, NoteRevision[]>; added: number }, mode: "merge" | "replace", prefs?: Partial<Preferences>, expectedRevision?: number): Promise<number> {
+  async applyBackup(plan: { notes: Note[]; folders: Folder[]; revisions: Record<string, NoteRevision[]>; voiceMemos: VoiceMemo[]; added: number }, mode: "merge" | "replace", prefs?: Partial<Preferences>, expectedRevision?: number): Promise<number> {
     if (expectedRevision !== undefined && this.rev !== expectedRevision) {
       throw new BackupError("restore-conflict", "Your notes changed while the restore was being prepared. No changes were applied; start the restore again.");
     }
     const previousNotes = this.notes;
+    const previousVoiceMemos = this.voiceMemos;
     if (prefs) this.prefs = { ...this.prefs, ...prefs };
     const before = new Set(this.notes.map((n) => n.id));
     this.notes = plan.notes;
     this.folders = plan.folders;
     this.revisionsMap = plan.revisions;
+    this.voiceMemos = plan.voiceMemos;
     const touched = mode === "replace" ? this.notes : this.notes.filter((n) => !before.has(n.id));
-    this.markDirty(NOTES_KEY); this.markDirty(FOLDERS_KEY); this.markDirty(REVISIONS_KEY);
+    this.markDirty(NOTES_KEY); this.markDirty(FOLDERS_KEY); this.markDirty(REVISIONS_KEY); this.markDirty(VOICE_MEMOS_KEY);
     if (prefs) this.markDirty(PREFS_KEY);
     await this.flushPersist();
 
@@ -1138,6 +1253,12 @@ export class NoteStore {
     for (const note of touched) {
       if (!note.deletedAt && note.remindAt && note.remindAt > now) {
         void scheduleReminder(note).catch(() => {});
+      }
+    }
+    if (mode === "replace") {
+      const retained = new Set([...this.voiceMemos.map((memo) => memo.path), ...this.notes.flatMap(noteArtifactPaths)]);
+      for (const memo of previousVoiceMemos) {
+        if (!retained.has(memo.path)) void deleteFileIfLocal(memo.path);
       }
     }
     this.emit();
@@ -1168,7 +1289,7 @@ export class NoteStore {
     // mutation and attachment before exposing the new state to the running app.
     const baseRevision = this.rev;
     const plan = planRestore(
-      { notes: this.notes, folders: this.folders, revisions: this.revisionsMap },
+      { notes: this.notes, folders: this.folders, revisions: this.revisionsMap, voiceMemos: this.voiceMemos },
       payload,
       "merge",
     );
@@ -1225,11 +1346,13 @@ export class NoteStore {
       this.notes = plan.notes;
       this.folders = plan.folders;
       this.revisionsMap = plan.revisions;
+      this.voiceMemos = plan.voiceMemos;
       this.prefs = { ...this.prefs, lastManualRestoreAt: Date.now(), lastBackupError: undefined };
       this.markDirty(NOTES_KEY);
       this.markDirty(FOLDERS_KEY);
       this.markDirty(PREFS_KEY);
       this.markDirty(REVISIONS_KEY);
+      this.markDirty(VOICE_MEMOS_KEY);
       await this.flushPersist();
       this.emit();
 

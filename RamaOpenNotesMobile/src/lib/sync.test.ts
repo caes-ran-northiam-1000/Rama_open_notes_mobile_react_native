@@ -155,7 +155,20 @@ test("serialization is canonical across key order and optional undefined fields"
 test("standalone widgets round-trip as part of the note sync payload", () => {
   const widgets = [
     { id: "date-1", type: "date" as const, format: "short" as const },
-    { id: "tasks-1", type: "tasks" as const, items: [{ id: "task-1", text: "Ship it", done: true }] },
+    {
+      id: "tasks-1",
+      type: "tasks" as const,
+      items: [{
+        id: "task-1",
+        text: "Ship it",
+        done: true,
+        notes: "Release checklist",
+        createdAt: 1_798_426_492_000,
+        completedAt: 1_798_426_500_000,
+        sharedFolderName: "Work",
+        subtasks: [{ id: "subtask-1", text: "Verify backup", done: false }],
+      }],
+    },
     { id: "link-1", type: "link" as const, url: "https://example.com" },
   ];
   const restored = parseSyncOperation(serializeSyncOperation(operation({ note: note({ widgets }) })));

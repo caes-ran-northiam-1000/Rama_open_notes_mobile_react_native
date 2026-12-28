@@ -26,12 +26,13 @@ export function FileAudioPlay({ uri, name, t }: { uri: string; name?: string; t:
 
 const formatTime = (seconds: number) => Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
 
-export function AudioNotePlayer({ uri, name }: { uri: string; name?: string }) {
+export function AudioNotePlayer({ uri, name, layout = "inline" }: { uri: string; name?: string; layout?: "inline" | "fullPage" }) {
   const t = useTheme();
   const playback = useSyncExternalStore(nowPlaying.subscribe, nowPlaying.get);
   const [barWidth, setBarWidth] = useState(0);
   useEffect(() => { nowPlaying.play(uri, name ?? "Voice memo"); }, [uri]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const fullPage = layout === "fullPage";
   const isCurrent = playback.track?.uri === uri;
   const playing = isCurrent && playback.playing;
   const position = isCurrent ? playback.position : 0;
@@ -39,7 +40,7 @@ export function AudioNotePlayer({ uri, name }: { uri: string; name?: string }) {
   const fraction = duration > 0 ? Math.min(1, position / duration) : 0;
 
   return (
-    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 14 }}>
+    <View style={{ flex: 1, alignSelf: fullPage ? "stretch" : undefined, width: fullPage ? "100%" : undefined, alignItems: "center", justifyContent: "center", padding: fullPage ? 24 : 32, gap: 14 }}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={playing ? "Pause " + (name ?? "audio") : "Play " + (name ?? "audio")}
@@ -47,7 +48,7 @@ export function AudioNotePlayer({ uri, name }: { uri: string; name?: string }) {
         onPress={() => nowPlaying.toggle()}
         style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: t.accent, alignItems: "center", justifyContent: "center" }}
       >
-        <Ionicons name={playing ? "pause" : "play"} size={30} color="#fff" />
+        <Ionicons name={playing ? "pause" : "play"} size={30} color={t.accentText} />
       </Pressable>
       <Pressable
         accessibilityRole="button"
@@ -66,7 +67,7 @@ export function AudioNotePlayer({ uri, name }: { uri: string; name?: string }) {
           <View style={{ height: 4, width: (fraction * 100) + "%", backgroundColor: t.accent }} />
         </View>
       </Pressable>
-      <View style={{ flexDirection: "row", gap: 10 }}>
+      {!fullPage && <View style={{ flexDirection: "row", gap: 10 }}>
         {[0.75, 1, 1.25, 1.5, 2].map((speed) => {
           const selected = playback.rate === speed;
           return (
@@ -83,7 +84,7 @@ export function AudioNotePlayer({ uri, name }: { uri: string; name?: string }) {
             </Pressable>
           );
         })}
-      </View>
+      </View>}
       <Text accessibilityLabel={"Playback position " + formatTime(position) + " of " + formatTime(duration)} style={{ color: t.sub, fontSize: 13, fontVariant: ["tabular-nums"] }}>
         {formatTime(position)} / {formatTime(duration)}
       </Text>

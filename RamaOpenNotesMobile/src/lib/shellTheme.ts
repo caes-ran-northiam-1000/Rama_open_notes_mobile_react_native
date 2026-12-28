@@ -1,41 +1,69 @@
-// Fixed palettes selected from the device's light/dark appearance.
+// App-selected theme palettes; selection is independent of the device appearance.
 export interface ShellColors {
   window: string; sidebar: string; card: string; border: string;
   text: string; muted: string; accent: string;
 }
 export interface ShellTheme { id: string; name: string; mode: "light" | "dark"; colors: ShellColors }
 
-export const DEFAULT_THEME_ID = "system";
+export const DEFAULT_THEME_ID = "plain-white";
 
-export const LIGHT_MODE_THEME: ShellTheme = {
-  id: "system-light",
-  name: "Light",
-  mode: "light",
-  colors: {
-    window: "#FFFFFF", sidebar: "#F3F4F6", card: "#FFFFFF", border: "#D1D5DB",
-    text: "#111827", muted: "#6B7280", accent: "#2563EB",
+export const SHELL_THEMES: ShellTheme[] = [
+  {
+    id: "plain-white",
+    name: "Plain White",
+    mode: "light",
+    colors: {
+      window: "#FFFFFF", sidebar: "#F3F4F6", card: "#FFFFFF", border: "#D1D5DB",
+      text: "#111827", muted: "#6B7280", accent: "#2563EB",
+    },
   },
-};
-
-export const GRAPHITE_MODE_THEME: ShellTheme = {
-  id: "system-graphite",
-  name: "Graphite",
-  mode: "dark",
-  colors: {
-    window: "#1E1E2E", sidebar: "#252535", card: "#2A2A3A", border: "#3A3A4A",
-    text: "#FFFFFF", muted: "#9CA3AF", accent: "#3B82F6",
+  {
+    id: "plain-dark",
+    name: "Plain Dark",
+    mode: "dark",
+    colors: {
+      window: "#211F29", sidebar: "#292733", card: "#34313D", border: "#4A4654",
+      text: "#F4F1F7", muted: "#B5AFBD", accent: "#A9C4F5",
+    },
   },
-};
+  {
+    id: "purple-light",
+    name: "Purple Light",
+    mode: "light",
+    colors: {
+      window: "#F6F2FB", sidebar: "#EBE5F5", card: "#FFFCFF", border: "#D8CCE8",
+      text: "#2C2238", muted: "#746880", accent: "#7952A8",
+    },
+  },
+  {
+    id: "purple-dark",
+    name: "Purple Dark",
+    mode: "dark",
+    colors: {
+      window: "#211B2B", sidebar: "#2A2236", card: "#342A40", border: "#4A3B5A",
+      text: "#F4EDF9", muted: "#B7A9C4", accent: "#C7A5F4",
+    },
+  },
+];
 
-export function themeForColorScheme(scheme: "light" | "dark" | null): ShellTheme {
-  return scheme === "dark" ? GRAPHITE_MODE_THEME : LIGHT_MODE_THEME;
+export const LIGHT_MODE_THEME = SHELL_THEMES[0];
+export const GRAPHITE_MODE_THEME = SHELL_THEMES[1];
+
+export function themeById(id: string, customThemes: readonly ShellTheme[] = []): ShellTheme {
+  return SHELL_THEMES.find((theme) => theme.id === id)
+    ?? customThemes.find((theme) => theme.id === id)
+    ?? SHELL_THEMES[0];
 }
 
-/** Legacy persisted theme IDs are ignored; appearance is controlled by the device. */
-export function normalizeThemeId(_id: string): string {
-  return DEFAULT_THEME_ID;
+export function normalizeThemeId(
+  id: unknown,
+  customThemes: readonly ShellTheme[] = [],
+  fallbackId = DEFAULT_THEME_ID,
+): string {
+  const themes = [...SHELL_THEMES, ...customThemes];
+  if (typeof id === "string" && themes.some((theme) => theme.id === id)) return id;
+  return themes.some((theme) => theme.id === fallbackId) ? fallbackId : DEFAULT_THEME_ID;
 }
-
 
 export type CustomShellTheme = ShellTheme;
 

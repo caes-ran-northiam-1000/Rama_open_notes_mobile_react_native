@@ -297,7 +297,7 @@ export default function SubNoteEditorScreen() {
                 <Text style={{ color: t.text }}>Cancel</Text>
               </Pressable>
               <Pressable onPress={handleSaveTitle} style={[styles.modalButton, styles.modalButtonPrimary, { backgroundColor: t.accent }]}>
-                <Text style={{ color: "#fff", fontWeight: "600" }}>Save</Text>
+                <Text style={{ color: t.accentText, fontWeight: "600" }}>Save</Text>
               </Pressable>
             </View>
           </View>

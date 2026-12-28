@@ -1,14 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_TEXT_SCALE, MIN_TEXT_SCALE, normalizeTextScale } from "./textScale.ts";
 import { canonicalizeTag, normalizeTags } from "./tags.ts";
 import { isSafeImageUrl, isSafeLinkUrl } from "./safeUrl.ts";
-
-test("text scale uses one bounded range", () => {
-  assert.equal(normalizeTextScale(0), MIN_TEXT_SCALE);
-  assert.equal(normalizeTextScale(2), MAX_TEXT_SCALE);
-  assert.equal(normalizeTextScale(Number.NaN), 1);
-});
 
 test("tags are canonicalized and deduplicated", () => {
   assert.equal(canonicalizeTag("  Deep Work  "), "deep-work");

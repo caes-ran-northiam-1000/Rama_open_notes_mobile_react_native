@@ -253,7 +253,7 @@ export default function SketchScreen() {
           hitSlop={8}
           style={{ backgroundColor: t.accent, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 6, opacity: saving || !strokes.length ? 0.5 : 1 }}
         >
-          <Text style={{ color: "#fff", fontWeight: "700", fontSize: 13 }}>{saving ? "Saving…" : "Save"}</Text>
+          <Text style={{ color: t.accentText, fontWeight: "700", fontSize: 13 }}>{saving ? "Saving…" : "Save"}</Text>
         </Pressable>
       </View>
       <SketchCanvas strokes={strokes} onStroke={saving ? undefined : addStroke} color={color} width={strokeW} tool={tool} />
@@ -268,7 +268,7 @@ export default function SketchScreen() {
               hitSlop={6}
               style={{ padding: 8, borderRadius: 8, backgroundColor: tool === "pen" ? t.accent : t.bg }}
             >
-              <Ionicons name="pencil" size={20} color={tool === "pen" ? "#fff" : t.text} />
+              <Ionicons name="pencil" size={20} color={tool === "pen" ? t.accentText : t.text} />
             </Pressable>
             <Pressable
               accessibilityRole="radio"
@@ -278,7 +278,7 @@ export default function SketchScreen() {
               hitSlop={6}
               style={{ padding: 8, borderRadius: 8, backgroundColor: tool === "eraser" ? t.accent : t.bg }}
             >
-              <MaterialCommunityIcons name="eraser" size={20} color={tool === "eraser" ? "#fff" : t.text} />
+              <MaterialCommunityIcons name="eraser" size={20} color={tool === "eraser" ? t.accentText : t.text} />
             </Pressable>
           </View>
           <View style={{ width: 1, height: 22, backgroundColor: t.border, marginHorizontal: 4 }} />

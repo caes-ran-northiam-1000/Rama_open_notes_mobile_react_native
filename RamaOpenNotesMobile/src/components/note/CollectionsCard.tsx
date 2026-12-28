@@ -7,7 +7,7 @@ import { CollectionCard } from "./CollectionCard";
 interface CollectionsCardProps {
   collections: NoteCollection[];
   parentId: string;
-  theme: { bg: string; card: string; border: string; text: string; sub: string; accent: string; sidebar: string };
+  theme: { bg: string; card: string; border: string; text: string; sub: string; accent: string; accentText: string; sidebar: string };
   onAddNote: (collectionId: string, title: string, content: string) => void;
   onUpdateNote: (collectionId: string, noteId: string, patch: { title?: string; content?: string }) => void;
   onDeleteNote: (collectionId: string, noteId: string) => void;

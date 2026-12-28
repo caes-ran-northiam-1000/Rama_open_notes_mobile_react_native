@@ -6,28 +6,56 @@ import { useTheme, useHeaderInset } from "../../lib/hooks";
 import { FadeIn, PressableScale, useReduceMotion } from "../Animated";
 import { EdgeFadeOverlay } from "../EdgeFade";
 
-const TITLEBAR_EXTRA = 35; // buttons (~30) + bottom padding (5) below the status-bar inset
+const TITLEBAR_CONTENT_HEIGHT = 39;
+const MAX_EXTENSION_HEIGHT = 104;
 
-/** Rama-shell chrome for mobile: floating title-bar icons, full-screen drawer page, content. */
+/** Rama-shell chrome for mobile: fixed top bar, full-screen drawer page, content. */
 export function Shell({
-  title, drawer, children, right, closeSignal = 0,
+  title, drawer, children, right, headerExtension, extensionExpanded = false, extensionHeight = 52, closeSignal = 0,
 }: {
   title: string;
   drawer?: React.ReactNode;
   right?: React.ReactNode;
+  headerExtension?: React.ReactNode;
+  extensionExpanded?: boolean;
+  extensionHeight?: number;
   children: React.ReactNode;
   closeSignal?: number;
 }) {
   const t = useTheme();
   const topInset = useHeaderInset();
-  const titlebarH = topInset + TITLEBAR_EXTRA;
+  const titleRowHeight = topInset + TITLEBAR_CONTENT_HEIGHT;
   const { width } = useWindowDimensions();
   const [open, setOpen] = React.useState(false);
   const [drawerMounted, setDrawerMounted] = React.useState(false);
   const [slide] = useState(() => new Animated.Value(0));
+  const [extensionProgress] = useState(() => new Animated.Value(0));
   const drawerPage = !!drawer;
   const drawerWidth = Math.min(width * 0.82, 300);
   const reduceMotion = useReduceMotion();
+  const safeExtensionHeight = Math.max(0, Math.min(extensionHeight, MAX_EXTENSION_HEIGHT));
+  const topBarHeight = extensionProgress.interpolate({
+    inputRange: [0, MAX_EXTENSION_HEIGHT],
+    outputRange: [titleRowHeight, titleRowHeight + MAX_EXTENSION_HEIGHT],
+  });
+  const extensionOpacity = extensionProgress.interpolate({
+    inputRange: [0, 12, MAX_EXTENSION_HEIGHT],
+    outputRange: [0, 1, 1],
+  });
+
+  useEffect(() => {
+    extensionProgress.stopAnimation();
+    const target = extensionExpanded ? safeExtensionHeight : 0;
+    if (reduceMotion) {
+      extensionProgress.setValue(target);
+      return;
+    }
+    Animated.timing(extensionProgress, {
+      toValue: target,
+      duration: 200,
+      useNativeDriver: false,
+    }).start();
+  }, [extensionExpanded, extensionProgress, reduceMotion, safeExtensionHeight]);
 
   const toggle = (v: boolean) => {
     setOpen(v);
@@ -118,6 +146,51 @@ export function Shell({
 
   return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
+      <Animated.View
+        style={[styles.topBarClip, { height: topBarHeight }]}
+        pointerEvents={drawerMounted ? "none" : "box-none"}
+      >
+        <View
+          style={[
+            styles.titlebar,
+            {
+              height: titleRowHeight,
+              paddingTop: topInset,
+              backgroundColor: t.bg,
+            },
+          ]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open menu"
+            accessibilityState={{ expanded: open }}
+            onPress={() => toggle(true)}
+            hitSlop={12}
+            style={({ pressed }) => [
+              styles.floatingButton,
+              { backgroundColor: pressed ? "#E9D5FF" : "#F3E8FF", transform: [{ scale: pressed ? 0.95 : 1 }] },
+            ]}
+          >
+            <Image source={require("../../../assets/drawer-icon.png")} style={styles.drawerIcon} />
+          </Pressable>
+          <Text accessibilityRole="header" style={[styles.tbTitle, { color: t.text }]} numberOfLines={1}>{title}</Text>
+          {right}
+        </View>
+        <Animated.View
+          accessibilityElementsHidden={!extensionExpanded}
+          importantForAccessibility={extensionExpanded ? "auto" : "no-hide-descendants"}
+          pointerEvents={extensionExpanded ? "auto" : "none"}
+          style={{
+            height: extensionProgress,
+            opacity: extensionOpacity,
+            overflow: "hidden",
+            transform: [{ translateY: extensionProgress.interpolate({ inputRange: [0, MAX_EXTENSION_HEIGHT], outputRange: [-6, 0] }) }],
+          }}
+        >
+          {headerExtension}
+        </Animated.View>
+      </Animated.View>
+
       <View
         accessibilityElementsHidden={drawerMounted}
         importantForAccessibility={drawerMounted ? "no-hide-descendants" : "auto"}
@@ -129,45 +202,6 @@ export function Shell({
           <View {...pan.panHandlers} style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 24, zIndex: 6 }} />
         )}
       </View>
-
-      {!drawerMounted && (
-      <View style={[styles.titlebar, { paddingTop: topInset }]} pointerEvents="box-none">
-        <View style={[styles.floatingControls, { paddingTop: topInset + 8 }]}>
-          <View style={[
-            styles.squirclePill,
-            { backgroundColor: t.card },
-          ]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Open menu"
-              accessibilityState={{ expanded: open }}
-              onPress={() => toggle(true)}
-              hitSlop={12}
-              style={({ pressed }) => [
-                styles.pillButton,
-                { backgroundColor: pressed ? t.accent + "20" : "transparent", transform: [{ scale: pressed ? 0.95 : 1 }] },
-              ]}
-            >
-              <Image source={require("../../../assets/drawer-icon.png")} style={styles.drawerIcon} />
-            </Pressable>
-            {right && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="More options"
-                hitSlop={12}
-                style={({ pressed }) => [
-                  styles.pillButton,
-                  { backgroundColor: pressed ? t.accent + "20" : "transparent", transform: [{ scale: pressed ? 0.95 : 1 }] },
-                ]}
-              >
-                {right}
-              </Pressable>
-            )}
-          </View>
-        </View>
-        <Text accessibilityRole="header" style={[styles.tbTitle, { color: t.text, paddingTop: topInset + 8 }]} numberOfLines={1}>{title}</Text>
-      </View>
-      )}
 
       {drawerMounted && drawerPage && (
         <Animated.View pointerEvents="box-none" style={[styles.backdrop, { opacity: backdropOpacity }]}>
@@ -274,33 +308,18 @@ export function DrawerItem({ icon, label, active, onPress, danger, onLongPress, 
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  topBarClip: { overflow: "hidden", zIndex: 10 },
   titlebar: {
-    position: "absolute", top: 0, left: 0, right: 0,
-    paddingTop: 0, paddingBottom: 0, zIndex: 10,
-  },
-  floatingControls: {
-    position: "absolute",
-    left: 12,
-    top: 0,
-    flexDirection: "column",
-    gap: 8,
+    flexDirection: "row",
     alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 12,
   },
-  squirclePill: {
-    flexDirection: "column",
-    gap: 4,
-    padding: 4,
-    borderRadius: 24,
-    shadowColor: "#000000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  pillButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+  floatingButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    marginLeft: 8,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -317,8 +336,8 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   tbBtn: { padding: 5 },
-  drawerIcon: { width: 24, height: 24 },
-  tbTitle: { flex: 1, fontSize: 16, fontWeight: "600", marginLeft: 70, paddingLeft: 8 },
+  drawerIcon: { width: 20, height: 20 },
+  tbTitle: { flex: 1, fontSize: 16, fontWeight: "600" },
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "#000000", zIndex: 15, elevation: 15 },
   drawerPage: {
     position: "absolute", top: 0, left: 0, bottom: 0, maxWidth: "100%", maxHeight: "100%", zIndex: 20, elevation: 20,

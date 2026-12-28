@@ -183,7 +183,7 @@ export interface LibraryStats {
   favoriteNotes: number;
   notesWithReminders: number;
   overdueReminders: number;
-  notesWithWidgets: number;
+  notesWithTaskManager: number;
   notesCreatedLast7Days: number;
   notesCreatedLast30Days: number;
   notesUpdatedLast30Days: number;
@@ -240,7 +240,7 @@ export function calculateLibraryStats(notes: readonly Note[], now = Date.now(), 
   let favoriteNotes = 0;
   let notesWithReminders = 0;
   let overdueReminders = 0;
-  let notesWithWidgets = 0;
+  let notesWithTaskManager = 0;
   let createdThisMonth = 0;
   let notesCreatedLast7Days = 0;
   let notesCreatedLast30Days = 0;
@@ -281,7 +281,7 @@ export function calculateLibraryStats(notes: readonly Note[], now = Date.now(), 
       if (note.remindAt > now) notesWithReminders += 1;
       else overdueReminders += 1;
     }
-    if ((note.widgets?.length ?? 0) > 0) notesWithWidgets += 1;
+    if (note.widgets?.some((widget) => widget.type === "tasks") === true) notesWithTaskManager += 1;
     if (Number.isFinite(note.createdAt) && note.createdAt >= monthStart.getTime() && note.createdAt <= now) createdThisMonth += 1;
     if (Number.isFinite(note.createdAt) && note.createdAt >= sevenDayCutoff && note.createdAt <= now) notesCreatedLast7Days += 1;
     if (Number.isFinite(note.createdAt) && note.createdAt >= thirtyDayCutoff && note.createdAt <= now) notesCreatedLast30Days += 1;
@@ -362,7 +362,7 @@ export function calculateLibraryStats(notes: readonly Note[], now = Date.now(), 
     favoriteNotes,
     notesWithReminders,
     overdueReminders,
-    notesWithWidgets,
+    notesWithTaskManager,
     notesCreatedLast7Days,
     notesCreatedLast30Days,
     notesUpdatedLast30Days,

@@ -81,7 +81,8 @@
           "faceIDPermission": "Allow Rama Open Notes to unlock notes with Face ID."
         }
       ],
-      "expo-background-task"
+      "expo-background-task",
+      "expo-video"
     ],
     "scheme": "rama-notes",
     "runtimeVersion": {

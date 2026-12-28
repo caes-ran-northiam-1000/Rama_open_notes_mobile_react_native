@@ -115,7 +115,7 @@ test("library breakdown counts organization, journal, reminders and attachment k
       pinned: true,
       favorite: true,
       remindAt: now + 60_000,
-      widgets: [{ id: "widget-a", type: "date" }],
+      widgets: [{ id: "widget-a", type: "tasks", items: [{ id: "task-a", text: "Ship", done: false }] }],
       images: ["file:///image-a.jpg"],
       files: [
         { id: "audio", name: "memo.m4a", mime: "audio/mp4", size: 1200 },
@@ -130,7 +130,7 @@ test("library breakdown counts organization, journal, reminders and attachment k
   assert.equal(result.pinnedNotes, 1);
   assert.equal(result.favoriteNotes, 1);
   assert.equal(result.notesWithReminders, 1);
-  assert.equal(result.notesWithWidgets, 1);
+  assert.equal(result.notesWithTaskManager, 1);
   assert.equal(result.journalNotes, 1);
   assert.equal(result.journalWords, 3);
   assert.equal(result.imageAttachments, 1);

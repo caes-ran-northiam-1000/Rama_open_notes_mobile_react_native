@@ -1,12 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { View, Text, TextInput, Pressable, StyleSheet, Alert, Modal, Animated, ActivityIndicator, Share, PanResponder, BackHandler, Platform } from "react-native";
+import type { TextInputInstance } from "react-native";
 import { PillFlatList as FlatList, PillScrollView as ScrollView } from "../components/PillScroll";
 import { router, useLocalSearchParams, useFocusEffect } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
+import Svg, { Path } from "react-native-svg";
 import * as Clipboard from "expo-clipboard";
-import { nowPlaying } from "../lib/nowPlaying";
 import { useStore } from "../lib/useStore";
 import { store as appStore } from "../lib/store";
 import { useTheme } from "../lib/hooks";
@@ -17,6 +18,7 @@ import { Note } from "../lib/types";
 import { Shell, DrawerSection, DrawerItem } from "../components/shell/Shell";
 import { useSnackbar } from "../components/Snackbar";
 import { PressableScale, FadeIn, PopIn, useReduceMotion } from "../components/Animated";
+import { BottomSheet } from "../components/BottomSheet";
 import { EdgeFadeOverlay } from "../components/EdgeFade";
 import { useShareIntent } from "expo-share-intent";
 import { JOURNAL_FOLDER, promptOfDay, journalEntryFor, onThisDay, JOURNAL_CARD_BODY } from "../lib/journal";
@@ -45,13 +47,6 @@ function noteAccessibilityLabel(n: Note): string {
   return `${displayTitle(n)}${states.length ? `, ${states.join(", ")}` : ""}`;
 }
 
-
-function needsLightText(hex: string): boolean {
-  const h = (NOTE_COLORS[hex] ?? "").replace("#", "");
-  if (h.length !== 6) return false;
-  const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
-  return (0.299 * r + 0.587 * g + 0.114 * b) < 140;
-}
 
 const COLLECTION_PREDS: Record<string, (n: Note) => boolean> = {
   pinned: (n) => !!n?.pinned, locked: (n) => !!n?.locked,
@@ -150,7 +145,15 @@ export default function HomeScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasShareIntent]);
   const [search, setSearch] = useState("");
+  const [searchExpanded, setSearchExpanded] = useState(false);
+  const searchInputRef = useRef<TextInputInstance | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [selectionActionsOpen, setSelectionActionsOpen] = useState(false);
+  useEffect(() => {
+    if (!searchExpanded) return;
+    const timeout = setTimeout(() => searchInputRef.current?.focus(), 200);
+    return () => clearTimeout(timeout);
+  }, [searchExpanded]);
   const [importing, setImporting] = useState(false);
   const [importSheet, setImportSheet] = useState(false);
   const [actionNote, setActionNote] = useState<Note | null>(null);
@@ -232,6 +235,9 @@ export default function HomeScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- store.rev is the change signal; store.notes mutates in place
     [store, store.rev, folder, search, tagFilter, fileMode, smart, archivedMode]
   );
+  const allVisibleSelected = notes.length > 0 && notes.every((note) => selected.has(note.id));
+  const allSelectedPinned = selected.size > 0 && [...selected].every((id) => store.note(id)?.pinned);
+  const allSelectedArchived = selected.size > 0 && [...selected].every((id) => !!store.note(id)?.archivedAt);
   // drag-reorder only makes sense for the unfiltered manual-sort list
   const canReorder = store.prefs.sortBy === "manual" && store.prefs.viewMode === "list"
     && !folder && !tagFilter && !fileMode && !archivedMode && !smart && !search.trim();
@@ -376,7 +382,7 @@ export default function HomeScreen() {
           onPress={() => { setArchivedMode((v) => !v); setFolder(null); setTagFilter(null); setFileMode(false); setSmart(null); closeDrawer(); }} />
       </DrawerSection>
       <DrawerSection title="FOLDERS" staggerIndex={1}>
-        <DrawerItem icon="folder-open-outline" label="All Folders" onPress={() => { closeDrawer(); router.push("/folders"); }} />
+        <DrawerItem icon="folder-open-outline" label="Manage folders" onPress={() => { closeDrawer(); router.push("/folders"); }} />
       </DrawerSection>
       <DrawerSection title="SMART VIEWS" staggerIndex={2}>
         {BUILTIN_COLLECTIONS.map((collection) => (
@@ -401,7 +407,7 @@ export default function HomeScreen() {
         <DrawerItem icon="checkbox-outline" label={`Tasks (${store.activeNotes().filter(n=>!n.locked&&!n.incognito).reduce((a,n)=>a+n.body.split("\n").filter(l=>/^[-*+]\s+\[ \]/.test(l.trim())).length,0)})`} onPress={() => { closeDrawer(); router.push("/tasks"); }} />
         <DrawerItem icon="timer-outline" label="Focus Timer" onPress={() => { closeDrawer(); router.push("/focus"); }} />
         <DrawerItem icon="time-outline" label="Review Queue" onPress={() => { closeDrawer(); router.push("/review"); }} />
-        <DrawerItem icon="stats-chart-outline" label="Stats" onPress={() => { closeDrawer(); router.push("/stats"); }} />
+        <DrawerItem icon="stats-chart-outline" label="View your Stats" onPress={() => { closeDrawer(); router.push("/stats"); }} />
         <DrawerItem icon="copy-outline" label="Possible duplicates" onPress={() => { closeDrawer(); router.push("/dupes"); }} />
         <DrawerItem icon="flash-outline" label={STRINGS.quickSwitch} onPress={() => { setSwitcherOpen(true); setSwitcherQ(""); closeDrawer(); }} />
       </DrawerSection>
@@ -436,85 +442,147 @@ export default function HomeScreen() {
     </>
   );
 
+  const pageTitle = smart ? ("Smart: " + (store.prefs.smartCollections.find((item) => item.id === (smart as any).colKey)?.name ?? BUILTIN_COLLECTIONS.find((item) => item.id === (smart as any).colKey)?.name ?? (smart as any).colKey ?? "filter")) : fileMode ? "File Notes" : archivedMode ? "Archived" : tagFilter ? `#${tagFilter}` : folder ?? "";
+  const closeSearch = () => {
+    searchInputRef.current?.blur();
+    setSearch("");
+    setSearchExpanded(false);
+  };
+  const toggleSearch = () => {
+    if (searchExpanded) {
+      closeSearch();
+      return;
+    }
+    setSearchExpanded(true);
+  };
+  const toggleSelectMode = () => {
+    searchInputRef.current?.blur();
+    setSelectMode((active) => !active);
+    setSelected(new Set());
+  };
+  const selectionActionItems: { icon: string; label: string; disabled?: boolean; danger?: boolean; onPress: () => void }[] = [
+        { icon: allVisibleSelected ? "remove-circle-outline" : "checkbox-outline", label: allVisibleSelected ? "Deselect all" : "Select all", disabled: notes.length === 0, onPress: () => setSelected(allVisibleSelected ? new Set() : new Set(notes.map((note) => note.id))) },
+        { icon: allSelectedPinned ? "pin" : "pin-outline", label: allSelectedPinned ? "Unpin selected" : "Pin selected", disabled: selected.size === 0, onPress: () => bulkAction("pin") },
+        { icon: "folder-outline", label: "Move to folder", disabled: selected.size === 0, onPress: () => bulkAction("move") },
+        { icon: "share-outline", label: "Share selected", disabled: selected.size === 0, onPress: shareSelected },
+        { icon: allSelectedArchived ? "archive" : "archive-outline", label: allSelectedArchived ? "Unarchive selected" : "Archive selected", disabled: selected.size === 0, onPress: bulkArchive },
+        { icon: "color-palette-outline", label: "Set color", disabled: selected.size === 0, onPress: bulkSetColor },
+        { icon: "pricetag-outline", label: "Add tag", disabled: selected.size === 0, onPress: bulkAddTag },
+        { icon: "pricetags-outline", label: "Remove tag", disabled: selected.size === 0, onPress: bulkRemoveTag },
+        { icon: "trash-outline", label: "Move to Trash", disabled: selected.size === 0, danger: true, onPress: () => bulkAction("trash") },
+        { icon: "close-circle-outline", label: "Exit select", onPress: toggleSelectMode },
+      ];
+  const optionMenuItems: { icon: string; label: string; disabled?: boolean; danger?: boolean; accent?: boolean; onPress: () => void }[] = [
+        { icon: "search", label: searchExpanded ? "Close search" : "Search", onPress: toggleSearch },
+        { icon: selectMode ? "close" : "checkbox-outline", label: selectMode ? "Exit select" : "Select", accent: selectMode, onPress: toggleSelectMode },
+        { icon: store.prefs.viewMode === "grid" ? "list" : "grid", label: store.prefs.viewMode === "grid" ? "List view" : "Grid view", onPress: () => store.setPrefs({ viewMode: store.prefs.viewMode === "grid" ? "list" : "grid" }) },
+        { icon: "notifications-outline", label: "Notifications", onPress: () => router.push("/notifications") },
+        { icon: "add-circle-outline", label: "New Note", accent: true, onPress: () => setTemplateModal(true) },
+        { icon: "download-outline", label: "Import notes…", onPress: () => setImportSheet(true) },
+        { icon: "mic-outline", label: "Voice Memos", onPress: () => router.push("/voice") },
+      ];
 
   return (
     <Shell
-      title={smart ? ("Smart: " + (store.prefs.smartCollections.find((item) => item.id === (smart as any).colKey)?.name ?? BUILTIN_COLLECTIONS.find((item) => item.id === (smart as any).colKey)?.name ?? (smart as any).colKey ?? "filter")) : fileMode ? "File Notes" : archivedMode ? "Archived" : tagFilter ? `#${tagFilter}` : folder ?? ""}
+      title={`Homepage ::${pageTitle ? ` ${pageTitle}` : ""}`}
       closeSignal={drawerClose}
       drawer={drawer}
       right={
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="More options"
-          accessibilityHint="Opens note list and creation actions"
-          accessibilityState={{ expanded: menuOpen }}
-          onPress={() => setMenuOpen((v) => !v)}
-          hitSlop={12}
-        >
-          <Text style={{ fontSize: 20, color: menuOpen ? t.accent : t.text, fontWeight: "300" }}>.</Text>
-        </Pressable>
+        <View style={{ flexDirection: "row", alignItems: "center" }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="More options"
+            accessibilityHint="Opens note list and creation actions"
+            accessibilityState={{ expanded: menuOpen }}
+            onPress={() => setMenuOpen((v) => !v)}
+            hitSlop={6}
+            style={({ pressed }) => ({
+              width: 28,
+              height: 28,
+              borderRadius: 14,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: pressed ? t.accent + "20" : t.card + "CC",
+              transform: [{ scale: pressed ? 0.95 : 1 }],
+            })}
+          >
+            <Ionicons name="ellipsis-horizontal" size={14} color={menuOpen ? t.accent : t.text} />
+          </Pressable>
+        </View>
+      }
+      extensionExpanded={searchExpanded || selectMode}
+      extensionHeight={(searchExpanded ? 52 : 0) + (selectMode ? 52 : 0)}
+      headerExtension={
+        <>
+          {searchExpanded && (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, height: 40, marginHorizontal: 12, marginTop: 4, marginBottom: 8, paddingHorizontal: 12, borderRadius: 12, backgroundColor: t.sidebar }}>
+              <SearchGlyph color={t.sub} size={20} />
+              <TextInput
+                ref={searchInputRef}
+                accessibilityRole="search"
+                accessibilityLabel="Search notes"
+                placeholder="Search notes, tags, folders…"
+                placeholderTextColor={t.sub}
+                value={search}
+                onChangeText={setSearch}
+                returnKeyType="search"
+                underlineColorAndroid="transparent"
+                style={{ flex: 1, color: t.text, fontSize: 15, paddingVertical: 0 }}
+              />
+              {!!search && (
+                <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setSearch("")} hitSlop={8}>
+                  <Ionicons name="close-circle" size={18} color={t.sub} />
+                </Pressable>
+              )}
+              <Pressable accessibilityRole="button" accessibilityLabel="Close search" onPress={closeSearch} hitSlop={8}>
+                <Ionicons name="close" size={18} color={t.sub} />
+              </Pressable>
+            </View>
+          )}
+          {selectMode && (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, height: 40, marginHorizontal: 12, marginTop: 4, marginBottom: 8, paddingHorizontal: 12, borderRadius: 12, backgroundColor: t.accent + "14" }}>
+              <Ionicons name="checkmark-circle-outline" size={18} color={t.accent} />
+              <Text accessibilityLiveRegion="polite" style={{ flex: 1, color: t.text, fontSize: 14, fontWeight: "600" }}>
+                {selected.size} selected
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Selected note actions"
+                accessibilityHint="Opens actions for selected notes"
+                onPress={() => setSelectionActionsOpen(true)}
+                hitSlop={8}
+                style={({ pressed }) => ({
+                  width: 32,
+                  height: 32,
+                  borderRadius: 16,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: pressed ? 0.55 : 1,
+                })}
+              >
+                <Ionicons name="ellipsis-horizontal" size={16} color={t.text} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Done selecting notes"
+                onPress={toggleSelectMode}
+                hitSlop={8}
+                style={({ pressed }) => ({
+                  width: 32,
+                  height: 32,
+                  borderRadius: 16,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: pressed ? 0.55 : 1,
+                })}
+              >
+                <Ionicons name="close" size={18} color={t.sub} />
+              </Pressable>
+            </View>
+          )}
+        </>
       }
     >
-      {selectMode && (
-        <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 8, gap: 10, backgroundColor: t.card, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border }}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Select all visible notes" onPress={() => setSelected(new Set(notes.map((n) => n.id)))} hitSlop={6}>
-            <Text style={{ color: t.accent, fontSize: 13, fontWeight: "600" }}>All</Text>
-          </Pressable>
-          <Text accessibilityLiveRegion="polite" style={{ color: t.sub, fontSize: 13, flex: 1 }}>{selected.size} selected</Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Toggle pin for selected notes"
-            accessibilityState={{ disabled: selected.size === 0 }}
-            disabled={selected.size === 0}
-            onPress={() => bulkAction("pin")}
-            hitSlop={6}
-            style={{ padding: 6, opacity: selected.size === 0 ? 0.4 : 1 }}
-          ><Ionicons name="pin" size={18} color={t.text} /></Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Move selected notes to Trash"
-            accessibilityState={{ disabled: selected.size === 0 }}
-            disabled={selected.size === 0}
-            onPress={() => bulkAction("trash")}
-            hitSlop={6}
-            style={{ padding: 6, opacity: selected.size === 0 ? 0.4 : 1 }}
-          ><Ionicons name="trash-outline" size={18} color={t.danger} /></Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Move selected notes to a folder"
-            accessibilityState={{ disabled: selected.size === 0 }}
-            disabled={selected.size === 0}
-            onPress={() => bulkAction("move")}
-            hitSlop={6}
-            style={{ padding: 6, opacity: selected.size === 0 ? 0.4 : 1 }}
-          ><Ionicons name="folder-outline" size={18} color={t.text} /></Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Share selected notes"
-            accessibilityHint="Locked and incognito notes are skipped"
-            accessibilityState={{ disabled: selected.size === 0 }}
-            disabled={selected.size === 0}
-            onPress={async () => {
-              const picked = store.notes.filter((n) => selected.has(n.id) && !n.locked && !n.incognito);
-              if (!picked.length) { snack.show("Locked and incognito notes cannot be bulk shared"); return; }
-              if (picked.length !== selected.size) snack.show("Skipped locked and incognito notes");
-              const md = picked.map((n) => `# ${n.title || "Untitled"}\n\n${n.body}\n`).join("\n---\n\n");
-              try { await Share.share({ message: md }); } catch {}
-            }}
-            hitSlop={6}
-            style={{ padding: 6, opacity: selected.size === 0 ? 0.4 : 1 }}
-          ><Ionicons name="share-outline" size={18} color={t.accent} /></Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="More actions for selected notes"
-            accessibilityState={{ disabled: selected.size === 0 }}
-            disabled={selected.size === 0}
-            onPress={bulkMoreActions}
-            hitSlop={6}
-            style={{ padding: 6, opacity: selected.size === 0 ? 0.4 : 1 }}
-          ><Ionicons name="ellipsis-horizontal" size={18} color={t.text} /></Pressable>
-        </View>
-      )}
       {!search && !folder && !tagFilter && !fileMode && !selectMode && onThisDay(store.notes).length > 0 && (
         <Pressable
           accessibilityRole="button"
@@ -539,7 +607,7 @@ export default function HomeScreen() {
           {!search && !folder && !tagFilter && !fileMode && (
             <View style={{ flexDirection: "row", gap: 12, marginTop: 14 }}>
               <Pressable accessibilityRole="button" accessibilityLabel="New note" onPress={() => setTemplateModal(true)} style={{ paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20, backgroundColor: t.accent }}>
-                <Text style={{ color: "#fff", fontWeight: "600", fontSize: 13 }}>New Note</Text>
+                <Text style={{ color: t.accentText, fontWeight: "600", fontSize: 13 }}>New Note</Text>
               </Pressable>
               <Pressable accessibilityRole="button" accessibilityLabel="Paste clipboard as a note" onPress={async () => {
                 const text = await Clipboard.getStringAsync();
@@ -583,7 +651,7 @@ export default function HomeScreen() {
                           router.push(`/note/${n.id}`);
                         }
                       }}
-                      onLongPress={() => selectMode ? toggleSelect(n.id) : noteActions(n)}
+                      onLongPress={() => noteActions(n)}
                     />
                   </View>
                 ))}
@@ -616,94 +684,84 @@ export default function HomeScreen() {
                     router.push(`/note/${item.note.id}`);
                   }
                 }}
-                onLongPress={() => selectMode ? toggleSelect(item.note.id) : noteActions(item.note)} />
+                onLongPress={() => noteActions(item.note)} />
             )}
           />
       )}
       <EdgeFadeOverlay edges={["top", "bottom"]} />
       </Animated.View>
 
-      {/* header options menu — bottom slide-up sheet */}
-      <Modal visible={menuOpen} transparent animationType="none" onRequestClose={() => setMenuOpen(false)}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close options menu"
-          style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)" }}
-          onPress={() => setMenuOpen(false)}
-        >
-          <View style={{ flex: 1, justifyContent: "flex-end" }}>
-            <View
-              accessible={false}
-              accessibilityViewIsModal
-              style={{ backgroundColor: t.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 16, paddingBottom: 32, paddingHorizontal: 16 }}
-            >
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 16, paddingHorizontal: 8 }}>
-                <Text style={{ color: t.sub, fontSize: 12, fontWeight: "700", letterSpacing: 1 }}>OPTIONS</Text>
-                <Pressable onPress={() => setMenuOpen(false)} hitSlop={8}>
-                  <Ionicons name="close" size={20} color={t.sub} />
-                </Pressable>
-              </View>
-              <TextInput
-                accessibilityRole="search"
-                accessibilityLabel="Search notes"
-                placeholder="Search notes, tags, folders…"
-                placeholderTextColor={t.sub}
-                value={search}
-                onChangeText={setSearch}
-                style={{
-                  backgroundColor: t.border + "40",
-                  borderRadius: 10,
-                  padding: 12,
-                  marginBottom: 16,
-                  color: t.text,
-                  fontSize: 16,
-                }}
-                autoFocus={false}
-              />
-              {[
-                { icon: selectMode ? "close" : "checkbox-outline", label: selectMode ? "Exit select" : "Select", accent: selectMode, onPress: () => { setSelectMode((v) => !v); setSelected(new Set()); } },
-                { icon: store.prefs.viewMode === "grid" ? "list" : "grid", label: store.prefs.viewMode === "grid" ? "List view" : "Grid view", onPress: () => store.setPrefs({ viewMode: store.prefs.viewMode === "grid" ? "list" : "grid" }) },
-                { icon: "notifications-outline", label: "Notifications", onPress: () => router.push("/notifications") },
-                { icon: "add-circle-outline", label: "New Note", accent: true, onPress: () => setTemplateModal(true) },
-                { icon: "download-outline", label: "Import notes…", onPress: () => setImportSheet(true) },
-                { icon: "play-circle-outline", label: "Go to player", onPress: () => router.push("/voice") },
-              ].map((m: any) => {
-                return (
-                  <PressableScale
-                    key={m.label}
-                    accessibilityRole="button"
-                    accessibilityLabel={m.label}
-                    accessibilityState={{ selected: !!m.accent }}
-                    onPress={() => { setMenuOpen(false); m.onPress(); }}
-                    style={{ flexDirection: "row", alignItems: "center", paddingVertical: 14, paddingHorizontal: 12 }}
-                  >
-                    <Ionicons name={m.icon as any} size={20} color={m.accent ? t.accent : t.text} />
-                    <Text style={{ color: m.accent ? t.accent : t.text, fontSize: 16 }}>{m.label}</Text>
-                  </PressableScale>
-                );
-              })}
-            </View>
-          </View>
-        </Pressable>
-      </Modal>
+      {/* Header options use the shared bottom-sheet interaction. */}
+      <BottomSheet
+        visible={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        accessibilityLabel="Close options menu"
+        sheetStyle={{ width: "100%", backgroundColor: t.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 12, paddingBottom: 28, paddingHorizontal: 16, maxHeight: "70%" }}
+      >
+        {(closeSheet) => (
+          <>
+            {optionMenuItems.map((m) => {
+              const color = m.danger ? t.danger : m.accent ? t.accent : t.text;
+              return (
+              <PressableScale
+                key={m.label}
+                accessibilityRole="button"
+                accessibilityLabel={m.label}
+                accessibilityState={{ selected: !!m.accent, disabled: !!m.disabled }}
+                disabled={!!m.disabled}
+                onPress={() => closeSheet(m.onPress)}
+                style={{ flexDirection: "row", alignItems: "center", paddingVertical: 12, paddingHorizontal: 12, opacity: m.disabled ? 0.4 : 1 }}
+              >
+                <Ionicons name={m.icon as any} size={20} color={color} />
+                <Text style={{ color, fontSize: 16 }}>{m.label}</Text>
+              </PressableScale>
+              );
+            })}
+          </>
+        )}
+      </BottomSheet>
+
+      <BottomSheet
+        visible={selectionActionsOpen}
+        onClose={() => setSelectionActionsOpen(false)}
+        accessibilityLabel="Close selected note actions"
+        sheetStyle={{ width: "100%", backgroundColor: t.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 12, paddingBottom: 28, paddingHorizontal: 16, maxHeight: "70%" }}
+      >
+        {(closeSheet) => (
+          <>
+            {selectionActionItems.map((m) => {
+              const color = m.danger ? t.danger : t.text;
+              return (
+                <PressableScale
+                  key={m.label}
+                  accessibilityRole="button"
+                  accessibilityLabel={m.label}
+                  accessibilityState={{ disabled: !!m.disabled }}
+                  disabled={!!m.disabled}
+                  onPress={() => closeSheet(() => {
+                    setSelectionActionsOpen(false);
+                    m.onPress();
+                  })}
+                  style={{ flexDirection: "row", alignItems: "center", minHeight: 42, paddingHorizontal: 10, borderRadius: 9, opacity: m.disabled ? 0.4 : 1 }}
+                >
+                  <Ionicons name={m.icon as any} size={20} color={color} />
+                  <Text style={{ marginLeft: 10, color, fontSize: 15 }}>{m.label}</Text>
+                </PressableScale>
+              );
+            })}
+          </>
+        )}
+      </BottomSheet>
 
       {/* note long-press actions — themed sheet */}
-      <Modal visible={actionNote !== null} transparent animationType={reduceMotion ? "none" : "fade"} onRequestClose={() => setActionNote(null)}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close note actions"
-          style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 32 }}
-          onPress={() => setActionNote(null)}
-        >
-          <Pressable
-            accessible={false}
-            accessibilityViewIsModal
-            style={{ backgroundColor: t.card, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, padding: 8 }}
-            onPress={(e) => e.stopPropagation()}
-          >
-            <Text accessibilityRole="header" style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 4 }}>
-              {actionStep === "folder" ? "MOVE TO FOLDER" : (actionNote?.title || "UNTITLED").toUpperCase()}
-            </Text>
+      <BottomSheet
+        visible={actionNote !== null}
+        onClose={() => setActionNote(null)}
+        accessibilityLabel="Close note actions"
+        sheetStyle={{ width: "100%", backgroundColor: t.card, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, padding: 16, paddingBottom: 28, maxHeight: "70%" }}
+      >
+        {(closeSheet) => (
+          <>
             {actionNote && actionStep === "main" ? (<>
               {store.prefs.sortBy === "manual" && [
                 { icon: "arrow-up", label: "Move up", fn: () => store.moveNote(actionNote!.id, -1) },
@@ -713,7 +771,7 @@ export default function HomeScreen() {
                   key={a.label}
                   accessibilityRole="button"
                   accessibilityLabel={`${a.label}: ${displayTitle(actionNote!)}`}
-                  onPress={() => { setActionNote(null); a.fn(); }}
+                  onPress={() => closeSheet(a.fn)}
                   style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 10 }}
                 >
                   <Ionicons name={a.icon as any} size={18} color={t.text} />
@@ -730,7 +788,7 @@ export default function HomeScreen() {
                   key={a.label}
                   accessibilityRole="button"
                   accessibilityLabel={`${a.label}: ${displayTitle(actionNote!)}`}
-                  onPress={() => { setActionNote(null); a.fn(); }}
+                  onPress={() => a.label === "Move to Folder" ? a.fn() : closeSheet(a.fn)}
                   style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 10 }}
                 >
                   <Ionicons name={a.icon as any} size={18} color={a.danger ? t.danger : t.text} />
@@ -739,13 +797,19 @@ export default function HomeScreen() {
               ))}
             </>) : actionNote && actionStep === "folder" ? (<>
               <View accessibilityRole="radiogroup" accessibilityLabel={`Move ${displayTitle(actionNote!)} to folder`}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 12, paddingVertical: 8 }}>
+                  <Text style={{ color: t.sub, fontSize: 13, fontWeight: "600" }}>Move to folder</Text>
+                  <PressableScale accessibilityRole="button" accessibilityLabel="Back to note actions" onPress={() => setActionStep("main")} style={{ padding: 6 }}>
+                    <Text style={{ color: t.sub, fontSize: 13 }}>Back</Text>
+                  </PressableScale>
+                </View>
                 {["", ...store.folderNames()].map((f) => (
                   <PressableScale
                     key={f || "none"}
                     accessibilityRole="radio"
                     accessibilityLabel={f || "No folder"}
                     accessibilityState={{ checked: f === actionNote?.folder }}
-                    onPress={() => { store.updateNote(actionNote!.id, { folder: f }); setActionNote(null); }}
+                    onPress={() => closeSheet(() => { store.updateNote(actionNote!.id, { folder: f }); setActionNote(null); })}
                     style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10 }}
                   >
                     <Ionicons name="folder-outline" size={16} color={t.sub} />
@@ -754,29 +818,20 @@ export default function HomeScreen() {
                   </PressableScale>
                 ))}
               </View>
-              <PressableScale accessibilityRole="button" accessibilityLabel="Back to note actions" onPress={() => setActionStep("main")} style={{ paddingHorizontal: 12, paddingVertical: 10 }}>
-                <Text style={{ color: t.sub, fontSize: 13 }}>← Back</Text>
-              </PressableScale>
             </>) : null}
-          </Pressable>
-        </Pressable>
-      </Modal>
+          </>
+        )}
+      </BottomSheet>
 
       {/* import format sheet */}
-      <Modal visible={importSheet} transparent animationType={reduceMotion ? "none" : "fade"} onRequestClose={() => setImportSheet(false)}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close import options"
-          style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "flex-end" }}
-          onPress={() => setImportSheet(false)}
-        >
-          <Pressable
-            accessible={false}
-            accessibilityViewIsModal
-            style={{ backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 32 }}
-            onPress={(e) => e.stopPropagation()}
-          >
-            <Text accessibilityRole="header" style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, marginBottom: 12 }}>IMPORT AS</Text>
+      <BottomSheet
+        visible={importSheet}
+        onClose={() => setImportSheet(false)}
+        accessibilityLabel="Close import options"
+        sheetStyle={{ width: "100%", backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 32 }}
+      >
+        {(closeSheet) => (
+          <>
             {([
               ["images-outline", "Photos (up to 30 per note)", "photos"],
               ["musical-notes-outline", "Audio files", "audio"],
@@ -788,7 +843,7 @@ export default function HomeScreen() {
                 key={kind}
                 accessibilityRole="button"
                 accessibilityLabel={label}
-                onPress={() => { setImportSheet(false); importNotes(kind as any); }}
+                onPress={() => closeSheet(() => importNotes(kind as any))}
                 style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 13 }}
               >
                 <Ionicons name={icon as any} size={20} color={t.accent} />
@@ -796,9 +851,9 @@ export default function HomeScreen() {
                 <Ionicons name="chevron-forward" size={16} color={t.sub} />
               </PressableScale>
             ))}
-          </Pressable>
-        </Pressable>
-      </Modal>
+          </>
+        )}
+      </BottomSheet>
 
       {/* import progress overlay */}
       {importing && (
@@ -974,7 +1029,7 @@ export default function HomeScreen() {
                 disabled={!renameVal.trim()}
                 onPress={() => { if (renameTag && renameVal.trim()) { store.renameTag(renameTag, renameVal.trim()); if (tagFilter === renameTag) setTagFilter(renameVal.trim().toLowerCase().replace(/\s+/g, "-")); } setRenameTag(null); }}
                 style={{ backgroundColor: t.accent, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8, opacity: renameVal.trim() ? 1 : 0.4 }}
-              ><Text style={{ color: "#fff", fontWeight: "600" }}>Rename</Text></Pressable>
+              ><Text style={{ color: t.accentText, fontWeight: "600" }}>Rename</Text></Pressable>
             </View>
           </Pressable>
         </Pressable>
@@ -999,13 +1054,17 @@ export default function HomeScreen() {
                   <PressableScale
                     style={{ flex: 1, paddingVertical: 11, flexDirection: "column", alignItems: "flex-start" }}
                     accessibilityRole="button"
-                    accessibilityLabel={"Create note from " + tp.name + " template"}
-                    accessibilityHint="Creates and opens a note using this template"
+                    accessibilityLabel={tp.id === "voice-memo" ? "Start a voice memo" : "Create note from " + tp.name + " template"}
+                    accessibilityHint={tp.id === "voice-memo" ? "Opens the standalone voice recording workspace" : "Creates and opens a note using this template"}
                     onPress={() => {
                       setTemplateModal(false);
+                      if (tp.id === "voice-memo") {
+                        router.push("/voice?workspace=record");
+                        return;
+                      }
                       const n = store.createNote({ folder: folder ?? store.prefs.defaultFolder, title: tp.title, body: expandTemplate(tp.body) });
                       success();
-                      router.push("/note/" + n.id + (tp.id === "voice-memo" ? "?record=1" : ""));
+                      router.push("/note/" + n.id);
                     }}
                   >
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, width: "100%" }}>
@@ -1036,7 +1095,7 @@ export default function HomeScreen() {
                   <TextInput accessibilityLabel="Custom template content" accessibilityHint="Maximum 20,000 characters. Date, time, and weekday placeholders are supported." placeholder="Template content… (use {{date}}, {{time}}, or {{weekday}})" placeholderTextColor={t.sub} value={customTemplateBody} onChangeText={setCustomTemplateBody} multiline maxLength={20_000} textAlignVertical="top" style={[styles.modalInput, { color: t.text, borderColor: t.border, minHeight: 110, maxHeight: 180 }]} />
                   <Text style={{ color: t.sub, fontSize: 10, textAlign: "right" }}>{customTemplateBody.length.toLocaleString()}/20,000 characters</Text>
                   <Pressable accessibilityRole="button" accessibilityState={{ disabled: !customTemplateName.trim() || !customTemplateBody.trim() }} disabled={!customTemplateName.trim() || !customTemplateBody.trim()} onPress={saveCustomTemplate} style={{ minHeight: 42, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: t.accent, opacity: !customTemplateName.trim() || !customTemplateBody.trim() ? 0.45 : 1 }}>
-                    <Text style={{ color: "#fff", fontWeight: "700" }}>Save custom template</Text>
+                    <Text style={{ color: t.accentText, fontWeight: "700" }}>Save custom template</Text>
                   </Pressable>
                 </View>
               )}
@@ -1083,19 +1142,21 @@ export default function HomeScreen() {
         </Pressable>
       </Modal>
 
-      <PressableScale
-        onPress={() => {
-          const n = store.createNote({ folder: folder ?? store.prefs.defaultFolder });
-          success();
-          router.push(`/note/${n.id}`);
-        }}
-        hitSlop={6}
-        accessibilityLabel="New note"
-        accessibilityRole="button"
-        style={[styles.fab, { borderColor: t.border, backgroundColor: t.card }]}
-      >
-        <Text style={{ color: t.accent, fontSize: 30, fontWeight: "300", marginTop: -2 }}>+</Text>
-      </PressableScale>
+      {!selectMode && (
+        <PressableScale
+          onPress={() => {
+            const n = store.createNote({ folder: folder ?? store.prefs.defaultFolder });
+            success();
+            router.push(`/note/${n.id}`);
+          }}
+          hitSlop={6}
+          accessibilityLabel="New note"
+          accessibilityRole="button"
+          style={[styles.fab, { backgroundColor: t.accent + "18" }]}
+        >
+          <Text style={{ color: t.accent, fontSize: 20, fontWeight: "300", marginTop: -1 }}>+</Text>
+        </PressableScale>
+      )}
     </Shell>
   );
 
@@ -1147,33 +1208,50 @@ export default function HomeScreen() {
       return;
     }
   }
-  function bulkMoreActions() {
+  async function shareSelected() {
+    const picked = store.notes.filter((note) => selected.has(note.id) && !note.locked && !note.incognito);
+    if (!picked.length) { snack.show("Locked and incognito notes cannot be bulk shared"); return; }
+    if (picked.length !== selected.size) snack.show("Skipped locked and incognito notes");
+    const markdown = picked.map((note) => `# ${note.title || "Untitled"}\n\n${note.body}\n`).join("\n---\n\n");
+    try {
+      await Share.share({ message: markdown });
+    } catch {
+      snack.show("Couldn't share selected notes");
+      warn();
+    }
+  }
+  function bulkArchive() {
     const ids = [...selected];
     if (!ids.length) return;
     const allArchived = ids.every((id) => !!store.note(id)?.archivedAt);
-    Alert.alert("More actions", undefined, [
-      { text: allArchived ? "Unarchive" : "Archive", onPress: () => finishBulk(store.bulkUpdateNotes(ids, { archivedAt: allArchived ? null : Date.now() })) },
-      { text: "Set color", onPress: () => Alert.alert("Note color", undefined, [
-        { text: "None", onPress: () => finishBulk(store.bulkUpdateNotes(ids, { color: "" })) },
-        ...NOTE_COLOR_KEYS.filter((key) => key !== "dark").map((key) => ({ text: key, onPress: () => finishBulk(store.bulkUpdateNotes(ids, { color: key })) })),
-        { text: "Cancel", style: "cancel" as const },
-      ]) },
-      { text: "Add tag", onPress: () => {
-        const tags = [...new Set(store.activeNotes().filter((note) => !isPrivateNote(note)).flatMap((note) => note.tags))].sort();
-        if (!tags.length) { snack.show("Create a tag on a note first"); return; }
-        Alert.alert("Add tag", undefined, [
-          ...tags.map((tag) => ({ text: tag, onPress: () => finishBulk(store.bulkAddTag(ids, tag)) })),
-          { text: "Cancel", style: "cancel" as const },
-        ]);
-      } },
-      { text: "Remove tag", onPress: () => {
-        const tags = [...new Set(ids.flatMap((id) => store.note(id)?.tags ?? []))].sort();
-        if (!tags.length) { snack.show("Selected notes have no tags"); return; }
-        Alert.alert("Remove tag", undefined, [
-          ...tags.map((tag) => ({ text: tag, onPress: () => finishBulk(store.bulkRemoveTag(ids, tag)) })),
-          { text: "Cancel", style: "cancel" as const },
-        ]);
-      } },
+    finishBulk(store.bulkUpdateNotes(ids, { archivedAt: allArchived ? null : Date.now() }));
+  }
+  function bulkSetColor() {
+    const ids = [...selected];
+    if (!ids.length) return;
+    Alert.alert("Note color", undefined, [
+      { text: "None", onPress: () => finishBulk(store.bulkUpdateNotes(ids, { color: "" })) },
+      ...NOTE_COLOR_KEYS.filter((key) => key !== "dark").map((key) => ({ text: key, onPress: () => finishBulk(store.bulkUpdateNotes(ids, { color: key })) })),
+      { text: "Cancel", style: "cancel" as const },
+    ]);
+  }
+  function bulkAddTag() {
+    const ids = [...selected];
+    if (!ids.length) return;
+    const tags = [...new Set(store.activeNotes().filter((note) => !isPrivateNote(note)).flatMap((note) => note.tags))].sort();
+    if (!tags.length) { snack.show("Create a tag on a note first"); return; }
+    Alert.alert("Add tag", undefined, [
+      ...tags.map((tag) => ({ text: tag, onPress: () => finishBulk(store.bulkAddTag(ids, tag)) })),
+      { text: "Cancel", style: "cancel" as const },
+    ]);
+  }
+  function bulkRemoveTag() {
+    const ids = [...selected];
+    if (!ids.length) return;
+    const tags = [...new Set(ids.flatMap((id) => store.note(id)?.tags ?? []))].sort();
+    if (!tags.length) { snack.show("Selected notes have no tags"); return; }
+    Alert.alert("Remove tag", undefined, [
+      ...tags.map((tag) => ({ text: tag, onPress: () => finishBulk(store.bulkRemoveTag(ids, tag)) })),
       { text: "Cancel", style: "cancel" as const },
     ]);
   }
@@ -1181,24 +1259,6 @@ export default function HomeScreen() {
   function noteActions(note: Note) {
     setActionStep("main"); setActionNote(note);
   }
-}
-
-/** Animated now-playing indicator in the home title bar. */
-function NowPlayingButton({ t }: { t: any }) {
-  const np = useSyncExternalStore(nowPlaying.subscribe, nowPlaying.get);
-  const playing = !!np.track && np.playing;
-  if (!np.track || !playing) return null;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Now playing: ${np.track.name}`}
-      onPress={() => router.push(`/voice?uri=${encodeURIComponent(np.track!.uri)}&title=${encodeURIComponent(np.track!.name)}`)}
-      hitSlop={8}
-      style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 4 }}
-    >
-      <Ionicons name="pause-circle" size={22} color={t.accent} />
-    </Pressable>
-  );
 }
 
 /** Recursive drawer node — renders folder + nested children to any depth. */
@@ -1247,7 +1307,6 @@ function SwipeableNote({ note, query, selected, index = 0, reorderable = false, 
   const titleText = displayTitle(note);
   const bodyText = displayBody(note);
   const accessibilityLabel = noteAccessibilityLabel(note);
-  const darkCard = needsLightText(note.color);
   const onAccessibilityAction = (event: any) => {
     switch (event.nativeEvent.actionName) {
       case "togglePin": appStore.updateNote(note.id, { pinned: !note.pinned }); break;
@@ -1259,15 +1318,23 @@ function SwipeableNote({ note, query, selected, index = 0, reorderable = false, 
   };
   return (
     <FadeIn delay={Math.min(index * 40, 320)} distance={8}>
-      <View style={selected ? { borderWidth: 2, borderColor: t.accent, borderRadius: 14 } : undefined}>
+      <View style={selected ? { borderWidth: 1, borderColor: t.accent + "99", borderRadius: 14, overflow: "hidden" } : undefined}>
         {isGrid ? (
           <NoteCard note={note} titleText={titleText} bodyText={bodyText} accessibilityLabel={accessibilityLabel}
-            darkCard={darkCard} query={query} selected={selected} onPress={onPress} onLongPress={onLongPress} />
+            query={query} selected={selected} onPress={onPress} onLongPress={onLongPress} />
         ) : (
           <NoteRow note={note} titleText={titleText} bodyText={bodyText} accessibilityLabel={accessibilityLabel}
-            darkCard={darkCard} query={query} selected={selected} onPress={onPress} onLongPress={onLongPress}
+            query={query} selected={selected} onPress={onPress} onLongPress={onLongPress}
             reorderable={reorderable} dragHandle={reorderable ? <DragHandle noteId={note.id} /> : null}
             onAccessibilityAction={onAccessibilityAction} />
+        )}
+        {selected && (
+          <>
+            <View pointerEvents="none" style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: t.accent + "10" }} />
+            <View pointerEvents="none" style={{ position: "absolute", top: 8, right: 8, width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: t.card, backgroundColor: t.accent, alignItems: "center", justifyContent: "center" }}>
+              <Ionicons name="checkmark" size={14} color={t.accentText} />
+            </View>
+          </>
         )}
       </View>
     </FadeIn>
@@ -1320,6 +1387,21 @@ function reorderVisible(noteId: string, deltaRows: number) {
   const ti = appStore.notes.findIndex((n) => n.id === vis[j].id);
   if (ti >= 0) appStore.moveNoteTo(noteId, ti);
 }
+function SearchGlyph({ color, size }: { color: string; size: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 48 48">
+      <Path
+        d="M43.5 23.96c-10.963 2.334-15.395 14.903-24.662 14.646S4.5 32.137 4.5 24.212S11.1 9.411 18.833 9.39c4.835-.012 8.135 1.763 11.444 5.192"
+        fill="none"
+        stroke={color}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={2}
+      />
+    </Svg>
+  );
+}
+
 function DragHandle({ noteId }: { noteId: string }) {
   const [dy, setDy] = useState(0);
   const [pan] = useState(() => PanResponder.create({
@@ -1347,9 +1429,9 @@ function DragHandle({ noteId }: { noteId: string }) {
 const styles = StyleSheet.create({
   hbtn: { padding: 8 },
   fab: {
-    position: "absolute", right: 20, bottom: 24, width: 56, height: 56, borderRadius: 18,
+    position: "absolute", right: 28, bottom: 24, width: 37, height: 37, borderRadius: 18.5,
     alignItems: "center", justifyContent: "center", overflow: "hidden",
-    borderWidth: StyleSheet.hairlineWidth, zIndex: 5,
+    zIndex: 5,
   },
   menuPanel: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, minWidth: 200, paddingVertical: 4, elevation: 12 },
   menuItem: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 11 },

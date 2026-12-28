@@ -242,6 +242,22 @@ function assertWidgets(value: unknown): void {
         assertString(task.id, `${taskLabel}.id`, true);
         assertString(task.text, `${taskLabel}.text`);
         if (typeof task.done !== "boolean") invalid(`${taskLabel}.done must be a boolean`);
+        assertOptionalString(task.notes, `${taskLabel}.notes`);
+        assertOptionalString(task.sharedFolderName, `${taskLabel}.sharedFolderName`);
+        if (task.createdAt !== undefined) assertFiniteNumber(task.createdAt, `${taskLabel}.createdAt`);
+        if (task.completedAt !== undefined && task.completedAt !== null) {
+          assertFiniteNumber(task.completedAt, `${taskLabel}.completedAt`);
+        }
+        if (task.subtasks !== undefined) {
+          if (!Array.isArray(task.subtasks)) invalid(`${taskLabel}.subtasks must be an array`);
+          task.subtasks.forEach((subtask, subtaskIndex) => {
+            const subtaskLabel = `${taskLabel}.subtasks[${subtaskIndex}]`;
+            if (!isRecord(subtask)) invalid(`${subtaskLabel} must be an object`);
+            assertString(subtask.id, `${subtaskLabel}.id`, true);
+            assertString(subtask.text, `${subtaskLabel}.text`);
+            if (typeof subtask.done !== "boolean") invalid(`${subtaskLabel}.done must be a boolean`);
+          });
+        }
       });
       return;
     }

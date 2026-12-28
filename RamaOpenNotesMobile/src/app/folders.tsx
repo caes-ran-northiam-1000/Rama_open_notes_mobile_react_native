@@ -6,6 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useStore } from "../lib/useStore";
 import { useTheme, useHeaderInset } from "../lib/hooks";
 import { useReduceMotion } from "../components/Animated";
+import { BottomSheet } from "../components/BottomSheet";
 import { NOTE_COLORS, NOTE_COLOR_KEYS } from "../lib/noteColors";
 import { useSnackbar } from "../components/Snackbar";
 import { success, warn } from "../lib/haptics";
@@ -299,40 +300,28 @@ export default function FoldersScreen() {
       </Modal>
 
       {/* folder options — themed bottom sheet */}
-      <Modal visible={menuFolder !== null} transparent animationType={reduceMotion ? "none" : "fade"} onRequestClose={closeMenu}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close folder options"
-          style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "flex-end" }}
-          onPress={closeMenu}
-        >
-          <Pressable
-            accessible={false}
-            accessibilityViewIsModal
-            style={{ backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 32, maxHeight: "70%" }}
-            onPress={(e) => e.stopPropagation()}
-          >
-            <Text accessibilityRole="header" style={{ color: t.sub, fontSize: 11, fontWeight: "700", letterSpacing: 1, marginBottom: 12 }}>
-              {menuStep === "main" ? (menuFolder ?? "").toUpperCase()
-                : menuStep === "color" ? "FOLDER COLOR"
-                : menuStep === "icon" ? "FOLDER ICON"
-                : "DELETE FOLDER"}
-            </Text>
-
+      <BottomSheet
+        visible={menuFolder !== null}
+        onClose={closeMenu}
+        accessibilityLabel="Close folder options"
+        sheetStyle={{ width: "100%", backgroundColor: t.bg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 32, maxHeight: "70%" }}
+      >
+        {(closeSheet) => (
+          <>
             {menuFolder && menuStep === "main" && (
               <>
                 {([
-                  { icon: "create-outline", label: "Rename", fn: () => { setRenameValue(menuFolder); setRenameTarget(menuFolder); closeMenu(); } },
-                  { icon: "color-palette-outline", label: "Set Color", fn: () => setMenuStep("color") },
-                  { icon: "happy-outline", label: "Set Icon", fn: () => setMenuStep("icon") },
-                  { icon: "copy-outline", label: "Duplicate", fn: () => { duplicateFolder(menuFolder); closeMenu(); } },
-                  { icon: "trash-outline", label: "Delete Folder", danger: true, fn: () => setMenuStep("delete") },
-                ] as { icon: string; label: string; danger?: boolean; fn: () => void }[]).map((a) => (
+                  { icon: "create-outline", label: "Rename", fn: () => { setRenameValue(menuFolder); setRenameTarget(menuFolder); } },
+                  { icon: "color-palette-outline", label: "Set Color", stayOpen: true, fn: () => setMenuStep("color") },
+                  { icon: "happy-outline", label: "Set Icon", stayOpen: true, fn: () => setMenuStep("icon") },
+                  { icon: "copy-outline", label: "Duplicate", fn: () => duplicateFolder(menuFolder) },
+                  { icon: "trash-outline", label: "Delete Folder", danger: true, stayOpen: true, fn: () => setMenuStep("delete") },
+                ] as { icon: string; label: string; danger?: boolean; stayOpen?: boolean; fn: () => void }[]).map((a) => (
                   <Pressable
                     key={a.label}
                     accessibilityRole="button"
                     accessibilityLabel={a.label}
-                    onPress={a.fn}
+                    onPress={() => a.stayOpen ? a.fn() : closeSheet(a.fn)}
                     style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 13 }}
                   >
                     <Ionicons name={a.icon as any} size={19} color={a.danger ? t.danger : t.accent} />
@@ -344,7 +333,14 @@ export default function FoldersScreen() {
             )}
 
             {menuFolder && menuStep === "color" && (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, paddingVertical: 8 }}>
+              <View>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                  <Text style={{ color: t.sub, fontSize: 13, fontWeight: "600" }}>Folder color</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Back to folder options" onPress={() => setMenuStep("main")} style={{ padding: 8 }}>
+                    <Text style={{ color: t.sub, fontSize: 13 }}>Back</Text>
+                  </Pressable>
+                </View>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, paddingVertical: 8 }}>
                 {["", ...NOTE_COLOR_KEYS.filter((k) => k !== "dark")].map((k) => {
                   const cur = store.folders.find((f) => f.name === menuFolder)?.color ?? "";
                   const hex = k ? NOTE_COLORS[k] : null;
@@ -354,7 +350,7 @@ export default function FoldersScreen() {
                       accessibilityRole="button"
                       accessibilityLabel={k ? `Color ${k}` : "No color"}
                       accessibilityState={{ selected: cur === k }}
-                      onPress={() => { store.setFolderColor(menuFolder, k); closeMenu(); }}
+                      onPress={() => closeSheet(() => store.setFolderColor(menuFolder, k))}
                       style={{
                         width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center",
                         backgroundColor: hex ?? "transparent",
@@ -366,11 +362,19 @@ export default function FoldersScreen() {
                     </Pressable>
                   );
                 })}
+                </View>
               </View>
             )}
 
             {menuFolder && menuStep === "icon" && (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingVertical: 8 }}>
+              <View>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                  <Text style={{ color: t.sub, fontSize: 13, fontWeight: "600" }}>Folder icon</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Back to folder options" onPress={() => setMenuStep("main")} style={{ padding: 8 }}>
+                    <Text style={{ color: t.sub, fontSize: 13 }}>Back</Text>
+                  </Pressable>
+                </View>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingVertical: 8 }}>
                 {FOLDER_ICONS.map((ic) => {
                   const cur = store.folders.find((f) => f.name === menuFolder)?.icon ?? "";
                   return (
@@ -379,7 +383,7 @@ export default function FoldersScreen() {
                       accessibilityRole="button"
                       accessibilityLabel={ic ? `Icon ${ic}` : "No icon"}
                       accessibilityState={{ selected: cur === ic }}
-                      onPress={() => { store.setFolderIcon(menuFolder, ic); closeMenu(); }}
+                      onPress={() => closeSheet(() => store.setFolderIcon(menuFolder, ic))}
                       style={{
                         width: 46, height: 46, borderRadius: 12, alignItems: "center", justifyContent: "center",
                         backgroundColor: t.card, borderWidth: 2,
@@ -390,6 +394,7 @@ export default function FoldersScreen() {
                     </Pressable>
                   );
                 })}
+                </View>
               </View>
             )}
 
@@ -405,7 +410,7 @@ export default function FoldersScreen() {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Delete folder ${menuFolder}`}
-                    onPress={() => deleteFolderNow(menuFolder)}
+                    onPress={() => closeSheet(() => deleteFolderNow(menuFolder))}
                     style={{ paddingVertical: 8, paddingHorizontal: 14 }}
                   >
                     <Text style={{ color: t.danger, fontWeight: "700" }}>Delete</Text>
@@ -414,14 +419,9 @@ export default function FoldersScreen() {
               </>
             )}
 
-            {menuStep !== "main" && menuStep !== "delete" && (
-              <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => setMenuStep("main")} style={{ marginTop: 8, paddingVertical: 8 }}>
-                <Text style={{ color: t.sub, fontSize: 13 }}>← Back</Text>
-              </Pressable>
-            )}
-          </Pressable>
-        </Pressable>
-      </Modal>
+          </>
+        )}
+      </BottomSheet>
 
       {/* rename folder modal */}
       <Modal visible={renameTarget !== null} transparent animationType={reduceMotion ? "none" : "fade"} onRequestClose={() => setRenameTarget(null)}>

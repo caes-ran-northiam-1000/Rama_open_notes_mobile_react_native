@@ -25,7 +25,7 @@ function splitHighlight(p: string, q: string, hiColor: string, kp: string): Reac
 }
 
 /** Minimal markdown inline: **bold**, *italic*, ~~strike~~, ==mark==, `code`, [[wiki]], [text](url). */
-export function renderInline(text: string, keyPrefix = "", query = "", hiColor = "#F59E0B", onWikiLink?: (title: string) => void): React.ReactNode[] {
+export function renderInline(text: string, keyPrefix = "", query = "", hiColor = "#F59E0B", onWikiLink?: (title: string) => void, linkColor = "#3B82F6"): React.ReactNode[] {
   const parts = text.split(INLINE_RE).filter(Boolean);
   return parts.map((p, i) => {
     const key = `${keyPrefix}${i}`;
@@ -34,7 +34,7 @@ export function renderInline(text: string, keyPrefix = "", query = "", hiColor =
     if (p.startsWith("~~") && p.endsWith("~~") && p.length > 4)
       return <Text key={key} style={{ textDecorationLine: "line-through" }}>{p.slice(2, -2)}</Text>;
     if (p.startsWith("==") && p.endsWith("==") && p.length > 4)
-      return <Text key={key} style={{ backgroundColor: "rgba(250,204,21,0.35)" }}>{renderInline(p.slice(2, -2), `${key}m`, query, hiColor, onWikiLink)}</Text>;
+      return <Text key={key} style={{ backgroundColor: "rgba(250,204,21,0.35)" }}>{renderInline(p.slice(2, -2), `${key}m`, query, hiColor, onWikiLink, linkColor)}</Text>;
     if (p.startsWith("*") && p.endsWith("*") && p.length > 2 && !p.startsWith("**"))
       return <Text key={key} style={{ fontStyle: "italic" }}>{p.slice(1, -1)}</Text>;
     if (p.startsWith("`") && p.endsWith("`") && p.length > 2)
@@ -47,7 +47,7 @@ export function renderInline(text: string, keyPrefix = "", query = "", hiColor =
           accessibilityRole="link"
           accessibilityLabel={`Open link: ${link[1]}`}
           accessibilityHint="Opens the linked destination"
-          style={{ color: "#3B82F6", textDecorationLine: "underline" }}
+          style={{ color: linkColor, textDecorationLine: "underline" }}
           onPress={() => Linking.openURL(link[2]).catch(() => {})}
         >
           {link[1]}
@@ -55,7 +55,7 @@ export function renderInline(text: string, keyPrefix = "", query = "", hiColor =
       );
     const fnref = /^\[\^([^\]]+)\]$/.exec(p);
     if (fnref)
-      return <Text key={key} style={{ fontSize: 10, color: "#3B82F6", fontWeight: "600" }}>[{fnref[1]}]</Text>;
+      return <Text key={key} style={{ fontSize: 10, color: linkColor, fontWeight: "600" }}>[{fnref[1]}]</Text>;
     if (p.startsWith("$") && p.endsWith("$") && p.length > 2)
       return <Text key={key} style={{ fontStyle: "italic", fontFamily: "Georgia" }}>{latexToText(p.slice(1, -1))}</Text>;
     if (p.startsWith("[[") && p.endsWith("]]") && p.length > 4) {
@@ -65,13 +65,13 @@ export function renderInline(text: string, keyPrefix = "", query = "", hiColor =
           key={key}
           accessibilityRole="link"
           accessibilityLabel={`Open linked note: ${title}`}
-          style={{ color: "#3B82F6", fontWeight: "600", textDecorationLine: "underline" }}
+          style={{ color: linkColor, fontWeight: "600", textDecorationLine: "underline" }}
           onPress={() => onWikiLink(title)}
         >
           {title}
         </Text>
       ) : (
-        <Text key={key} style={{ color: "#3B82F6", fontWeight: "600" }}>{title}</Text>
+        <Text key={key} style={{ color: linkColor, fontWeight: "600" }}>{title}</Text>
       );
     }
     // highlight query matches inside plain segments (all occurrences)
@@ -81,9 +81,9 @@ export function renderInline(text: string, keyPrefix = "", query = "", hiColor =
 
 function CodeBlock({ code, language }: { code: string; language: string }) {
   const t = useTheme();
-  const codeColor = t.dark ? "#E2E8F0" : "#243247";
+  const codeColor = t.dark ? t.text : "#243247";
   return (
-    <View style={[styles.codeBlock, { backgroundColor: t.dark ? "#111827" : "#F5F7FB", borderColor: t.border }]}>
+    <View style={[styles.codeBlock, { backgroundColor: t.dark ? t.sidebar : "#F5F7FB", borderColor: t.border }]}>
       <View style={[styles.codeHeader, { borderBottomColor: t.border }]}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flex: 1 }}>
           <Ionicons name="code-slash-outline" size={14} color={t.accent} />
@@ -117,7 +117,7 @@ export function MarkdownView({ body, query = "", onToggleCheck, fontSize = 16, f
   onWikiLink?: (title: string) => void;
 }) {
   const t = useTheme();
-  const md = (txt: string, kp: string, q: string = query) => renderInline(txt, kp, q, "#F59E0B", onWikiLink);
+  const md = (txt: string, kp: string, q: string = query) => renderInline(txt, kp, q, t.dark ? t.accent : "#F59E0B", onWikiLink, t.accent);
   const base = { color: t.text, fontSize, lineHeight: fontSize * 1.55 } as const;
   const sub = { color: t.sub } as const;
   const lines = body.split("\n");

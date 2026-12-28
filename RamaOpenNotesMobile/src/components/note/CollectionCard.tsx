@@ -1,11 +1,12 @@
 import React, { useState } from "react";
-import { View, Text, Pressable, StyleSheet, Modal, Alert, TextInput } from "react-native";
+import { View, Text, Pressable, StyleSheet, Modal, Alert, TextInput, KeyboardAvoidingView, Platform } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { NoteCollection, MAX_NOTES_PER_COLLECTION } from "../../lib/types";
 
 interface CollectionCardProps {
   collection: NoteCollection;
-  theme: { bg: string; card: string; border: string; text: string; sub: string; accent: string; sidebar: string };
+  theme: { bg: string; card: string; border: string; text: string; sub: string; accent: string; accentText: string; sidebar: string };
   onNotePress: (noteId: string) => void;
   onAddNote: (title: string, content: string) => void;
   onNoteDelete?: (noteId: string) => void;
@@ -54,7 +55,7 @@ export function CollectionCard({ collection, theme, onNotePress, onAddNote, onNo
       </View>
 
       <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
-        <View style={styles.grid}>
+        <View style={styles.list}>
           {collection.notes.map((note) => (
             <Pressable
               key={note.id}
@@ -63,18 +64,21 @@ export function CollectionCard({ collection, theme, onNotePress, onAddNote, onNo
               onPress={() => onNotePress(note.id)}
               onLongPress={() => handleNoteDelete(note.id)}
               style={({ pressed }) => [
-                styles.noteCard,
+                styles.noteRow,
                 { backgroundColor: pressed ? theme.border : theme.sidebar },
               ]}
             >
-              <Text style={[styles.noteTitle, { color: theme.text }]} numberOfLines={2}>
-                {note.title}
-              </Text>
-              {note.content && (
-                <Text style={[styles.notePreview, { color: theme.sub }]} numberOfLines={2}>
-                  {note.content}
+              <View style={styles.noteCopy}>
+                <Text style={[styles.noteTitle, { color: theme.text }]} numberOfLines={1}>
+                  {note.title}
                 </Text>
-              )}
+                {!!note.content && (
+                  <Text style={[styles.notePreview, { color: theme.sub }]} numberOfLines={1}>
+                    {note.content}
+                  </Text>
+                )}
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={theme.sub} />
             </Pressable>
           ))}
 
@@ -84,61 +88,77 @@ export function CollectionCard({ collection, theme, onNotePress, onAddNote, onNo
               accessibilityLabel="Add new note"
               onPress={() => setShowCreateNote(true)}
               style={({ pressed }) => [
-                styles.addCard,
+                styles.addRow,
                 { borderColor: theme.border, backgroundColor: pressed ? theme.border : "transparent" },
               ]}
             >
-              <Ionicons name="add" size={28} color={theme.sub} />
-              <Text style={[styles.addText, { color: theme.sub }]}>Add new</Text>
+              <Ionicons name="add" size={20} color={theme.sub} />
+              <Text style={[styles.addText, { color: theme.sub }]}>Add new note</Text>
             </Pressable>
           )}
 
           {!canAddMore && (
-            <View style={[styles.fullCard, { backgroundColor: theme.sidebar }]}>
-              <Ionicons name="checkmark-circle" size={24} color={theme.sub} />
-              <Text style={[styles.fullText, { color: theme.sub }]}>Full</Text>
+            <View style={[styles.fullRow, { backgroundColor: theme.sidebar }]}>
+              <Ionicons name="checkmark-circle" size={18} color={theme.sub} />
+              <Text style={[styles.fullText, { color: theme.sub }]}>Collection full</Text>
             </View>
           )}
         </View>
       </View>
 
       {/* Create Note Modal */}
-      <Modal visible={showCreateNote} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { backgroundColor: theme.card }]}>
-            <Text style={[styles.modalTitle, { color: theme.text }]}>New Note in {collection.name}</Text>
-            <TextInput
-              style={[styles.input, { color: theme.text, borderColor: theme.border }]}
-              placeholder="Note title"
-              placeholderTextColor={theme.sub}
-              value={noteTitle}
-              onChangeText={setNoteTitle}
-              autoFocus
-            />
-            <TextInput
-              style={[styles.textArea, { color: theme.text, borderColor: theme.border }]}
-              placeholder="Note content (optional)"
-              placeholderTextColor={theme.sub}
-              value={noteContent}
-              onChangeText={setNoteContent}
-              multiline
-            />
-            <View style={styles.buttonRow}>
+      <Modal
+        visible={showCreateNote}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => { setShowCreateNote(false); setNoteTitle(""); setNoteContent(""); }}
+      >
+        <SafeAreaView style={[styles.createScreen, { backgroundColor: theme.bg }]} edges={["top", "right", "bottom", "left"]}>
+          <KeyboardAvoidingView style={styles.createKeyboard} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+            <View style={[styles.createHeader, { borderBottomColor: theme.border }]}>
               <Pressable
-                style={[styles.secondaryButton, { borderColor: theme.border }]}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel new note"
                 onPress={() => { setShowCreateNote(false); setNoteTitle(""); setNoteContent(""); }}
+                style={styles.headerAction}
               >
-                <Text style={[styles.secondaryButtonText, { color: theme.text }]}>Cancel</Text>
+                <Ionicons name="close" size={24} color={theme.text} />
               </Pressable>
+              <View style={styles.headerTitle}>
+                <Text style={[styles.modalTitle, { color: theme.text }]}>New note</Text>
+                <Text style={[styles.collectionName, { color: theme.sub }]} numberOfLines={1}>{collection.name}</Text>
+              </View>
               <Pressable
-                style={[styles.primaryButton, { backgroundColor: theme.accent }]}
+                accessibilityRole="button"
+                accessibilityLabel="Create note"
                 onPress={handleCreateNote}
+                style={[styles.createButton, { backgroundColor: theme.accent }]}
               >
-                <Text style={styles.primaryButtonText}>Create</Text>
+                <Text style={[styles.primaryButtonText, { color: theme.accentText }]}>Create</Text>
               </Pressable>
             </View>
-          </View>
-        </View>
+            <View style={styles.createContent}>
+              <TextInput
+                style={[styles.titleInput, { color: theme.text, borderBottomColor: theme.border }]}
+                placeholder="Note title"
+                placeholderTextColor={theme.sub}
+                value={noteTitle}
+                onChangeText={setNoteTitle}
+                autoFocus
+                returnKeyType="next"
+              />
+              <TextInput
+                style={[styles.contentInput, { color: theme.text }]}
+                placeholder="Start writing..."
+                placeholderTextColor={theme.sub}
+                value={noteContent}
+                onChangeText={setNoteContent}
+                multiline
+                textAlignVertical="top"
+              />
+            </View>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
       </Modal>
     </View>
   );
@@ -150,108 +170,120 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     padding: 12,
   },
-  grid: {
+  list: {
+    gap: 6,
+  },
+  noteRow: {
+    width: "100%",
+    minHeight: 54,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  noteCard: {
-    width: "23%",
-    aspectRatio: 1,
-    borderRadius: 10,
-    padding: 8,
-    justifyContent: "center",
-  },
-  noteTitle: {
-    fontSize: 11,
-    fontWeight: "700",
-    textAlign: "center",
-    marginBottom: 4,
-  },
-  notePreview: {
-    fontSize: 9,
-    textAlign: "center",
-  },
-  addCard: {
-    width: "23%",
-    aspectRatio: 1,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderStyle: "dashed",
-    justifyContent: "center",
     alignItems: "center",
-    gap: 4,
-  },
-  addText: {
-    fontSize: 10,
-    fontWeight: "600",
-  },
-  fullCard: {
-    width: "23%",
-    aspectRatio: 1,
-    borderRadius: 10,
-    justifyContent: "center",
-    alignItems: "center",
-    gap: 4,
-  },
-  fullText: {
-    fontSize: 10,
-    fontWeight: "600",
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.5)",
-    justifyContent: "center",
-    padding: 32,
-  },
-  modalContent: {
-    borderRadius: 20,
-    padding: 24,
-    gap: 16,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-  },
-  input: {
-    fontSize: 16,
-    fontWeight: "600",
-    padding: 14,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  textArea: {
-    fontSize: 14,
-    padding: 14,
-    borderRadius: 10,
-    borderWidth: 1,
-    minHeight: 100,
-    textAlignVertical: "top",
-  },
-  buttonRow: {
-    flexDirection: "row",
     gap: 10,
   },
-  primaryButton: {
+  noteCopy: {
     flex: 1,
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: "center",
+    minWidth: 0,
+    gap: 3,
   },
-  primaryButtonText: {
-    color: "#fff",
-    fontSize: 16,
+  noteTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    textAlign: "left",
+  },
+  notePreview: {
+    fontSize: 11,
+    textAlign: "left",
+  },
+  addRow: {
+    width: "100%",
+    minHeight: 46,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 8,
+  },
+  addText: {
+    fontSize: 12,
     fontWeight: "600",
   },
-  secondaryButton: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 10,
+  fullRow: {
+    width: "100%",
+    minHeight: 46,
+    borderRadius: 12,
+    flexDirection: "row",
     alignItems: "center",
-    borderWidth: 1,
+    gap: 8,
+    paddingHorizontal: 12,
   },
-  secondaryButtonText: {
+  fullText: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  createScreen: {
+    flex: 1,
+  },
+  createKeyboard: {
+    flex: 1,
+  },
+  createHeader: {
+    minHeight: 64,
+    flexDirection: "row",
+    alignItems: "center",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    gap: 10,
+  },
+  headerAction: {
+    width: 40,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerTitle: {
+    flex: 1,
+    minWidth: 0,
+  },
+  collectionName: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  createButton: {
+    minHeight: 38,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  createContent: {
+    flex: 1,
+    paddingHorizontal: 22,
+    paddingTop: 14,
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+  },
+  titleInput: {
+    fontSize: 24,
+    fontWeight: "600",
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  contentInput: {
+    flex: 1,
     fontSize: 16,
+    paddingTop: 18,
+    minHeight: 220,
+    textAlignVertical: "top",
+  },
+  primaryButtonText: {
+    fontSize: 14,
     fontWeight: "600",
   },
 });

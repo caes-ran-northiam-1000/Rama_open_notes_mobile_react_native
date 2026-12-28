@@ -77,10 +77,12 @@ async function readAssetBytes(uri: string): Promise<Uint8Array> {
 /** Build the portable payload: clone store state and swap local attachment paths for asset keys. */
 async function collectPayload(): Promise<{ payload: BackupPayload; files: BackupFileEntry[] }> {
   let notes: Note[];
+  let voiceMemos: BackupPayload["voiceMemos"];
   let folders: BackupPayload["folders"];
   let revisions: BackupPayload["revisions"];
   try {
     notes = JSON.parse(JSON.stringify(store.notes)) as Note[];
+    voiceMemos = JSON.parse(JSON.stringify(store.voiceMemos)) as BackupPayload["voiceMemos"];
     folders = JSON.parse(JSON.stringify(store.folders));
     revisions = JSON.parse(JSON.stringify(store.revisionsMap));
   } catch {
@@ -130,11 +132,14 @@ async function collectPayload(): Promise<{ payload: BackupPayload; files: Backup
       note.filePath = await assetFor(note.filePath, "files", note.fileName || baseName(note.filePath));
     }
   }
+  for (const memo of voiceMemos) {
+    memo.path = await assetFor(memo.path, "files", `${memo.title}.m4a`, memo.mime);
+  }
 
   return {
     payload: {
       version: 2, exportedAt: new Date().toISOString(), notes, folders,
-      prefs: sanitizePrefs(store.prefs), revisions,
+      prefs: sanitizePrefs(store.prefs), revisions, voiceMemos,
     },
     files,
   };
@@ -345,7 +350,7 @@ export async function applyInspectedBackup(
   const expectedRevision = store.rev;
   const snapshot = store.snapshotState();
   const plan = planRestore(
-    { notes: store.notes, folders: store.folders, revisions: store.revisionsMap },
+    { notes: store.notes, folders: store.folders, revisions: store.revisionsMap, voiceMemos: store.voiceMemos },
     payload,
     opts.mode,
   );
@@ -369,7 +374,7 @@ export async function applyInspectedBackup(
     committed = true;
 
     if (opts.mode === "replace") {
-      const obsolete = planArtifactCleanup(snapshot.notes, plan.notes, FileSystem.documentDirectory ?? "");
+      const obsolete = planArtifactCleanup(snapshot.notes, plan.notes, FileSystem.documentDirectory ?? "", snapshot.voiceMemos, plan.voiceMemos);
       const failed = await deleteFiles(obsolete);
       if (failed.length) {
         throw new BackupError("cleanup-failed", `Restore committed, but ${failed.length} old attachment file(s) could not be removed`);

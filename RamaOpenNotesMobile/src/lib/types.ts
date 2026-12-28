@@ -12,6 +12,13 @@ export interface CollectionNote {
   content: string;
   createdAt: number;
   updatedAt: number;
+  revisions?: CollectionNoteRevision[];
+}
+
+export interface CollectionNoteRevision {
+  ts: number;
+  title: string;
+  content: string;
 }
 
 export interface NoteCollection {
@@ -64,10 +71,18 @@ export interface Note {
   incognito?: boolean;         // excluded from widgets/search/stats
 }
 
-export interface NoteWidgetTask {
+export interface NoteWidgetSubtask {
   id: string;
   text: string;
   done: boolean;
+}
+
+export interface NoteWidgetTask extends NoteWidgetSubtask {
+  notes?: string;
+  subtasks?: NoteWidgetSubtask[];
+  createdAt?: number;
+  completedAt?: number | null;
+  sharedFolderName?: string;
 }
 
 export type NoteWidget =
@@ -82,6 +97,16 @@ export interface NoteFile {
   path: string;   // absolute file URI in documentDirectory
   mime: string;
   size: number;
+}
+
+export interface VoiceMemo {
+  id: string;
+  title: string;
+  path: string;
+  mime: string;
+  size: number;
+  duration: number;
+  createdAt: number;
 }
 
 export interface NoteRevision { ts: number; title: string; body: string; widgets?: NoteWidget[]; pinned?: boolean }
@@ -106,13 +131,12 @@ export interface SavedSearch {
 }
 
 export interface Preferences {
-  themeId: string;          // legacy field; appearance follows the device
+  themeId: string;          // selected app theme, independent of the device
   filterId: string;         // colour filter preset id
   sortBy: SortOption;
   sortAsc: boolean;
   pinnedFirst: boolean;
   viewMode: "grid" | "list";
-  textScale: number; // 0.75 - 1.5
   passcodeHash: string;  // "" = lock disabled
   pinSalt: string;       // salt for passcode hashing
   appLockTimeout: number; // minutes before auto re-lock on resume (0 = never)

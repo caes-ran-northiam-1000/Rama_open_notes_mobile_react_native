@@ -1,21 +1,39 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  GRAPHITE_MODE_THEME, LIGHT_MODE_THEME, normalizeCustomTheme, normalizeCustomThemes,
-  normalizeThemeId, themeForColorScheme,
+  DEFAULT_THEME_ID, GRAPHITE_MODE_THEME, LIGHT_MODE_THEME, SHELL_THEMES,
+  normalizeCustomTheme, normalizeCustomThemes, normalizeThemeId, themeById,
 } from "./shellTheme.ts";
 
-test("device appearance selects the fixed light or graphite palette, defaulting to light", () => {
-  assert.equal(themeForColorScheme("light"), LIGHT_MODE_THEME);
-  assert.equal(themeForColorScheme("dark"), GRAPHITE_MODE_THEME);
-  assert.equal(themeForColorScheme(null), LIGHT_MODE_THEME);
+test("the built-in selector offers the four independent light and dark themes", () => {
+  assert.equal(SHELL_THEMES.length, 4);
+  assert.deepEqual(SHELL_THEMES.map(({ id, mode }) => [id, mode]), [
+    ["plain-white", "light"],
+    ["plain-dark", "dark"],
+    ["purple-light", "light"],
+    ["purple-dark", "dark"],
+  ]);
+  assert.equal(themeById("plain-white"), LIGHT_MODE_THEME);
+  assert.equal(themeById("plain-dark"), GRAPHITE_MODE_THEME);
+  assert.equal(themeById("purple-light").mode, "light");
+  assert.equal(themeById("purple-dark").mode, "dark");
   assert.equal(LIGHT_MODE_THEME.colors.accent, "#2563EB");
-  assert.equal(GRAPHITE_MODE_THEME.colors.window, "#202124");
+  assert.equal(GRAPHITE_MODE_THEME.colors.window, "#211F29");
+  assert.equal(GRAPHITE_MODE_THEME.colors.sidebar, "#292733");
+  assert.equal(GRAPHITE_MODE_THEME.colors.card, "#34313D");
+  assert.equal(GRAPHITE_MODE_THEME.colors.accent, "#A9C4F5");
+  assert.equal(themeById("purple-light").colors.accent, "#7952A8");
+  assert.equal(themeById("purple-dark").colors.accent, "#C7A5F4");
 });
 
-test("legacy theme selections migrate to automatic device appearance", () => {
-  assert.equal(normalizeThemeId("blossom"), "system");
-  assert.equal(normalizeThemeId("pack:legacy"), "system");
+test("unknown theme IDs normalize to the default and custom themes remain resolvable", () => {
+  assert.equal(DEFAULT_THEME_ID, "plain-white");
+  assert.equal(normalizeThemeId("blossom"), DEFAULT_THEME_ID);
+  assert.equal(normalizeThemeId("pack:legacy"), DEFAULT_THEME_ID);
+  assert.equal(normalizeThemeId("unknown", [], "plain-dark"), "plain-dark");
+  const ocean = normalizeCustomTheme({ ...valid, id: "pack:ocean" });
+  assert.ok(ocean);
+  assert.equal(normalizeThemeId("pack:ocean", [ocean]), "pack:ocean");
 });
 
 const valid = {

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { View, Text, TextInput, Pressable, StyleSheet, Alert, Share, ActivityIndicator, Platform } from "react-native";
+import { View, Text, TextInput, Pressable, StyleSheet, Alert, Share, ActivityIndicator, Platform, Modal } from "react-native";
 import { PillScrollView as ScrollView } from "../components/PillScroll";
 import * as DocumentPicker from "expo-document-picker";
 import * as Sharing from "expo-sharing";
@@ -14,7 +14,7 @@ import { SortOption } from "../lib/types";
 import { SHELL_THEMES } from "../lib/shellTheme";
 import { useSnackbar } from "../components/Snackbar";
 import { EdgeFadeOverlay } from "../components/EdgeFade";
-import { APP_FONTS, useAllFonts } from "../lib/fonts";
+import { APP_FONTS, APP_FONT_WEIGHTS, fontFamilyFor, normalizeFontWeight, SYSTEM_FONT_PREVIEW, useAllFonts } from "../lib/fonts";
 import { digestNoteBody, JOURNAL_FOLDER } from "../lib/journal";
 import { STRINGS } from "../lib/strings";
 import { scheduleJournalPrompt, syncAmbientNotifications } from "../lib/notifications";
@@ -23,6 +23,8 @@ import { applyInspectedBackup, backupErrorMessage, exportBackup, inspectBackupFi
 import { BackupError, type InspectedBackup } from "../lib/backup";
 import { clearDiagnostics, exportDiagnostics, snapshotDiagnostics } from "../lib/diagnostics";
 import { REVIEW_INTERVAL_OPTIONS, REVIEW_MIN_WORD_OPTIONS } from "../lib/review";
+import { SYNC_PROVIDERS } from "../lib/sync";
+import { APP_LANGUAGES } from "../lib/languages";
 
 function Section({ title, t, children }: any) {
   if (t.dark) {
@@ -69,11 +71,13 @@ function ChoiceChip({ label, selected, onPress, t, children }: any) {
   );
 }
 
+const FONT_WEIGHT_STYLES = { 400: "400", 500: "500", 600: "600", 700: "700" } as const;
+
 export default function SettingsScreen() {
   useStore((state) => state.rev);
   const t = useTheme();
   const headerInset = useHeaderInset();
-  useAllFonts(); // load every face so font-picker previews render correctly
+  const [fontsLoaded] = useAllFonts();
   const snack = useSnackbar();
   const [pinModal, setPinModal] = useState<"set" | "change" | "remove" | null>(null);
   const [pin1, setPin1] = useState("");
@@ -88,6 +92,41 @@ export default function SettingsScreen() {
   const [jsonRestorePass, setJsonRestorePass] = useState("");
   const [jsonRestoreBusy, setJsonRestoreBusy] = useState(false);
   const [diagnosticCount, setDiagnosticCount] = useState(() => snapshotDiagnostics().length);
+  const [fontModalOpen, setFontModalOpen] = useState(false);
+  const [fontDropdownOpen, setFontDropdownOpen] = useState(false);
+  const [draftFontFamily, setDraftFontFamily] = useState(store.prefs.fontFamily);
+  const [draftFontWeight, setDraftFontWeight] = useState(normalizeFontWeight(store.prefs.fontWeight));
+  const [languageModalOpen, setLanguageModalOpen] = useState(false);
+  const [languageDropdownOpen, setLanguageDropdownOpen] = useState(false);
+  const [draftLanguage, setDraftLanguage] = useState(store.prefs.language);
+  const activeFont = APP_FONTS.find((font) => font.id === store.prefs.fontFamily);
+  const activeFontLabel = store.prefs.fontFamily ? activeFont?.label ?? "System" : "System";
+  const activeLanguage = APP_LANGUAGES.find((language) => language.code === store.prefs.language) ?? APP_LANGUAGES[0];
+  const openFontSettings = () => {
+    setDraftFontFamily(store.prefs.fontFamily);
+    setDraftFontWeight(normalizeFontWeight(store.prefs.fontWeight));
+    setFontDropdownOpen(false);
+    setFontModalOpen(true);
+  };
+  const applyFontSettings = () => {
+    store.setPrefs({ fontFamily: draftFontFamily, fontWeight: draftFontWeight });
+    setFontModalOpen(false);
+    setFontDropdownOpen(false);
+    success();
+    snack.show("Font applied throughout the app");
+  };
+  const openLanguageSettings = () => {
+    setDraftLanguage(store.prefs.language);
+    setLanguageDropdownOpen(false);
+    setLanguageModalOpen(true);
+  };
+  const applyLanguageSettings = () => {
+    store.setPrefs({ language: draftLanguage });
+    setLanguageModalOpen(false);
+    setLanguageDropdownOpen(false);
+    success();
+    snack.show("Language preference saved");
+  };
 return (
     <View style={[styles.root, { backgroundColor: t.bg }]}>
       <View style={[styles.header, { backgroundColor: t.bg, borderBottomColor: t.border, paddingTop: headerInset }]}>
@@ -191,22 +230,52 @@ return (
               ))}
             </View>
           </Row>
-          <Row label="Font" t={t}>
-            <View style={styles.chipRow}>
-              <ChoiceChip label="System font" selected={!store.prefs.fontFamily} onPress={() => store.setPrefs({ fontFamily: "" })} t={t}>
-                <Text style={{ color: !store.prefs.fontFamily ? t.accent : t.text, fontSize: 13 }}>System</Text>
-              </ChoiceChip>
-              {APP_FONTS.map((f) => (
-                <ChoiceChip key={f.id} label={`${f.label} font`} selected={store.prefs.fontFamily === f.id} onPress={() => store.setPrefs({ fontFamily: f.id })} t={t}>
-                  <Text style={{ color: store.prefs.fontFamily === f.id ? t.accent : t.text, fontSize: 13, fontFamily: f.id }}>{f.label}</Text>
-                </ChoiceChip>
-              ))}
-            </View>
-            {store.prefs.fontFamily ? (
-              <Text style={{ color: t.sub, fontSize: 13, marginTop: 8, fontFamily: store.prefs.fontFamily }}>
-                The quick brown fox jumps over the lazy dog — 0123456789
-              </Text>
-            ) : null}
+          <Row label="Typography" t={t}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Choose app font. Current font: ${activeFontLabel}, weight ${normalizeFontWeight(store.prefs.fontWeight)}`}
+              onPress={openFontSettings}
+              style={[styles.fontSummary, { borderColor: t.border, backgroundColor: t.bg }]}
+            >
+              <View style={[styles.fontSummaryIcon, { backgroundColor: t.accent + "18" }]}>
+                <Ionicons name="text-outline" size={19} color={t.accent} />
+              </View>
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text style={{ color: t.text, fontSize: 14, fontWeight: "700" }}>{activeFontLabel}</Text>
+                <Text style={{ color: t.sub, fontSize: 12 }}>Weight {normalizeFontWeight(store.prefs.fontWeight)} · applied app-wide</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={t.sub} />
+            </Pressable>
+            <Text
+              style={{
+                color: t.text,
+                fontSize: 18,
+                lineHeight: 25,
+                marginTop: 12,
+                fontFamily: fontFamilyFor(store.prefs.fontFamily, store.prefs.fontWeight) ?? SYSTEM_FONT_PREVIEW,
+                fontWeight: FONT_WEIGHT_STYLES[normalizeFontWeight(store.prefs.fontWeight)],
+              }}
+            >
+              Thoughtful words, beautifully set.
+            </Text>
+            <Text style={{ color: t.sub, fontSize: 12, marginTop: 3 }}>Choose a typeface and weight for the entire app.</Text>
+          </Row>
+          <Row label="Preferred language" t={t}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Choose preferred language. Current language: ${activeLanguage.name}`}
+              onPress={openLanguageSettings}
+              style={[styles.fontSummary, { borderColor: t.border, backgroundColor: t.bg }]}
+            >
+              <View style={[styles.fontSummaryIcon, { backgroundColor: t.accent + "18" }]}>
+                <Ionicons name="language-outline" size={19} color={t.accent} />
+              </View>
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text style={{ color: t.text, fontSize: 14, fontWeight: "700" }}>{activeLanguage.nativeName}</Text>
+                <Text style={{ color: t.sub, fontSize: 12 }}>Saved preference · interface remains English for now</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={t.sub} />
+            </Pressable>
           </Row>
           <Row label="Auto-correct & spellcheck" t={t}>
             <Pressable accessibilityRole="switch" accessibilityLabel="Auto-correct and spellcheck" accessibilityState={{ checked: store.prefs.autoCorrect }} onPress={() => store.setPrefs({ autoCorrect: !store.prefs.autoCorrect })} style={{ minHeight: 40, justifyContent: "center" }}>
@@ -421,7 +490,24 @@ return (
         </Section>
 
         <Section title="DATA & BACKUP" t={t}>
-
+          {SYNC_PROVIDERS.map((provider) => (
+            <View key={provider.id} style={[styles.driveSyncCard, { borderColor: t.border, backgroundColor: t.bg }]}>
+              <View style={[styles.driveSyncIcon, { backgroundColor: t.accent + "18" }]}>
+                <Ionicons name="cloud-outline" size={20} color={t.accent} />
+              </View>
+              <View style={{ flex: 1, gap: 5 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Text style={{ color: t.text, fontSize: 14, fontWeight: "700" }}>{provider.label} sync</Text>
+                  <Text style={[styles.driveSyncBadge, { color: t.sub, backgroundColor: t.sidebar }]}>
+                    {provider.availability === "coming-soon" ? "COMING SOON" : "AVAILABLE"}
+                  </Text>
+                </View>
+                <Text style={{ color: t.sub, fontSize: 12, lineHeight: 17 }}>
+                  Sync notes across devices. Google account connection and setup will be added in a future update.
+                </Text>
+              </View>
+            </View>
+          ))}
           <View style={{ backgroundColor: t.sidebar, borderRadius: 12, padding: 12, marginBottom: 12 }}>
             <Text style={{ color: t.sub, fontSize: 12, lineHeight: 18 }}>
               Manual cloud backup — nothing syncs automatically.{"\n\n"}
@@ -538,6 +624,167 @@ return (
       </ScrollView>
       <EdgeFadeOverlay edges={["top", "bottom"]} />
       </View>
+
+      <Modal visible={fontModalOpen} animationType="slide" onRequestClose={() => setFontModalOpen(false)}>
+        <View style={[styles.fontModalRoot, { backgroundColor: t.bg }]}>
+          <View style={[styles.fontModalHeader, { paddingTop: headerInset, borderBottomColor: t.border }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close font settings" onPress={() => setFontModalOpen(false)} style={[styles.hbtn, { backgroundColor: t.card, borderColor: t.border }]}>
+              <Ionicons name="chevron-back" size={20} color={t.text} />
+            </Pressable>
+            <View style={{ flex: 1, marginLeft: 12 }}>
+              <Text style={{ color: t.text, fontSize: 18, fontWeight: "700" }}>Typography</Text>
+              <Text style={{ color: t.sub, fontSize: 12, marginTop: 2 }}>Personalize text throughout the app</Text>
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Apply font settings" onPress={applyFontSettings} style={[styles.fontApplyButton, { backgroundColor: t.accent }]}>
+              <Text style={{ color: t.accentText, fontSize: 13, fontWeight: "700" }}>Apply</Text>
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 44 }}>
+            <Text style={[styles.fontEyebrow, { color: t.sub }]}>FONT FAMILY</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: fontDropdownOpen }}
+              accessibilityLabel={`Font family: ${draftFontFamily ? APP_FONTS.find((font) => font.id === draftFontFamily)?.label ?? "System" : "System default"}`}
+              onPress={() => setFontDropdownOpen((open) => !open)}
+              style={[styles.fontDropdownTrigger, { backgroundColor: t.card, borderColor: t.border }]}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: t.sub, fontSize: 11 }}>Selected typeface</Text>
+                <Text style={{ color: t.text, fontSize: 15, fontWeight: "600", marginTop: 3 }}>
+                  {draftFontFamily ? APP_FONTS.find((font) => font.id === draftFontFamily)?.label ?? "System default" : "System default"}
+                </Text>
+              </View>
+              <Ionicons name={fontDropdownOpen ? "chevron-up" : "chevron-down"} size={19} color={t.sub} />
+            </Pressable>
+            {fontDropdownOpen && (
+              <View style={[styles.fontDropdownList, { backgroundColor: t.card, borderColor: t.border }]}>
+                {[{ id: "", label: "System default" }, ...APP_FONTS].map((font) => {
+                  const selected = draftFontFamily === font.id;
+                  const previewFamily = font.id ? fontFamilyFor(font.id, 400) : SYSTEM_FONT_PREVIEW;
+                  return (
+                    <Pressable
+                      key={font.id || "system"}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      onPress={() => { setDraftFontFamily(font.id); setFontDropdownOpen(false); }}
+                      style={[styles.fontOption, { borderBottomColor: t.border }]}
+                    >
+                      <Text style={{ flex: 1, color: selected ? t.accent : t.text, fontSize: 15, fontWeight: "500", fontFamily: previewFamily }}>{font.label}</Text>
+                      {selected ? <Ionicons name="checkmark" size={18} color={t.accent} /> : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+
+            <Text style={[styles.fontEyebrow, { color: t.sub, marginTop: 26 }]}>WEIGHT</Text>
+            <View style={styles.fontWeightRow}>
+              {APP_FONT_WEIGHTS.map((weight) => {
+                const selected = draftFontWeight === weight;
+                return (
+                  <Pressable
+                    key={weight}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: selected }}
+                    accessibilityLabel={`${weight} font weight`}
+                    onPress={() => setDraftFontWeight(weight)}
+                    style={[styles.fontWeightChoice, { borderColor: selected ? t.accent : t.border, backgroundColor: selected ? t.accent + "18" : t.card }]}
+                  >
+                    <Text style={{ color: selected ? t.accent : t.text, fontSize: 13, fontWeight: FONT_WEIGHT_STYLES[weight] }}>{weight}</Text>
+                    <Text style={{ color: selected ? t.accent : t.sub, fontSize: 10, marginTop: 4 }}>
+                      {weight === 400 ? "Regular" : weight === 500 ? "Medium" : weight === 600 ? "SemiBold" : "Bold"}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <Text style={[styles.fontEyebrow, { color: t.sub, marginTop: 28 }]}>LIVE PREVIEW</Text>
+            <View style={[styles.fontPreviewCard, { backgroundColor: t.card, borderColor: t.border }]}>
+              <Text style={{ color: t.text, fontSize: 25, lineHeight: 33, fontWeight: FONT_WEIGHT_STYLES[draftFontWeight], fontFamily: fontFamilyFor(draftFontFamily, draftFontWeight) ?? SYSTEM_FONT_PREVIEW }}>
+                A quieter kind of clarity
+              </Text>
+              <Text style={{ color: t.sub, fontSize: 15, lineHeight: 23, marginTop: 10, fontWeight: FONT_WEIGHT_STYLES[draftFontWeight], fontFamily: fontFamilyFor(draftFontFamily, draftFontWeight) ?? SYSTEM_FONT_PREVIEW }}>
+                Good ideas deserve room to breathe. Capture a thought, shape it over time, and keep every detail close.
+              </Text>
+              <Text style={{ color: t.accent, fontSize: 13, marginTop: 14, fontWeight: FONT_WEIGHT_STYLES[draftFontWeight], fontFamily: fontFamilyFor(draftFontFamily, draftFontWeight) ?? SYSTEM_FONT_PREVIEW }}>
+                0123456789 · Aa Bb Cc
+              </Text>
+            </View>
+            {!fontsLoaded && draftFontFamily ? (
+              <View style={styles.fontLoading}>
+                <ActivityIndicator size="small" color={t.accent} />
+                <Text style={{ color: t.sub, fontSize: 12 }}>Loading font previews…</Text>
+              </View>
+            ) : null}
+            <Text style={{ color: t.sub, fontSize: 12, lineHeight: 18, marginTop: 16 }}>
+              Your selection is a preview until you tap Apply. Code and monospaced text keep their specialized typeface.
+            </Text>
+          </ScrollView>
+        </View>
+      </Modal>
+
+      <Modal visible={languageModalOpen} animationType="slide" onRequestClose={() => setLanguageModalOpen(false)}>
+        <View style={[styles.fontModalRoot, { backgroundColor: t.bg }]}>
+          <View style={[styles.fontModalHeader, { paddingTop: headerInset, borderBottomColor: t.border }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Cancel language selection" onPress={() => setLanguageModalOpen(false)} style={[styles.hbtn, { backgroundColor: t.card, borderColor: t.border }]}>
+              <Ionicons name="chevron-back" size={20} color={t.text} />
+            </Pressable>
+            <View style={{ flex: 1, marginLeft: 12 }}>
+              <Text style={{ color: t.text, fontSize: 18, fontWeight: "700" }}>Language</Text>
+              <Text style={{ color: t.sub, fontSize: 12, marginTop: 2 }}>Set your preferred language</Text>
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Apply language preference" onPress={applyLanguageSettings} style={[styles.fontApplyButton, { backgroundColor: t.accent }]}>
+              <Text style={{ color: t.accentText, fontSize: 13, fontWeight: "700" }}>Apply</Text>
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 44 }}>
+            <Text style={[styles.fontEyebrow, { color: t.sub }]}>PREFERRED LANGUAGE</Text>
+            <Text style={{ color: t.sub, fontSize: 13, lineHeight: 19, marginBottom: 16 }}>
+              Choose from 20 widely spoken languages. Your preference will be saved; translated interface text is not available yet.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: languageDropdownOpen }}
+              accessibilityLabel={`Preferred language: ${APP_LANGUAGES.find((language) => language.code === draftLanguage)?.name ?? "English"}`}
+              onPress={() => setLanguageDropdownOpen((open) => !open)}
+              style={[styles.fontDropdownTrigger, { backgroundColor: t.card, borderColor: t.border }]}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: t.sub, fontSize: 11 }}>Selected language</Text>
+                <Text style={{ color: t.text, fontSize: 15, fontWeight: "600", marginTop: 3 }}>
+                  {APP_LANGUAGES.find((language) => language.code === draftLanguage)?.nativeName ?? "English"}
+                </Text>
+              </View>
+              <Ionicons name={languageDropdownOpen ? "chevron-up" : "chevron-down"} size={19} color={t.sub} />
+            </Pressable>
+            {languageDropdownOpen && (
+              <View style={[styles.fontDropdownList, { backgroundColor: t.card, borderColor: t.border }]}>
+                {APP_LANGUAGES.map((language) => {
+                  const selected = draftLanguage === language.code;
+                  return (
+                    <Pressable
+                      key={language.code}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      onPress={() => { setDraftLanguage(language.code); setLanguageDropdownOpen(false); }}
+                      style={[styles.fontOption, { minHeight: 54, borderBottomColor: t.border }]}
+                    >
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text style={{ color: selected ? t.accent : t.text, fontSize: 14, fontWeight: "600" }}>{language.nativeName}</Text>
+                        {language.name !== language.nativeName ? (
+                          <Text style={{ color: t.sub, fontSize: 10 }}>{language.name}</Text>
+                        ) : null}
+                      </View>
+                      {selected ? <Ionicons name="checkmark" size={18} color={t.accent} /> : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+          </ScrollView>
+        </View>
+      </Modal>
 
       {/* passcode modal */}
       {pinModal && (
@@ -708,4 +955,20 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", paddingVertical: 8, gap: 8 },
   rowLabel: { fontSize: 13, fontWeight: "600", flex: 1, letterSpacing: 0.05 },
   actionRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, minHeight: 44 },
+  fontSummary: { minHeight: 62, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: 11 },
+  fontSummaryIcon: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  fontModalRoot: { flex: 1 },
+  fontModalHeader: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth },
+  fontApplyButton: { minWidth: 68, minHeight: 38, borderRadius: 11, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
+  fontEyebrow: { fontSize: 10, fontWeight: "800", letterSpacing: 1.1, marginBottom: 9 },
+  fontDropdownTrigger: { minHeight: 64, flexDirection: "row", alignItems: "center", paddingHorizontal: 14, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth },
+  fontDropdownList: { marginTop: 8, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, overflow: "hidden" },
+  fontOption: { minHeight: 46, flexDirection: "row", alignItems: "center", paddingHorizontal: 14, borderBottomWidth: StyleSheet.hairlineWidth },
+  fontWeightRow: { flexDirection: "row", gap: 8 },
+  fontWeightChoice: { flex: 1, minHeight: 62, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  fontPreviewCard: { borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, padding: 18, marginTop: 2 },
+  fontLoading: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12 },
+  driveSyncCard: { flexDirection: "row", alignItems: "flex-start", gap: 12, borderWidth: StyleSheet.hairlineWidth, borderRadius: 15, padding: 13, marginBottom: 14 },
+  driveSyncIcon: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  driveSyncBadge: { overflow: "hidden", borderRadius: 7, paddingHorizontal: 7, paddingVertical: 4, fontSize: 8, fontWeight: "800", letterSpacing: 0.6 },
 });

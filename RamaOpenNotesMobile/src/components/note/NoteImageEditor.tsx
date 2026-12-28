@@ -20,7 +20,6 @@ import {
   ImageFormat,
   Path,
   Skia,
-  TileMode,
   useImage,
   type CanvasRef,
   type SkImage,
@@ -34,13 +33,7 @@ type ThemeColors = {
   text: string; sub: string; accent: string; danger: string;
 };
 
-type Tool = "crop" | "filters" | "adjust" | "draw";
-type FilterName = "Original" | "Dark" | "Auto" | "Retro" | "Modern";
-type AdjustmentKey =
-  | "lightBalance" | "brightness" | "exposure" | "contrast" | "highlights"
-  | "shadows" | "saturation" | "tint" | "temperature" | "sharpness" | "definition";
-
-type Adjustments = Record<AdjustmentKey, number>;
+type Tool = "crop" | "draw";
 type NormalizedPoint = { x: number; y: number };
 type DoodleStroke = { color: string; width: number; points: NormalizedPoint[] };
 type CropRatio = { label: string; ratio: number | null };
@@ -51,20 +44,6 @@ type Props = {
   theme: ThemeColors;
   onClose: () => void;
   onSave: (index: number, uri: string) => Promise<void>;
-};
-
-const INITIAL_ADJUSTMENTS: Adjustments = {
-  lightBalance: 0,
-  brightness: 0,
-  exposure: 0,
-  contrast: 0,
-  highlights: 0,
-  shadows: 0,
-  saturation: 0,
-  tint: 0,
-  temperature: 0,
-  sharpness: 0,
-  definition: 0,
 };
 
 const CROP_RATIOS: CropRatio[] = [
@@ -78,62 +57,11 @@ const CROP_RATIOS: CropRatio[] = [
 const DRAW_COLORS = ["#FFFFFF", "#FF4F69", "#FFD34E", "#3FD5A5", "#56A8FF"];
 const TOOL_TABS: { id: Tool; label: string; icon: React.ComponentProps<typeof Ionicons>["name"] }[] = [
   { id: "crop", label: "Crop", icon: "crop-outline" },
-  { id: "filters", label: "Filters", icon: "color-filter-outline" },
-  { id: "adjust", label: "Adjust", icon: "options-outline" },
   { id: "draw", label: "Draw", icon: "brush-outline" },
 ];
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
-}
-
-function makeColorMatrix(adjust: Adjustments): number[] {
-  const contrast = Math.max(0.05, 1 + adjust.contrast / 100);
-  const exposure = 2 ** (adjust.exposure / 100);
-  const brightness = 1 + adjust.brightness / 160;
-  const scale = contrast * exposure * brightness;
-  const saturation = Math.max(0, 1 + adjust.saturation / 100);
-  const lumaR = 0.213;
-  const lumaG = 0.715;
-  const lumaB = 0.072;
-  const tone = (adjust.lightBalance * 0.42) +
-    (adjust.shadows * 0.3) - (adjust.highlights * 0.25) +
-    (adjust.brightness * 0.32) + ((1 - contrast) * 50);
-  const warm = adjust.temperature * 0.24;
-  const magenta = adjust.tint * 0.18;
-  return [
-    scale * (lumaR + saturation * (1 - lumaR)),
-    scale * lumaG * (1 - saturation),
-    scale * lumaB * (1 - saturation),
-    0,
-    tone + warm + magenta,
-    scale * lumaR * (1 - saturation),
-    scale * (lumaG + saturation * (1 - lumaG)),
-    scale * lumaB * (1 - saturation),
-    0,
-    tone - magenta * 1.25,
-    scale * lumaR * (1 - saturation),
-    scale * lumaG * (1 - saturation),
-    scale * (lumaB + saturation * (1 - lumaB)),
-    0,
-    tone - warm + magenta,
-    0, 0, 0, 1, 0,
-  ];
-}
-
-function filterAdjustments(filter: FilterName): Adjustments {
-  switch (filter) {
-    case "Dark":
-      return { ...INITIAL_ADJUSTMENTS, brightness: -22, exposure: -8, contrast: 14, saturation: -7, shadows: -10 };
-    case "Auto":
-      return { ...INITIAL_ADJUSTMENTS, brightness: 8, exposure: 5, contrast: 7, highlights: -8, shadows: 12, saturation: 5 };
-    case "Retro":
-      return { ...INITIAL_ADJUSTMENTS, brightness: 4, contrast: -8, saturation: -22, temperature: 28, tint: 12, lightBalance: 8 };
-    case "Modern":
-      return { ...INITIAL_ADJUSTMENTS, brightness: 2, contrast: 18, saturation: 14, definition: 18, sharpness: 12 };
-    default:
-      return { ...INITIAL_ADJUSTMENTS };
-  }
 }
 
 function imageFitRect(image: SkImage | null, width: number, height: number) {
@@ -153,24 +81,9 @@ function makeDoodlePath(stroke: DoodleStroke, rect: { x: number; y: number; widt
   }).join(" ");
 }
 
-function makePaint(adjustments: Adjustments) {
+function makePaint() {
   const paint = Skia.Paint();
   paint.setAntiAlias(true);
-  paint.setColorFilter(Skia.ColorFilter.MakeMatrix(makeColorMatrix(adjustments)));
-  const sharp = clamp((adjustments.sharpness + adjustments.definition * 0.65) / 100, 0, 0.9);
-  if (sharp > 0.01) {
-    paint.setImageFilter(Skia.ImageFilter.MakeMatrixConvolution(
-      3,
-      3,
-      [0, -sharp, 0, -sharp, 1 + 4 * sharp, -sharp, 0, -sharp, 0],
-      1,
-      0,
-      1,
-      1,
-      TileMode.Clamp,
-      false,
-    ));
-  }
   return paint;
 }
 
@@ -240,10 +153,10 @@ function SliderControl({
   };
   const progress = (value - min) / (max - min);
   return (
-    <View style={styles.adjustmentItem}>
-      <View style={styles.adjustmentHeader}>
-        <Text style={[styles.adjustmentName, { color: theme.text }]}>{label}</Text>
-        <Text style={[styles.adjustmentValue, { color: theme.sub }]}>{value > 0 ? "+" : ""}{value}{suffix}</Text>
+    <View style={styles.sliderItem}>
+      <View style={styles.sliderHeader}>
+        <Text style={[styles.sliderName, { color: theme.text }]}>{label}</Text>
+        <Text style={[styles.sliderValue, { color: theme.sub }]}>{value > 0 ? "+" : ""}{value}{suffix}</Text>
       </View>
       <View
         accessibilityRole="adjustable"
@@ -271,8 +184,6 @@ export function NoteImageEditor({ uri, index, theme: t, onClose, onSave }: Props
   const tempUris = useRef(new Set<string>());
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [tool, setTool] = useState<Tool>("crop");
-  const [filter, setFilter] = useState<FilterName>("Original");
-  const [adjustments, setAdjustments] = useState<Adjustments>(INITIAL_ADJUSTMENTS);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -288,7 +199,7 @@ export function NoteImageEditor({ uri, index, theme: t, onClose, onSave }: Props
   const savedPanX = useSharedValue(0);
   const savedPanY = useSharedValue(0);
   const photoRect = useMemo(() => imageFitRect(image, canvasSize.width, canvasSize.height), [image, canvasSize]);
-  const paint = useMemo(() => makePaint(adjustments), [adjustments]);
+  const paint = useMemo(() => makePaint(), []);
   const exportRect = useMemo(
     () => ({ x: 0, y: 0, width: image?.width() ?? 0, height: image?.height() ?? 0 }),
     [image],
@@ -445,16 +356,6 @@ export function NoteImageEditor({ uri, index, theme: t, onClose, onSave }: Props
     });
   }, [applyTransform, image, resizePercent]);
 
-  const selectFilter = useCallback((next: FilterName) => {
-    setFilter(next);
-    setAdjustments(filterAdjustments(next));
-  }, []);
-
-  const updateAdjustment = useCallback((key: AdjustmentKey, value: number) => {
-    setFilter("Original");
-    setAdjustments((current) => ({ ...current, [key]: value }));
-  }, []);
-
   const saveEditedImage = useCallback(async () => {
     if (!image || !exportCanvas.current || saving || busy) return;
     setSaving(true);
@@ -493,8 +394,6 @@ export function NoteImageEditor({ uri, index, theme: t, onClose, onSave }: Props
         style: "destructive",
         onPress: () => {
           setWorkingUri(uri);
-          setAdjustments({ ...INITIAL_ADJUSTMENTS });
-          setFilter("Original");
           setStrokes([]);
           setAngle(0);
           setResizePercent(100);
@@ -538,59 +437,6 @@ export function NoteImageEditor({ uri, index, theme: t, onClose, onSave }: Props
         </Pressable>
       </View>
     </View>
-  );
-
-  const filterControls = (
-    <View style={styles.toolPanel}>
-      <Text style={[styles.controlHeading, { color: t.text }]}>Looks</Text>
-      <Text style={[styles.controlHint, { color: t.sub }]}>Filters are baked into the photo when you save.</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-        {([
-          { id: "Original" as const, icon: "sunny-outline" as const, caption: "Clean" },
-          { id: "Dark" as const, icon: "moon-outline" as const, caption: "Deep" },
-          { id: "Auto" as const, icon: "sparkles-outline" as const, caption: "Balanced" },
-          { id: "Retro" as const, icon: "camera-outline" as const, caption: "Warm" },
-          { id: "Modern" as const, icon: "aperture-outline" as const, caption: "Crisp" },
-        ]).map((preset) => (
-          <Pressable
-            key={preset.id}
-            accessibilityRole="button"
-            accessibilityState={{ selected: filter === preset.id }}
-            onPress={() => selectFilter(preset.id)}
-            style={[styles.filterChoice, { borderColor: filter === preset.id ? t.accent : t.border, backgroundColor: filter === preset.id ? t.accent + "18" : t.card }]}
-          >
-            <View style={[styles.filterThumb, { backgroundColor: filter === preset.id ? t.accent : t.sidebar }]}>
-              <Ionicons name={preset.icon} size={20} color={filter === preset.id ? "#FFFFFF" : t.sub} />
-            </View>
-            <Text style={{ color: filter === preset.id ? t.accent : t.text, fontSize: 11, fontWeight: "700" }}>{preset.id}</Text>
-            <Text style={{ color: t.sub, fontSize: 9 }}>{preset.caption}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
-    </View>
-  );
-
-  const adjustmentControls = (
-    <ScrollView style={styles.adjustmentScroll} contentContainerStyle={styles.adjustmentPanel} showsVerticalScrollIndicator={false}>
-      <View style={{ marginBottom: 7 }}>
-        <Text style={[styles.controlHeading, { color: t.text }]}>Fine adjustments</Text>
-        <Text style={[styles.controlHint, { color: t.sub }]}>Tune light, color, and detail. Reset with the top-right button.</Text>
-      </View>
-      <Text style={[styles.sectionLabel, { color: t.sub }]}>LIGHT</Text>
-      <SliderControl label="Light balance" value={adjustments.lightBalance} theme={t} onChange={(value) => updateAdjustment("lightBalance", value)} />
-      <SliderControl label="Brightness" value={adjustments.brightness} theme={t} onChange={(value) => updateAdjustment("brightness", value)} />
-      <SliderControl label="Exposure" value={adjustments.exposure} theme={t} onChange={(value) => updateAdjustment("exposure", value)} />
-      <SliderControl label="Contrast" value={adjustments.contrast} theme={t} onChange={(value) => updateAdjustment("contrast", value)} />
-      <SliderControl label="Highlights" value={adjustments.highlights} theme={t} onChange={(value) => updateAdjustment("highlights", value)} />
-      <SliderControl label="Shadows" value={adjustments.shadows} theme={t} onChange={(value) => updateAdjustment("shadows", value)} />
-      <Text style={[styles.sectionLabel, { color: t.sub, marginTop: 10 }]}>COLOR</Text>
-      <SliderControl label="Saturation" value={adjustments.saturation} theme={t} onChange={(value) => updateAdjustment("saturation", value)} />
-      <SliderControl label="Tint" value={adjustments.tint} theme={t} onChange={(value) => updateAdjustment("tint", value)} />
-      <SliderControl label="Temperature" value={adjustments.temperature} theme={t} onChange={(value) => updateAdjustment("temperature", value)} />
-      <Text style={[styles.sectionLabel, { color: t.sub, marginTop: 10 }]}>DETAIL</Text>
-      <SliderControl label="Sharpness" value={adjustments.sharpness} min={0} max={100} theme={t} onChange={(value) => updateAdjustment("sharpness", value)} />
-      <SliderControl label="Definition" value={adjustments.definition} min={0} max={100} theme={t} onChange={(value) => updateAdjustment("definition", value)} />
-    </ScrollView>
   );
 
   const drawControls = (
@@ -715,7 +561,7 @@ export function NoteImageEditor({ uri, index, theme: t, onClose, onSave }: Props
       </View>
 
       <View style={[styles.controlArea, { backgroundColor: t.bg }]}>
-        {tool === "crop" ? cropControls : tool === "filters" ? filterControls : tool === "adjust" ? adjustmentControls : drawControls}
+        {tool === "crop" ? cropControls : drawControls}
       </View>
 
       <Canvas
@@ -785,15 +631,10 @@ const styles = StyleSheet.create({
   rotateButton: { minWidth: 48, height: 42, borderWidth: StyleSheet.hairlineWidth, borderRadius: 11, alignItems: "center", justifyContent: "center", gap: 1 },
   applyButton: { minHeight: 32, borderRadius: 9, alignItems: "center", justifyContent: "center", paddingHorizontal: 11 },
   resizeRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  filterRow: { gap: 9, paddingVertical: 2 },
-  filterChoice: { width: 74, minHeight: 89, borderWidth: StyleSheet.hairlineWidth, borderRadius: 13, alignItems: "center", justifyContent: "center", gap: 3 },
-  filterThumb: { width: 40, height: 40, borderRadius: 13, alignItems: "center", justifyContent: "center", marginBottom: 2 },
-  adjustmentScroll: { flex: 1 },
-  adjustmentPanel: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 20 },
-  adjustmentItem: { marginTop: 8, marginBottom: 3 },
-  adjustmentHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 7 },
-  adjustmentName: { fontSize: 11, fontWeight: "600" },
-  adjustmentValue: { fontSize: 10, fontVariant: ["tabular-nums"] },
+  sliderItem: { marginTop: 8, marginBottom: 3 },
+  sliderHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 7 },
+  sliderName: { fontSize: 11, fontWeight: "600" },
+  sliderValue: { fontSize: 10, fontVariant: ["tabular-nums"] },
   sliderTrack: { height: 5, borderRadius: 3, justifyContent: "center" },
   sliderFill: { position: "absolute", left: 0, top: 0, bottom: 0, borderRadius: 3 },
   sliderThumb: { position: "absolute", width: 15, height: 15, borderRadius: 8, borderWidth: 2, marginLeft: -7.5, top: -5 },

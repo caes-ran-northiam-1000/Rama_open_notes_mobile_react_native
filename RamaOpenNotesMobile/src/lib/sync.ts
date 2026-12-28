@@ -63,6 +63,17 @@ export interface SyncTransport {
   pull(cursor: string | null, limit?: number): Promise<SyncPullPage>;
 }
 
+export interface SyncProviderDescriptor {
+  readonly id: string;
+  readonly label: string;
+  readonly availability: "available" | "coming-soon";
+}
+
+/** Settings-facing provider catalog; only available providers may supply a SyncTransport. */
+export const SYNC_PROVIDERS: readonly SyncProviderDescriptor[] = [
+  { id: "google-drive", label: "Google Drive", availability: "coming-soon" },
+];
+
 export interface SyncOutboxOptions {
   readonly maxPending?: number;
   readonly batchSize?: number;

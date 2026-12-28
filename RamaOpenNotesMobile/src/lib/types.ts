@@ -2,6 +2,7 @@ import type { CustomShellTheme } from "./shellTheme.ts";
 import type { SmartCollection } from "./smartCollections";
 import type { InlineImagePosition } from "./inlineImages";
 import type { CanvasPosition } from "./freeformCanvas";
+import type { AppLanguageCode } from "./languages";
 
 export const MAX_NOTES_PER_COLLECTION = 8;
 export const DEFAULT_COLLECTION_NAME = "Default";
@@ -167,6 +168,8 @@ export interface Preferences {
   highContrast: boolean;
   wordGoal: number; // daily word target (0 = off)
   fontFamily: string; // app font id ("" = system)
+  fontWeight: 400 | 500 | 600 | 700; // global minimum text weight
+  language: AppLanguageCode; // preferred UI language
   autoCorrect: boolean; // spellcheck + autocorrect in editors
   shareToJournal: boolean; // share-sheet text lands in Journal folder
   journalPrompt: boolean; // daily 9:00 journal reminder

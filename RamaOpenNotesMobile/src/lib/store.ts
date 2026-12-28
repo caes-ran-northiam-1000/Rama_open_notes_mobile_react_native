@@ -41,7 +41,7 @@ const BACKUP_FORMAT_VERSION = 3;
 
 const defaultPrefs: Preferences = {
   themeId: DEFAULT_THEME_ID, filterId: "none", sortBy: "updated",
-  sortAsc: false, pinnedFirst: true, viewMode: "grid", passcodeHash: "", defaultFolder: "", haptics: true, lastExportAt: 0, customTemplates: [], customThemes: [], savedSearches: [], translucency: 0, highContrast: false, wordGoal: 0, fontFamily: "",
+  sortAsc: false, pinnedFirst: true, viewMode: "grid", passcodeHash: "", defaultFolder: "", haptics: true,     lastExportAt: 0, customTemplates: [], customThemes: [], savedSearches: [], translucency: 0, highContrast: false, wordGoal: 0, fontFamily: "", fontWeight: 400, language: "en",
   autoCorrect: true, shareToJournal: false, journalPrompt: false,
   pinSalt: "", appLockTimeout: 0, dailyNoteAuto: false, streakFreeze: false, autoBackup: false, backupDirUri: "", lastBackupAt: 0,
   lastManualBackupAt: 0, lastManualRestoreAt: 0,

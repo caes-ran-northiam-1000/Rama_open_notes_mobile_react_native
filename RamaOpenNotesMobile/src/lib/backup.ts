@@ -18,6 +18,7 @@ import { normalizeSavedSearches } from "./savedSearches.ts";
 import { normalizeSmartCollections } from "./smartCollections.ts";
 import { uid } from "./id.ts";
 import { extractInlineWidgets } from "./widgets.ts";
+import { DEFAULT_APP_LANGUAGE, normalizeAppLanguage } from "./languages.ts";
 
 
 export const BACKUP_APP_NAME = "Rama Open Notes";
@@ -328,6 +329,8 @@ export function sanitizePrefs(prefs: Preferences): Preferences {
     customThemes,
     savedSearches: normalizeSavedSearches(prefs.savedSearches),
     smartCollections: normalizeSmartCollections(prefs.smartCollections),
+    fontWeight: [400, 500, 600, 700].includes(prefs.fontWeight) ? prefs.fontWeight : 400,
+    language: normalizeAppLanguage(prefs.language),
     passcodeHash: "",
     pinSalt: "",
     backupDirUri: "",
@@ -341,7 +344,7 @@ const DEFAULT_PREFS: Preferences = {
   themeId: DEFAULT_THEME_ID, filterId: "none", sortBy: "updated", sortAsc: false,
   pinnedFirst: true, viewMode: "grid", passcodeHash: "", pinSalt: "",
   appLockTimeout: 0, defaultFolder: "", haptics: true, lastExportAt: 0,
-  customTemplates: [], customThemes: [], savedSearches: [], translucency: 0, highContrast: false, wordGoal: 0, fontFamily: "",
+  customTemplates: [], customThemes: [], savedSearches: [], translucency: 0, highContrast: false, wordGoal: 0, fontFamily: "", fontWeight: 400, language: DEFAULT_APP_LANGUAGE,
   autoCorrect: true, shareToJournal: false, journalPrompt: false, dailyNoteAuto: false,
   streakFreeze: false, autoBackup: false, backupDirUri: "", lastBackupAt: 0,
   lastManualBackupAt: 0, lastManualRestoreAt: 0, notifyOnThisDay: true,
@@ -421,9 +424,11 @@ function normalizePrefs(value: unknown): Preferences {
   const translucency = integerValue(raw.translucency, "prefs.translucency", 0);
   const wordGoal = integerValue(raw.wordGoal, "prefs.wordGoal", 0);
   const appLockTimeout = integerValue(raw.appLockTimeout, "prefs.appLockTimeout", 0);
+  const fontWeight = integerValue(raw.fontWeight, "prefs.fontWeight", 400);
   const reviewIntervalDays = integerValue(raw.reviewIntervalDays, "prefs.reviewIntervalDays", 7);
   const reviewMinWords = integerValue(raw.reviewMinWords, "prefs.reviewMinWords", 50);
   if (translucency > 100 || wordGoal > 10_000_000 || appLockTimeout > 10080
+    || ![400, 500, 600, 700].includes(fontWeight)
     || reviewIntervalDays < 1 || reviewIntervalDays > 365
     || reviewMinWords < 1 || reviewMinWords > 1_000_000) invalid("preference numeric range");
 
@@ -451,6 +456,8 @@ function normalizePrefs(value: unknown): Preferences {
     highContrast: booleanValue(raw.highContrast, "prefs.highContrast", false),
     wordGoal,
     fontFamily: stringValue(raw.fontFamily, "prefs.fontFamily", 200),
+    fontWeight: fontWeight as Preferences["fontWeight"],
+    language: normalizeAppLanguage(stringValue(raw.language, "prefs.language", 20, DEFAULT_APP_LANGUAGE)),
     autoCorrect: booleanValue(raw.autoCorrect, "prefs.autoCorrect", true),
     shareToJournal: booleanValue(raw.shareToJournal, "prefs.shareToJournal", false),
     journalPrompt: booleanValue(raw.journalPrompt, "prefs.journalPrompt", false),

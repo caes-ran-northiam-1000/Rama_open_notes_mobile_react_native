@@ -25,7 +25,7 @@ const prefs = {
   pinnedFirst: true, viewMode: "grid", passcodeHash: "SECRET",
   pinSalt: "salt", appLockTimeout: 0, defaultFolder: "", haptics: true,
   lastExportAt: 0, customTemplates: [], customThemes: [], translucency: 0,
-  highContrast: false, wordGoal: 0, fontFamily: "", autoCorrect: true, shareToJournal: false,
+  highContrast: false, wordGoal: 0, fontFamily: "", fontWeight: 600, language: "es", autoCorrect: true, shareToJournal: false,
   journalPrompt: false, dailyNoteAuto: false, streakFreeze: false,
   autoBackup: true, backupDirUri: "content://x", lastBackupAt: 5,
   lastManualBackupAt: 0, lastManualRestoreAt: 0, savedSearches: [],
@@ -129,8 +129,19 @@ test("export → inspect → parse roundtrip preserves notes, manifest and attac
   assert.equal(payload.notes.length, 2);
   assert.equal(payload.notes[0].images[0], `${ASSET_PREFIX}0`);
   assert.equal(payload.folders[0].name, "Work");
+  assert.equal(payload.prefs.fontWeight, 600);
+  assert.equal(payload.prefs.language, "es");
   assert.equal(payload.voiceMemos[0].noteId, "a");
   assert.equal(manifest.checksum.length, 64);
+});
+
+test("legacy backup preferences default the missing font weight", async () => {
+  const raw = JSON.parse(JSON.stringify(makePayload())) as Record<string, unknown>;
+  delete (raw.prefs as Record<string, unknown>).fontWeight;
+  delete (raw.prefs as Record<string, unknown>).language;
+  const payload = await parseBackupPayload(JSON.stringify(raw));
+  assert.equal(payload.prefs.fontWeight, 400);
+  assert.equal(payload.prefs.language, "en");
 });
 
 test("mini photo card sizes survive backup and reject invalid image indices", async () => {
